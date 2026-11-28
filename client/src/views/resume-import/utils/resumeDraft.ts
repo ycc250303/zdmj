@@ -239,8 +239,8 @@ export function cloneResumeForEdit(source: ResumeApi.ResumeContentDTO): ResumeCo
     })),
     projects: (source.projects ?? []).map(project => ({
       ...project,
-      techStack: project.techStack ?? [],
-      highlights: project.highlights ?? [],
+      techStack: [...(project.techStack ?? [])],
+      highlights: [...(project.highlights ?? [])],
       _key: String(project.id)
     })),
     awards: (source.awards ?? []).map(award => ({
@@ -382,7 +382,13 @@ function isBlankDraftProject(project: DraftProject): boolean {
 }
 
 function isCompleteProject(project: DraftProject): boolean {
-  return Boolean(trimOrEmpty(project.name) && trimOrEmpty(project.role) && trimOrEmpty(project.startDate));
+  return Boolean(
+    trimOrEmpty(project.name) &&
+      trimOrEmpty(project.role) &&
+      trimOrEmpty(project.startDate) &&
+      trimOrEmpty(project.description) &&
+      trimOrEmpty(project.contribution)
+  );
 }
 
 function isBlankDraftAward(award: DraftAward): boolean {
@@ -462,16 +468,44 @@ export function createEmptySkill(): DraftSkill {
 
 export function buildSaveRequest(draft: ResumeContentDraft): ResumeApi.ResumeContentSaveRequest {
   return {
-    skills: draft.skills.filter(skill => !isBlankDraftSkill(skill)).map(mapSkill),
-    personalInfo: {
+    personalInfo: buildSectionRequest(draft, 'personalInfo'),
+    skills: buildSectionRequest(draft, 'skills').items,
+    educations: buildSectionRequest(draft, 'educations').items,
+    careers: buildSectionRequest(draft, 'careers').items,
+    projects: buildSectionRequest(draft, 'projects').items,
+    awards: buildSectionRequest(draft, 'awards').items
+  };
+}
+
+/** 只组装目标栏目，其他栏目的未完成编辑不参与校验与提交。 */
+export function buildSectionRequest<K extends ResumeApi.ResumeSection>(
+  draft: ResumeContentDraft,
+  section: K,
+  requiredItemKey?: string
+): ResumeApi.ResumeSectionPayloads[K] {
+  const isRequired = ({ _key: key }: { _key: string }) => key === requiredItemKey;
+  const builders = {
+    personalInfo: () => ({
       name: trimOrEmpty(draft.personalInfo.name),
       phone: trimOrEmpty(draft.personalInfo.phone),
       homepageUrl: trimOrEmpty(draft.personalInfo.homepageUrl),
       preferredWorkCity: trimOrEmpty(draft.personalInfo.preferredWorkCity)
-    },
-    educations: draft.educations.filter(edu => !isBlankDraftEducation(edu)).map(mapEducation),
-    careers: draft.careers.filter(career => !isBlankDraftCareer(career)).map(mapCareer),
-    projects: draft.projects.filter(project => !isBlankDraftProject(project)).map(mapProject),
-    awards: draft.awards.filter(award => !isBlankDraftAward(award)).map(mapAward)
+    }),
+    skills: () => ({
+      items: draft.skills.filter(item => isRequired(item) || !isBlankDraftSkill(item)).map(mapSkill)
+    }),
+    educations: () => ({
+      items: draft.educations.filter(item => isRequired(item) || !isBlankDraftEducation(item)).map(mapEducation)
+    }),
+    careers: () => ({
+      items: draft.careers.filter(item => isRequired(item) || !isBlankDraftCareer(item)).map(mapCareer)
+    }),
+    projects: () => ({
+      items: draft.projects.filter(item => isRequired(item) || !isBlankDraftProject(item)).map(mapProject)
+    }),
+    awards: () => ({
+      items: draft.awards.filter(item => isRequired(item) || !isBlankDraftAward(item)).map(mapAward)
+    })
   };
+  return builders[section]() as ResumeApi.ResumeSectionPayloads[K];
 }

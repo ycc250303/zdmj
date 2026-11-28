@@ -72,10 +72,10 @@ class TransactionBoundaryIT extends IntegrationTestBase {
     @Test
     void 简历保存_中途业务失败_已写入的技能与教育经历回滚() throws Exception {
         String token = testJwt.authorize(testUsers.createPair().userA());
-        String saved = ApiClient.requireOk(api.put(token, "/resumes/me/content", contentJson(null, "Java", "测试大学")));
+        String saved = ApiClient.requireOk(api.put(token, "/resumes/import/content", contentJson(null, "Java", "测试大学")));
         long skillId = JsonPath.<Number>read(saved, "$.data.skills[0].id").longValue();
 
-        MvcResult rejected = api.put(token, "/resumes/me/content", contentJson(9_999_999_999L, "Python", "回滚大学"));
+        MvcResult rejected = api.put(token, "/resumes/import/content", contentJson(9_999_999_999L, "Python", "回滚大学"));
         ApiClient.assertProblem(rejected, 404, 6005);
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT name FROM skills WHERE id = ?", String.class, skillId)).isEqualTo("Java");

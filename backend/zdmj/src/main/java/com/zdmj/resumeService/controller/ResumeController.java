@@ -5,10 +5,7 @@ import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.annotation.RateLimit;
 import com.zdmj.common.annotation.RateLimitDimension;
 import com.zdmj.common.model.Result;
-import com.zdmj.resumeService.dto.ResumeContentResponse;
-import com.zdmj.resumeService.dto.ResumeContentSaveRequest;
-import com.zdmj.resumeService.dto.ResumeImportParseRequest;
-import com.zdmj.resumeService.dto.ResumeImportParseResponse;
+import com.zdmj.resumeService.dto.*;
 import com.zdmj.resumeService.service.ResumeService;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -29,7 +26,7 @@ import java.util.concurrent.TimeUnit;
 @RequiredArgsConstructor
 @RestController
 @RequestMapping("/resumes")
-@Tag(name = "简历管理", description = "当前用户整份简历的读取、保存与识别")
+@Tag(name = "简历管理", description = "当前用户简历的读取、栏目批量保存与导入确认")
 public class ResumeController {
     private final ResumeService resumeService;
 
@@ -38,10 +35,46 @@ public class ResumeController {
         return Result.success("查询简历完整内容成功", resumeService.getMyResumeContent(actor));
     }
 
-    @PutMapping("/me/content")
-    public Result<ResumeContentResponse> saveMyResumeContent(@Parameter(hidden = true) CurrentActor actor,
+    @PutMapping("/import/content")
+    public Result<ResumeContentResponse> saveImportedContent(@Parameter(hidden = true) CurrentActor actor,
             @Validated @RequestBody ResumeContentSaveRequest request) {
-        return Result.success("保存简历成功", resumeService.saveMyResumeContent(actor, request));
+        return Result.success("保存简历成功", resumeService.saveImportedContent(actor, request));
+    }
+
+    @PutMapping("/me/skills")
+    public Result<ResumeContentResponse> saveSkills(@Parameter(hidden = true) CurrentActor actor,
+            @Validated @RequestBody ResumeSectionSaveRequest<SkillRequest> request) {
+        return Result.success("保存栏目成功", resumeService.saveSkills(actor, request.items()));
+    }
+
+    @PutMapping("/me/educations")
+    public Result<ResumeContentResponse> saveEducations(@Parameter(hidden = true) CurrentActor actor,
+            @Validated @RequestBody ResumeSectionSaveRequest<EducationRequest> request) {
+        return Result.success("保存栏目成功", resumeService.saveEducations(actor, request.items()));
+    }
+
+    @PutMapping("/me/careers")
+    public Result<ResumeContentResponse> saveCareers(@Parameter(hidden = true) CurrentActor actor,
+            @Validated @RequestBody ResumeSectionSaveRequest<CareerRequest> request) {
+        return Result.success("保存栏目成功", resumeService.saveCareers(actor, request.items()));
+    }
+
+    @PutMapping("/me/projects")
+    public Result<ResumeContentResponse> saveProjects(@Parameter(hidden = true) CurrentActor actor,
+            @Validated @RequestBody ResumeSectionSaveRequest<ProjectExperienceRequest> request) {
+        return Result.success("保存栏目成功", resumeService.saveProjects(actor, request.items()));
+    }
+
+    @PutMapping("/me/awards")
+    public Result<ResumeContentResponse> saveAwards(@Parameter(hidden = true) CurrentActor actor,
+            @Validated @RequestBody ResumeSectionSaveRequest<AwardRequest> request) {
+        return Result.success("保存栏目成功", resumeService.saveAwards(actor, request.items()));
+    }
+
+    @PutMapping("/me/personal-info")
+    public Result<ResumeContentResponse> savePersonalInfo(@Parameter(hidden = true) CurrentActor actor,
+            @Validated @RequestBody ResumePersonalInfoDTO request) {
+        return Result.success("保存个人信息成功", resumeService.savePersonalInfo(actor, request));
     }
 
     @GetMapping("/content")

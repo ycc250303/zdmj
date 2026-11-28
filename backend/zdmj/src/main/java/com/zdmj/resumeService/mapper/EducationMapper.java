@@ -17,4 +17,8 @@ public interface EducationMapper extends BaseMapper<Education> {
      * 根据用户 ID 查询全部教育经历
      */
     List<Education> selectByUserId(@Param("userId") Long userId);
+    /** 按用户归属完整写入可编辑字段；可选字段为空时写入 SQL NULL，保留创建时间与内部状态。 */
+    int replaceOwned(@Param("userId") Long userId,
+            @Param("dto") com.zdmj.resumeService.dto.EducationRequest dto,
+            @Param("updatedAt") java.time.LocalDateTime updatedAt);
 }

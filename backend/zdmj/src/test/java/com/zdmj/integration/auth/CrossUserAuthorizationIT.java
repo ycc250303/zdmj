@@ -70,7 +70,7 @@ class CrossUserAuthorizationIT extends IntegrationTestBase {
 
     @Test
     void 整份简历_其他用户提交经历或技能编号_返回无权且原数据保持不变() throws Exception {
-        String saved = ApiClient.requireOk(api.put(tokenA, "/resumes/me/content", """
+        String saved = ApiClient.requireOk(api.put(tokenA, "/resumes/import/content", """
                 {
                   "skills": [{"name": "Java"}],
                   "educations": [{"school": "测试大学", "major": "计算机", "degree": 3, "startDate": "2020-09-01", "endDate": "2024-06-30"}],
@@ -88,12 +88,12 @@ class CrossUserAuthorizationIT extends IntegrationTestBase {
         String hidden = ApiClient.requireOk(api.get(tokenB, "/resumes/content"));
         assertThat(JsonPath.<Integer>read(hidden, "$.data.length()")).isZero();
 
-        ApiClient.assertProblem(api.put(tokenB, "/resumes/me/content", contentWithEducation(educationId, "篡改大学")),
+        ApiClient.assertProblem(api.put(tokenB, "/resumes/import/content", contentWithEducation(educationId, "篡改大学")),
                 403, 1003);
-        ApiClient.assertProblem(api.put(tokenB, "/resumes/me/content", contentWithCareer(careerId)), 403, 1003);
-        ApiClient.assertProblem(api.put(tokenB, "/resumes/me/content", contentWithProject(projectId)), 403, 1003);
-        ApiClient.assertProblem(api.put(tokenB, "/resumes/me/content", contentWithAward(awardId)), 403, 1003);
-        ApiClient.assertProblem(api.put(tokenB, "/resumes/me/content", """
+        ApiClient.assertProblem(api.put(tokenB, "/resumes/import/content", contentWithCareer(careerId)), 403, 1003);
+        ApiClient.assertProblem(api.put(tokenB, "/resumes/import/content", contentWithProject(projectId)), 403, 1003);
+        ApiClient.assertProblem(api.put(tokenB, "/resumes/import/content", contentWithAward(awardId)), 403, 1003);
+        ApiClient.assertProblem(api.put(tokenB, "/resumes/import/content", """
                 {
                   "skills": [{"id": %d, "name": "Python"}],
                   "educations": [],

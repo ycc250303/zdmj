@@ -8,4 +8,15 @@
         WHERE user_id = #{userId}
         ORDER BY start_date ASC
     </select>
+    <update id="replaceOwned">
+        UPDATE educations
+        SET school = #{dto.school,jdbcType=VARCHAR},
+            major = #{dto.major,jdbcType=VARCHAR},
+            degree = #{dto.degree,jdbcType=INTEGER},
+            start_date = #{dto.startDate,jdbcType=DATE},
+            end_date = #{dto.endDate,jdbcType=DATE},
+            gpa = #{dto.gpa,jdbcType=VARCHAR},
+            updated_at = #{updatedAt}
+        WHERE id = #{dto.id} AND user_id = #{userId}
+    </update>
 </mapper>

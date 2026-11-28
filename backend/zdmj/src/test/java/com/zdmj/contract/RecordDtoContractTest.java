@@ -83,15 +83,20 @@ class RecordDtoContractTest {
     @Test
     void 简历保存_嵌套记录字段超限_继续级联校验() throws Exception {
         mockMvc.perform(post(BASE + "/resume").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"personalInfo\":{\"name\":\"" + "a".repeat(101) + "\"}}"))
+                        .content("{\"skills\":[],\"educations\":[],\"careers\":[],\"projects\":[],\"awards\":[],\"personalInfo\":{\"name\":\"" + "a".repeat(101) + "\"}}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value(1001))
                 .andExpect(jsonPath("$.detail").value(containsString("姓名长度不能超过100个字符")));
     }
 
     @Test
-    void 简历保存_省略列表与显式空值_保留默认值和拒绝空值的区别() throws Exception {
+    void 简历导入_省略列表和显式空值均拒绝_显式空列表允许清空() throws Exception {
         mockMvc.perform(post(BASE + "/resume").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(1001))
+                .andExpect(jsonPath("$.detail").value(containsString("技能列表不能为 null")));
+        mockMvc.perform(post(BASE + "/resume").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"skills\":[],\"educations\":[],\"careers\":[],\"projects\":[],\"awards\":[]}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.skills").isEmpty())
                 .andExpect(jsonPath("$.data.educations").isEmpty());

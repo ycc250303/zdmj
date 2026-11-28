@@ -8,4 +8,11 @@
         WHERE user_id = #{userId}
         ORDER BY id ASC
     </select>
+    <update id="replaceOwned">
+        UPDATE skills
+        SET name = #{dto.name,jdbcType=VARCHAR},
+            description = #{dto.description,jdbcType=VARCHAR},
+            updated_at = #{updatedAt}
+        WHERE id = #{dto.id} AND user_id = #{userId}
+    </update>
 </mapper>

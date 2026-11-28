@@ -9,4 +9,18 @@
         WHERE user_id = #{userId}
         ORDER BY start_date DESC
     </select>
+    <update id="replaceOwned">
+        UPDATE project_experiences
+        SET name = #{dto.name,jdbcType=VARCHAR},
+            start_date = #{dto.startDate,jdbcType=DATE},
+            end_date = #{dto.endDate,jdbcType=DATE},
+            role = #{dto.role,jdbcType=VARCHAR},
+            description = #{dto.description,jdbcType=VARCHAR},
+            contribution = #{dto.contribution,jdbcType=VARCHAR},
+            tech_stack = #{dto.techStack,jdbcType=OTHER,typeHandler=com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler},
+            highlights = #{dto.highlights,jdbcType=OTHER,typeHandler=com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler},
+            url = #{dto.url,jdbcType=VARCHAR},
+            updated_at = #{updatedAt}
+        WHERE id = #{dto.id} AND user_id = #{userId}
+    </update>
 </mapper>

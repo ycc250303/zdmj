@@ -4,7 +4,6 @@ import type { UploadCustomRequestOptions, UploadFileInfo } from 'naive-ui';
 import { fetchParseResumeImportFile } from '@/service/api/resume';
 import { useResumeStore } from '@/store/modules/resume';
 import { $t } from '@/locales';
-import ResumeDetailPanel from './components/ResumeDetailPanel.vue';
 import ResumeEditPanel from './components/ResumeEditPanel.vue';
 
 defineOptions({ name: 'ResumeImport' });
@@ -12,11 +11,6 @@ defineOptions({ name: 'ResumeImport' });
 const resumeStore = useResumeStore();
 const importing = ref(false);
 const uploadFileList = ref<UploadFileInfo[]>([]);
-
-function enterEdit() {
-  if (!resumeStore.resume || importing.value) return;
-  resumeStore.beginEdit();
-}
 
 async function handlePdfUpload({ file, onFinish, onError }: UploadCustomRequestOptions) {
   const fail = onError ?? (() => undefined);
@@ -41,11 +35,7 @@ async function handlePdfUpload({ file, onFinish, onError }: UploadCustomRequestO
       return;
     }
 
-    const applied = await resumeStore.applyParsed(parseData);
-    if (!applied) {
-      fail();
-      return;
-    }
+    resumeStore.previewParsed(parseData);
     uploadFileList.value = [];
     finish();
   } catch {
@@ -69,39 +59,55 @@ onMounted(() => {
           <h1 class="text-xl text-slate-800 font-bold">{{ $t('page.resumeImport.title') }}</h1>
           <p class="mt-1 text-sm text-slate-500">{{ $t('page.resumeImport.subtitle') }}</p>
         </div>
-        <div v-if="resumeStore.resume" class="flex shrink-0 items-center gap-2">
-          <template v-if="!resumeStore.isEditing">
-            <NButton type="primary" :disabled="importing" @click="enterEdit">
-              {{ $t('page.resumeImport.edit') }}
-            </NButton>
-          </template>
-          <template v-else>
-            <NButton
-              type="primary"
-              :loading="resumeStore.isSaving"
-              :disabled="importing"
-              @click="resumeStore.save(false)"
-            >
-              {{ $t('page.resumeImport.save') }}
-            </NButton>
-            <NButton :disabled="importing" @click="resumeStore.cancelEdit">
-              {{ $t('page.resumeImport.cancelEdit') }}
-            </NButton>
-          </template>
+        <div v-if="resumeStore.isImportPreview" class="flex shrink-0 items-center gap-2">
+          <NButton type="primary" :loading="resumeStore.isSaving" @click="resumeStore.confirmImport">
+            {{ $t('page.resumeImport.applyToResume') }}
+          </NButton>
+          <NButton :disabled="resumeStore.isSaving" @click="resumeStore.cancelEdit">
+            {{ $t('page.resumeImport.cancelEdit') }}
+          </NButton>
         </div>
       </div>
     </div>
 
     <NSpin :show="resumeStore.isLoading" class="min-h-0 flex-1">
       <main class="h-full min-h-[560px] overflow-auto p-6">
-        <ResumeEditPanel v-if="resumeStore.isEditing && resumeStore.draft" v-model:draft="resumeStore.draft" />
-        <ResumeDetailPanel
-          v-else-if="resumeStore.resume"
-          v-model:upload-file-list="uploadFileList"
-          :resume="resumeStore.resume"
-          :parsing="importing"
-          @upload="handlePdfUpload"
-        />
+        <NAlert v-if="resumeStore.isImportPreview" type="warning" class="mb-4">
+          {{ $t('page.resumeImport.previewHint') }}
+          <div v-for="warning in resumeStore.importWarnings" :key="warning">{{ warning }}</div>
+        </NAlert>
+        <template v-if="resumeStore.resume && resumeStore.draft">
+          <div
+            v-if="!resumeStore.isImportPreview"
+            class="mx-auto mb-4 max-w-3xl border border-slate-200 rounded-2xl bg-white p-4 shadow-sm"
+          >
+            <div class="mb-3 text-sm text-slate-700 font-medium">{{ $t('page.resumeImport.uploadSection') }}</div>
+            <NUpload
+              v-model:file-list="uploadFileList"
+              accept=".pdf,application/pdf"
+              :max="1"
+              :disabled="importing || resumeStore.isSaving || resumeStore.isEditing"
+              :custom-request="handlePdfUpload"
+            >
+              <NButton type="primary" :loading="importing" :disabled="resumeStore.isSaving || resumeStore.isEditing">
+                {{ importing ? $t('page.resumeImport.parsing') : $t('page.resumeImport.uploadPdf') }}
+              </NButton>
+            </NUpload>
+            <p class="mt-3 text-xs text-slate-400 leading-relaxed">{{ $t('page.resumeImport.uploadTip') }}</p>
+          </div>
+          <ResumeEditPanel
+            v-model:draft="resumeStore.draft"
+            :show-hint="false"
+            :active-section="resumeStore.activeSection"
+            :active-item-key="resumeStore.activeItemKey"
+            :saving="resumeStore.isSaving || importing"
+            @edit="resumeStore.beginEdit"
+            @add="resumeStore.addItem"
+            @remove="resumeStore.removeItem"
+            @save="resumeStore.saveSection"
+            @cancel="resumeStore.cancelSection"
+          />
+        </template>
         <NEmpty v-else-if="!resumeStore.isLoading" class="py-24" :description="$t('page.resumeImport.loadFail')" />
       </main>
     </NSpin>

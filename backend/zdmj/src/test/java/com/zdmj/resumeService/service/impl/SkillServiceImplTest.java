@@ -1,176 +1,147 @@
 package com.zdmj.resumeService.service.impl;
 
-import com.zdmj.common.context.CurrentActor;
-import com.zdmj.common.exception.BusinessException;
-import com.zdmj.common.exception.ErrorCode;
-import com.zdmj.resumeService.dto.SkillRequest;
-import com.zdmj.resumeService.dto.SkillResponse;
-import com.zdmj.resumeService.entity.Skill;
-import com.zdmj.resumeService.mapper.SkillMapper;
-import jakarta.validation.Validation;
-import jakarta.validation.Validator;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.ArgumentCaptor;
-import org.mockito.Mock;
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.Mockito.*;
+import static org.mockito.ArgumentMatchers.*;
+import java.time.*;
+import java.util.*;
+import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.*;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.test.util.ReflectionTestUtils;
-
-import java.util.Objects;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doReturn;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.spy;
-import static org.mockito.Mockito.verify;
+import org.junit.jupiter.api.extension.ExtendWith;
+import com.zdmj.common.context.CurrentActor;
+import com.zdmj.common.exception.*;
+import com.zdmj.resumeService.dto.*;
+import com.zdmj.resumeService.entity.*;
+import com.zdmj.resumeService.mapper.SkillMapper;
+import com.zdmj.resumeService.service.ResumeSectionValidator;
+import jakarta.validation.*;
 
 @ExtendWith(MockitoExtension.class)
 class SkillServiceImplTest {
-
     private final CurrentActor actor = new CurrentActor(1L);
-
-    @Mock
-    private SkillMapper skillMapper;
-
+    @Mock private SkillMapper skillMapper;
+    private ValidatorFactory factory;
     private SkillServiceImpl service;
 
     @BeforeEach
-    void setUp() {
-        Validator validator = Validation.buildDefaultValidatorFactory().getValidator();
-        service = spy(new SkillServiceImpl(validator));
-        ReflectionTestUtils.setField(Objects.requireNonNull(service), "baseMapper", skillMapper);
+    void setup() {
+        factory = Validation.buildDefaultValidatorFactory();
+        service = new SkillServiceImpl(skillMapper,
+                Clock.fixed(Instant.parse("2024-01-01T00:00:00Z"), ZoneId.of("Asia/Shanghai")),
+                new ResumeSectionValidator(factory.getValidator()));
     }
+
+    @AfterEach
+    void close() { factory.close(); }
 
     @Test
-    void create_success_shouldTrimNameAndClearBlankDescription() {
-        SkillRequest dto = new SkillRequest(null, "  Java  ", "  ");
-
-        doReturn(true).when(service).save(any(Skill.class));
-
-        SkillResponse out = service.create(actor, dto);
-
-        assertEquals("Java", out.name());
-        assertNull(out.description());
-        ArgumentCaptor<Skill> captor = ArgumentCaptor.forClass(Skill.class);
-        verify(service).save(captor.capture());
-        assertEquals(1L, captor.getValue().getUserId());
-        assertEquals("Java", captor.getValue().getName());
-        assertNull(captor.getValue().getDescription());
+    void skills_新增_填写归属与业务字段() {
+        doAnswer(call -> { Skill item = call.getArgument(0); item.setId(10L); return 1; }).when(skillMapper).insert(any(Skill.class));
+        Long id = null;
+        service.replaceAll(actor, List.of(new SkillRequest(id, "  Java  ", "  ")));
+        var capture = ArgumentCaptor.forClass(Skill.class);
+        verify(skillMapper).insert(capture.capture());
+        assertThat(capture.getValue().getUserId()).isEqualTo(1L);
+        assertThat(capture.getValue().getName()).isEqualTo("Java");
+        assertThat(capture.getValue().getDescription()).isNull();
     }
+
 
     @Test
-    void create_blankName_shouldThrowAndSkipSave() {
-        SkillRequest dto = new SkillRequest(null, " ", null);
-
-        BusinessException ex = assertThrows(BusinessException.class, () -> service.create(actor, dto));
-
-        assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), ex.getCode());
-        assertTrue(ex.getMessage().contains("技能名称不能为空"));
-        verify(service, never()).save(any(Skill.class));
+    void skills_更新_按归属写入完整请求并使用应用时钟() {
+        Long id = 10L;
+        Skill existing = new Skill(); existing.setId(id); existing.setUserId(1L);
+        when(skillMapper.selectByUserId(1L)).thenReturn(List.of(existing));
+        when(skillMapper.replaceOwned(eq(1L), any(), any())).thenReturn(1);
+        service.replaceAll(actor, List.of(new SkillRequest(id, "  Java  ", "  ")));
+        var capture = ArgumentCaptor.forClass(SkillRequest.class);
+        verify(skillMapper).replaceOwned(eq(1L), capture.capture(), eq(LocalDateTime.of(2024, 1, 1, 8, 0)));
+        assertThat(capture.getValue().id()).isEqualTo(10L);
+        assertThat(capture.getValue().name()).isEqualTo("Java");
+        assertThat(capture.getValue().description()).isNull();
     }
+
 
     @Test
-    void create_descriptionTooLong_shouldThrowAndSkipSave() {
-        SkillRequest dto = new SkillRequest(null, "Java", "说".repeat(501));
+    void skills_不存在_拒绝且无写入() {
+        Long id = 10L;
 
-        BusinessException ex = assertThrows(BusinessException.class, () -> service.create(actor, dto));
-
-        assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), ex.getCode());
-        assertTrue(ex.getMessage().contains("技能说明长度不能超过500个字符"));
-        verify(service, never()).save(any(Skill.class));
+        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new SkillRequest(id, "  Java  ", "  "))))
+                .isInstanceOfSatisfying(BusinessException.class, ex -> assertThat(ex.getCode()).isEqualTo(ErrorCode.SKILL_NOT_FOUND.getCode()));
+        verify(skillMapper, never()).replaceOwned(any(), any(), any());
+        verify(skillMapper, never()).insert(any(Skill.class));
+        verify(skillMapper, never()).delete(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class));
     }
+
 
     @Test
-    void create_saveFailed_shouldThrowAddFailed() {
-        doReturn(false).when(service).save(any(Skill.class));
-
-        BusinessException ex = assertThrows(BusinessException.class, () -> service.create(actor, validRequest()));
-
-        assertEquals(ErrorCode.SKILL_ADD_FAILED.getCode(), ex.getCode());
+    void skills_他人编号_拒绝且无写入() {
+        Long id = 10L;
+        Skill foreign = new Skill(); foreign.setUserId(2L); when(skillMapper.selectById(10L)).thenReturn(foreign);
+        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new SkillRequest(id, "  Java  ", "  "))))
+                .isInstanceOfSatisfying(BusinessException.class, ex -> assertThat(ex.getCode()).isEqualTo(ErrorCode.NO_PERMISSION.getCode()));
+        verify(skillMapper, never()).replaceOwned(any(), any(), any());
+        verify(skillMapper, never()).insert(any(Skill.class));
+        verify(skillMapper, never()).delete(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class));
     }
+
 
     @Test
-    void update_notOwner_shouldThrowAndSkipUpdateById() {
-        SkillRequest dto = new SkillRequest(10L, "Java", "熟悉 Spring");
-        Skill existing = new Skill();
-        existing.setId(10L);
-        existing.setUserId(2L);
-        doReturn(existing).when(skillMapper).selectById(10L);
-
-        BusinessException ex = assertThrows(BusinessException.class, () -> service.update(actor, dto));
-
-        assertEquals(ErrorCode.NO_PERMISSION.getCode(), ex.getCode());
-        verify(service, never()).updateById(any(Skill.class));
+    void skills_重复编号_在删除之前拒绝() {
+        Long id = 10L;
+        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new SkillRequest(id, "  Java  ", "  "), new SkillRequest(id, "  Java  ", "  "))))
+                .isInstanceOfSatisfying(BusinessException.class, ex -> assertThat(ex.getCode()).isEqualTo(ErrorCode.VALIDATION_ERROR.getCode()));
+        verify(skillMapper, never()).delete(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class));
     }
+
 
     @Test
-    void update_success_shouldReplaceNameAndClearDescription() {
-        SkillRequest dto = new SkillRequest(10L, "Spring", "");
-
-        Skill existing = new Skill();
-        existing.setId(10L);
-        existing.setUserId(1L);
-        existing.setName("Java");
-        existing.setDescription("旧说明");
-        doReturn(existing).when(skillMapper).selectById(10L);
-        doReturn(true).when(service).updateById(any(Skill.class));
-
-        SkillResponse out = service.update(actor, dto);
-
-        assertEquals("Spring", out.name());
-        assertNull(out.description());
-        verify(service).updateById(existing);
+    void skills_空集合_删除当前用户条目() {
+        Skill existing = new Skill(); existing.setId(10L); existing.setUserId(1L);
+        when(skillMapper.selectByUserId(1L)).thenReturn(List.of(existing));
+        when(skillMapper.delete(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class))).thenReturn(1);
+        service.replaceAll(actor, List.of());
+        verify(skillMapper).delete(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class));
+        verify(skillMapper, never()).replaceOwned(any(), any(), any());
     }
+
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 2})
+    void skills_新增数量异常_暴露实现异常(int affected) {
+        Long id = null;
+        when(skillMapper.insert(any(Skill.class))).thenReturn(affected);
+        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new SkillRequest(id, "  Java  ", "  ")))).isInstanceOf(IllegalStateException.class);
+    }
+
 
     @Test
-    void update_updateFailed_shouldThrowUpdateFailed() {
-        SkillRequest dto = new SkillRequest(10L, "Java", "熟悉 Spring");
-        Skill existing = new Skill();
-        existing.setId(10L);
-        existing.setUserId(1L);
-        doReturn(existing).when(skillMapper).selectById(10L);
-        doReturn(false).when(service).updateById(any(Skill.class));
-
-        BusinessException ex = assertThrows(BusinessException.class, () -> service.update(actor, dto));
-
-        assertEquals(ErrorCode.SKILL_UPDATE_FAILED.getCode(), ex.getCode());
+    void skills_更新数量异常_暴露实现异常() {
+        Long id = 10L;
+        Skill existing = new Skill(); existing.setId(id); existing.setUserId(1L);
+        when(skillMapper.selectByUserId(1L)).thenReturn(List.of(existing));
+        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new SkillRequest(id, "  Java  ", "  ")))).isInstanceOf(IllegalStateException.class);
     }
+
 
     @Test
-    void delete_removeFailed_shouldThrowDeleteFailed() {
-        Skill existing = new Skill();
-        existing.setId(11L);
-        existing.setUserId(1L);
-        doReturn(existing).when(skillMapper).selectById(11L);
-        doReturn(false).when(service).removeById(11L);
-
-        BusinessException ex = assertThrows(BusinessException.class, () -> service.delete(actor, 11L));
-
-        assertEquals(ErrorCode.SKILL_DELETE_FAILED.getCode(), ex.getCode());
-        verify(service).removeById(11L);
+    void skills_删除数量异常_暴露实现异常() {
+        Skill existing = new Skill(); existing.setId(10L); existing.setUserId(1L);
+        when(skillMapper.selectByUserId(1L)).thenReturn(List.of(existing));
+        assertThatThrownBy(() -> service.replaceAll(actor, List.of())).isInstanceOf(IllegalStateException.class);
     }
+
 
     @Test
-    void delete_notOwner_shouldThrowNoPermission() {
-        Skill existing = new Skill();
-        existing.setId(11L);
-        existing.setUserId(2L);
-        doReturn(existing).when(skillMapper).selectById(11L);
-
-        BusinessException ex = assertThrows(BusinessException.class, () -> service.delete(actor, 11L));
-
-        assertEquals(ErrorCode.NO_PERMISSION.getCode(), ex.getCode());
-        verify(service, never()).removeById(11L);
+    void 技能_空白名称和超长说明_校验拒绝() {
+        for (SkillRequest request : List.of(new SkillRequest(null, " ", null), new SkillRequest(null, "Java", "说".repeat(501)))) {
+            assertThatThrownBy(() -> service.replaceAll(actor, List.of(request)))
+                    .isInstanceOfSatisfying(BusinessException.class, ex -> assertThat(ex.getCode()).isEqualTo(1001));
+        }
+        verify(skillMapper, never()).insert(any(Skill.class));
     }
 
-    private static SkillRequest validRequest() {
-        SkillRequest dto = new SkillRequest(null, "Java", "熟悉 Spring");
-
-        return dto;
-    }
 }

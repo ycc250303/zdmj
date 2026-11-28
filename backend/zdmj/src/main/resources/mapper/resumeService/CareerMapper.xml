@@ -8,4 +8,14 @@
         WHERE user_id = #{userId}
         ORDER BY start_date DESC
     </select>
+    <update id="replaceOwned">
+        UPDATE careers
+        SET company = #{dto.company,jdbcType=VARCHAR},
+            position = #{dto.position,jdbcType=VARCHAR},
+            start_date = #{dto.startDate,jdbcType=DATE},
+            end_date = #{dto.endDate,jdbcType=DATE},
+            details = #{dto.details,jdbcType=VARCHAR},
+            updated_at = #{updatedAt}
+        WHERE id = #{dto.id} AND user_id = #{userId}
+    </update>
 </mapper>

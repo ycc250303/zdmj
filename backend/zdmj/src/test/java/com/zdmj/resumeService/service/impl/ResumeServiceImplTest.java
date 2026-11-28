@@ -15,22 +15,17 @@ import com.zdmj.resumeService.dto.ResumeContentSaveRequest;
 import com.zdmj.resumeService.dto.ResumePersonalInfoDTO;
 import com.zdmj.resumeService.dto.ResumeImportParseRequest;
 import com.zdmj.resumeService.dto.ResumeImportParseResponse;
-import com.zdmj.resumeService.dto.SkillRequest;
-import com.zdmj.resumeService.entity.Skill;
-import com.zdmj.resumeService.mapper.AwardMapper;
-import com.zdmj.resumeService.mapper.CareerMapper;
-import com.zdmj.resumeService.mapper.EducationMapper;
-import com.zdmj.resumeService.mapper.ProjectExperienceMapper;
-import com.zdmj.resumeService.mapper.ResumeContentRow;
-import com.zdmj.resumeService.mapper.ResumeMapper;
-import com.zdmj.resumeService.mapper.SkillMapper;
 import com.zdmj.resumeService.service.AwardService;
-import com.zdmj.userAuthService.api.AccountProfileUpdate;
-import com.zdmj.userAuthService.api.AccountProfileUpdater;
 import com.zdmj.resumeService.service.CareerService;
 import com.zdmj.resumeService.service.EducationService;
 import com.zdmj.resumeService.service.ProjectExperienceService;
+import com.zdmj.resumeService.mapper.ResumeContentRow;
+import com.zdmj.resumeService.mapper.ResumeMapper;
 import com.zdmj.resumeService.service.SkillService;
+import com.zdmj.resumeService.service.ResumeSectionValidator;
+import com.zdmj.resumeService.dto.SkillRequest;
+import com.zdmj.userAuthService.api.AccountProfileUpdate;
+import com.zdmj.userAuthService.api.AccountProfileUpdater;
 import jakarta.validation.Validator;
 import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
 import org.junit.jupiter.api.BeforeEach;
@@ -66,29 +61,19 @@ class ResumeServiceImplTest {
     @Mock
     private ResumeMapper resumeMapper;
     @Mock
-    private EducationMapper educationMapper;
-    @Mock
-    private ProjectExperienceMapper projectExperienceMapper;
-    @Mock
-    private CareerMapper careerMapper;
-    @Mock
-    private AwardMapper awardMapper;
-    @Mock
-    private SkillMapper skillMapper;
-    @Mock
-    private AccountProfileUpdater userService;
-    @Mock
-    private ModelGateway modelGateway;
-    @Mock
     private EducationService educationService;
+    @Mock
+    private ProjectExperienceService projectExperienceService;
     @Mock
     private CareerService careerService;
     @Mock
     private AwardService awardService;
     @Mock
-    private ProjectExperienceService projectExperienceService;
-    @Mock
     private SkillService skillService;
+    @Mock
+    private AccountProfileUpdater userService;
+    @Mock
+    private ModelGateway modelGateway;
     @Mock
     private Validator validator;
     @Mock
@@ -99,9 +84,8 @@ class ResumeServiceImplTest {
     @BeforeEach
     void setUp() {
         resumeService = new ResumeServiceImpl(
-                educationMapper, projectExperienceMapper, careerMapper, awardMapper, skillMapper, resumeMapper,
-                userService, modelGateway, educationService, careerService, awardService, projectExperienceService,
-                skillService, validator, pdfParserUtil, Jackson2ObjectMapperBuilder.json().build());
+                educationService, projectExperienceService, careerService, awardService, skillService, resumeMapper,
+                userService, modelGateway, new ResumeSectionValidator(validator), pdfParserUtil, Jackson2ObjectMapperBuilder.json().build());
     }
 
     @Test
@@ -115,7 +99,7 @@ class ResumeServiceImplTest {
         assertEquals(1, out.size());
         assertEquals(9L, out.get(0).skills().get(0).id());
         assertEquals("Java", out.get(0).skills().get(0).name());
-        verify(educationMapper, never()).selectByUserId(any());
+        org.mockito.Mockito.verifyNoInteractions(educationService);
     }
 
     @Test
@@ -157,7 +141,7 @@ class ResumeServiceImplTest {
         assertEquals("张三", out.personalInfo().name());
         assertEquals("https://example.com", out.personalInfo().homepageUrl());
         assertEquals("上海", out.personalInfo().preferredWorkCity());
-        verify(educationMapper, never()).selectByUserId(any());
+        org.mockito.Mockito.verifyNoInteractions(educationService);
     }
 
     @Test
@@ -427,171 +411,47 @@ class ResumeServiceImplTest {
     }
 
     @Test
-    void saveMyResumeContent_shouldSyncSkill() {
-        doReturn(List.of()).when(educationMapper).selectByUserId(1L);
-        doReturn(List.of()).when(careerMapper).selectByUserId(1L);
-        doReturn(List.of()).when(projectExperienceMapper).selectByUserId(1L);
-        doReturn(List.of()).when(awardMapper).selectByUserId(1L);
-        Skill existingSkill = new Skill();
-        existingSkill.setId(9L);
-        existingSkill.setUserId(1L);
-        doReturn(List.of(existingSkill)).when(skillMapper).selectByUserId(1L);
+    void saveImportedContent_shouldUpdatePersonalInfoThroughPublicInterface() {
         doReturn(java.util.Set.of()).when(validator).validate(any(), any(Class[].class));
         doReturn(emptyContent()).when(resumeMapper).selectContentByUserId(1L);
-
-        var request = new com.zdmj.resumeService.dto.ResumeContentSaveRequest();
-        var skill = new com.zdmj.resumeService.dto.SkillRequest(9L, "Java", null);
-
-        request.setSkills(List.of(skill));
-        request.setEducations(List.of());
-        request.setCareers(List.of());
-        request.setProjects(List.of());
-        request.setAwards(List.of());
-
-        resumeService.saveMyResumeContent(actor, request);
-
-        verify(skillService).updateOwned(eq(existingSkill), any());
-        verify(skillMapper, never()).selectById(any());
-        verify(userService, never()).synchronizeProfile(eq(actor), any());
-    }
-
-    @Test
-    void saveMyResumeContent_duplicateSkillId_shouldUpdateEachSubmission() {
-        doReturn(List.of()).when(educationMapper).selectByUserId(1L);
-        doReturn(List.of()).when(careerMapper).selectByUserId(1L);
-        doReturn(List.of()).when(projectExperienceMapper).selectByUserId(1L);
-        doReturn(List.of()).when(awardMapper).selectByUserId(1L);
-        Skill existingSkill = new Skill();
-        existingSkill.setId(9L);
-        existingSkill.setUserId(1L);
-        doReturn(List.of(existingSkill)).when(skillMapper).selectByUserId(1L);
-        doReturn(java.util.Set.of()).when(validator).validate(any(), any(Class[].class));
-        doReturn(emptyContent()).when(resumeMapper).selectContentByUserId(1L);
-
-        SkillRequest first = new SkillRequest(9L, "Java", null);
-
-        SkillRequest second = new SkillRequest(9L, "Python", null);
-
-        ResumeContentSaveRequest request = new ResumeContentSaveRequest();
-        request.setSkills(List.of(first, second));
-        request.setEducations(List.of());
-        request.setCareers(List.of());
-        request.setProjects(List.of());
-        request.setAwards(List.of());
-
-        resumeService.saveMyResumeContent(actor, request);
-
-        verify(skillService, times(2)).updateOwned(eq(existingSkill), any());
-        verify(skillMapper, never()).selectById(any());
-        verify(skillService, never()).deleteOwned(any());
-    }
-
-    @Test
-    void saveMyResumeContent_emptySkills_shouldDeleteExisting() {
-        doReturn(List.of()).when(educationMapper).selectByUserId(1L);
-        doReturn(List.of()).when(careerMapper).selectByUserId(1L);
-        doReturn(List.of()).when(projectExperienceMapper).selectByUserId(1L);
-        doReturn(List.of()).when(awardMapper).selectByUserId(1L);
-        Skill existingSkill = new Skill();
-        existingSkill.setId(9L);
-        existingSkill.setUserId(1L);
-        doReturn(List.of(existingSkill)).when(skillMapper).selectByUserId(1L);
-        doReturn(emptyContent()).when(resumeMapper).selectContentByUserId(1L);
-
         ResumeContentSaveRequest request = new ResumeContentSaveRequest();
         request.setSkills(List.of());
         request.setEducations(List.of());
         request.setCareers(List.of());
         request.setProjects(List.of());
         request.setAwards(List.of());
-
-        resumeService.saveMyResumeContent(actor, request);
-
-        verify(skillService).deleteOwned(9L);
-        verify(skillMapper, never()).selectById(any());
-        verify(skillService, never()).create(eq(actor), any());
-        verify(skillService, never()).updateOwned(any(), any());
-    }
-
-    @Test
-    void saveMyResumeContent_shouldUpdatePersonalInfoThroughUserService() {
-        doReturn(List.of()).when(educationMapper).selectByUserId(1L);
-        doReturn(List.of()).when(careerMapper).selectByUserId(1L);
-        doReturn(List.of()).when(projectExperienceMapper).selectByUserId(1L);
-        doReturn(List.of()).when(awardMapper).selectByUserId(1L);
-        Skill existingSkill = new Skill();
-        existingSkill.setId(9L);
-        existingSkill.setUserId(1L);
-        doReturn(List.of(existingSkill)).when(skillMapper).selectByUserId(1L);
-        doReturn(java.util.Set.of()).when(validator).validate(any(), any(Class[].class));
-        doReturn(emptyContent()).when(resumeMapper).selectContentByUserId(1L);
-
-        ResumePersonalInfoDTO personalInfo = new ResumePersonalInfoDTO("  张三  ", "", " https://example.com ", " 上海 ");
-
-        ResumeContentSaveRequest request = new ResumeContentSaveRequest();
-        SkillRequest skill = new SkillRequest(9L, "Java", null);
-
-        request.setSkills(List.of(skill));
-        request.setEducations(List.of());
-        request.setCareers(List.of());
-        request.setProjects(List.of());
-        request.setAwards(List.of());
-        request.setPersonalInfo(personalInfo);
-
-        resumeService.saveMyResumeContent(actor, request);
-
+        request.setPersonalInfo(new ResumePersonalInfoDTO("  张三  ", "", " https://example.com ", " 上海 "));
+        resumeService.saveImportedContent(actor, request);
+        verify(skillService).replaceAll(actor, request.getSkills());
+        verify(educationService).replaceAll(actor, request.getEducations());
+        verify(careerService).replaceAll(actor, request.getCareers());
+        verify(projectExperienceService).replaceAll(actor, request.getProjects());
+        verify(awardService).replaceAll(actor, request.getAwards());
         ArgumentCaptor<AccountProfileUpdate> update = ArgumentCaptor.forClass(AccountProfileUpdate.class);
         verify(userService).synchronizeProfile(eq(actor), update.capture());
         assertEquals("  张三  ", update.getValue().name());
         assertEquals("", update.getValue().phone());
         assertEquals(" https://example.com ", update.getValue().website());
         assertEquals(" 上海 ", update.getValue().preferredWorkCity());
-        verify(skillMapper, never()).selectById(any());
     }
 
     @Test
-    void saveMyResumeContent_foreignSkillId_shouldRejectWithoutWrite() {
-        doReturn(List.of()).when(skillMapper).selectByUserId(1L);
-        Skill foreign = new Skill();
-        foreign.setId(9L);
-        foreign.setUserId(2L);
-        doReturn(foreign).when(skillMapper).selectById(9L);
-        doReturn(java.util.Set.of()).when(validator).validate(any(), any(Class[].class));
-
-        SkillRequest skill = new SkillRequest(9L, "Java", null);
-
-        ResumeContentSaveRequest request = new ResumeContentSaveRequest();
-        request.setSkills(List.of(skill));
-        request.setEducations(List.of());
-        request.setCareers(List.of());
-        request.setProjects(List.of());
-        request.setAwards(List.of());
-
-        BusinessException ex = assertThrows(BusinessException.class, () -> resumeService.saveMyResumeContent(actor, request));
-
-        assertEquals(ErrorCode.NO_PERMISSION.getCode(), ex.getCode());
-        verify(skillService, never()).updateOwned(any(), any());
-    }
-
-    @Test
-    void saveMyResumeContent_missingSkillId_shouldRejectWithoutWrite() {
-        doReturn(List.of()).when(skillMapper).selectByUserId(1L);
-        doReturn(null).when(skillMapper).selectById(9L);
-        doReturn(java.util.Set.of()).when(validator).validate(any(), any(Class[].class));
-
-        SkillRequest skill = new SkillRequest(9L, "Java", null);
-
-        ResumeContentSaveRequest request = new ResumeContentSaveRequest();
-        request.setSkills(List.of(skill));
-        request.setEducations(List.of());
-        request.setCareers(List.of());
-        request.setProjects(List.of());
-        request.setAwards(List.of());
-
-        BusinessException ex = assertThrows(BusinessException.class, () -> resumeService.saveMyResumeContent(actor, request));
-
-        assertEquals(ErrorCode.SKILL_NOT_FOUND.getCode(), ex.getCode());
-        verify(skillService, never()).updateOwned(any(), any());
+    void 栏目保存_委托对应业务服务并返回聚合查询结果() {
+        ResumeContentRow row = emptyContent();
+        row.setSkills("[{\"id\":9,\"name\":\"Java\"}]");
+        doReturn(row).when(resumeMapper).selectContentByUserId(1L);
+        List<SkillRequest> skills = List.of(new SkillRequest(null, "Java", null));
+        assertEquals("Java", resumeService.saveSkills(actor, skills).skills().get(0).name());
+        resumeService.saveEducations(actor, List.of());
+        resumeService.saveCareers(actor, List.of());
+        resumeService.saveProjects(actor, List.of());
+        resumeService.saveAwards(actor, List.of());
+        verify(skillService).replaceAll(same(actor), same(skills));
+        verify(educationService).replaceAll(actor, List.of());
+        verify(careerService).replaceAll(actor, List.of());
+        verify(projectExperienceService).replaceAll(actor, List.of());
+        verify(awardService).replaceAll(actor, List.of());
+        verify(resumeMapper, times(5)).selectContentByUserId(1L);
     }
 
     private static ResumeContentRow emptyContent() {

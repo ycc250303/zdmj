@@ -46,7 +46,7 @@ class LogicalReferenceIntegrityIT extends IntegrationTestBase {
         TestUsers.Pair pair = testUsers.createPair();
         String tokenA = testJwt.authorize(pair.userA());
         String tokenB = testJwt.authorize(pair.userB());
-        String created = ApiClient.requireOk(api.put(tokenB, "/resumes/me/content", """
+        String created = ApiClient.requireOk(api.put(tokenB, "/resumes/import/content", """
                 {
                   "skills": [{"name": "Java"}],
                   "educations": [{"school": "用户B大学", "major": "计算机", "degree": 3, "startDate": "2020-09-01", "endDate": "2024-06-30"}],
@@ -66,7 +66,7 @@ class LogicalReferenceIntegrityIT extends IntegrationTestBase {
         ApiClient.assertProblem(mockMvc.perform(asyncDispatch(missingConversation)).andReturn(), 404, 9003);
         assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM messages", Integer.class)).isZero();
 
-        MvcResult foreignEducation = api.put(tokenA, "/resumes/me/content", contentJson(foreignEducationId));
+        MvcResult foreignEducation = api.put(tokenA, "/resumes/import/content", contentJson(foreignEducationId));
         ApiClient.assertProblem(foreignEducation, 403, 1003);
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT count(*) FROM skills WHERE user_id = ?", Integer.class, pair.userA().getId())).isZero();

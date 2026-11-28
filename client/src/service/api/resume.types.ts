@@ -201,3 +201,15 @@ export interface ResumeImportParseResult {
 export interface ResumeImportParseRequest {
   rawText?: string;
 }
+
+/** 日常独立保存的简历栏目。 */
+export type ResumeSection = 'personalInfo' | 'skills' | 'educations' | 'careers' | 'projects' | 'awards';
+
+export interface ResumeSectionPayloads {
+  personalInfo: ResumePersonalInfo;
+  skills: { items: ResumeContentSaveRequest['skills'] };
+  educations: { items: ResumeContentSaveRequest['educations'] };
+  careers: { items: ResumeContentSaveRequest['careers'] };
+  projects: { items: ResumeContentSaveRequest['projects'] };
+  awards: { items: ResumeContentSaveRequest['awards'] };
+}

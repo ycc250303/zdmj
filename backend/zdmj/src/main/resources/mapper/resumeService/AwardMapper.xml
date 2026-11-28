@@ -8,4 +8,12 @@
         WHERE user_id = #{userId}
         ORDER BY award_date DESC
     </select>
+    <update id="replaceOwned">
+        UPDATE awards
+        SET name = #{dto.name,jdbcType=VARCHAR},
+            award_date = #{dto.awardDate,jdbcType=DATE},
+            description = #{dto.description,jdbcType=VARCHAR},
+            updated_at = #{updatedAt}
+        WHERE id = #{dto.id} AND user_id = #{userId}
+    </update>
 </mapper>

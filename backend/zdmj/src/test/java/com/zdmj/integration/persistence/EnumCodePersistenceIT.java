@@ -36,7 +36,7 @@ class EnumCodePersistenceIT extends IntegrationTestBase {
     @Test
     void 枚举码_合法值经整份保存写入_读取仍返回原整数码() throws Exception {
         String token = testJwt.authorize(testUsers.createPair().userA());
-        String saved = ApiClient.requireOk(api.put(token, "/resumes/me/content", content(3, "竞赛奖")));
+        String saved = ApiClient.requireOk(api.put(token, "/resumes/import/content", content(3, "竞赛奖")));
         long educationId = JsonPath.<Number>read(saved, "$.data.educations[0].id").longValue();
 
         assertThat(jdbcTemplate.queryForObject("SELECT degree FROM educations WHERE id = ?", Integer.class,
@@ -52,9 +52,9 @@ class EnumCodePersistenceIT extends IntegrationTestBase {
     @Test
     void 枚举码_空值和越界值_拒绝整份保存且数据库没有新行() throws Exception {
         String token = testJwt.authorize(testUsers.createPair().userA());
-        ApiClient.assertProblem(api.put(token, "/resumes/me/content", content(null, "竞赛奖")), 400, 1001);
-        ApiClient.assertProblem(api.put(token, "/resumes/me/content", content(9, "竞赛奖")), 400, 1001);
-        ApiClient.assertProblem(api.put(token, "/resumes/me/content", content(3, null)), 400, 1001);
+        ApiClient.assertProblem(api.put(token, "/resumes/import/content", content(null, "竞赛奖")), 400, 1001);
+        ApiClient.assertProblem(api.put(token, "/resumes/import/content", content(9, "竞赛奖")), 400, 1001);
+        ApiClient.assertProblem(api.put(token, "/resumes/import/content", content(3, null)), 400, 1001);
         assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM educations", Integer.class)).isZero();
         assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM awards", Integer.class)).isZero();
     }

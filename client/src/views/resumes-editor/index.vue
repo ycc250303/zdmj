@@ -9,16 +9,7 @@ defineOptions({ name: 'ResumesEditor' });
 
 const resumeStore = useResumeStore();
 
-onMounted(async () => {
-  const loaded = await resumeStore.load();
-  if (loaded && !resumeStore.draft) {
-    resumeStore.beginEdit();
-  }
-});
-
-function save() {
-  resumeStore.save(true);
-}
+onMounted(() => resumeStore.load());
 </script>
 
 <template>
@@ -28,18 +19,21 @@ function save() {
         <div class="h-full w-full flex flex-col border-r border-slate-200 bg-white">
           <div class="sticky top-0 z-10 flex items-center justify-between border-b border-slate-200 bg-slate-50 p-4">
             <h2 class="text-slate-800 font-bold">{{ $t('page.resume.manageContent') }}</h2>
-            <NButton
-              type="primary"
-              size="medium"
-              :loading="resumeStore.isSaving"
-              :disabled="!resumeStore.draft"
-              @click="save"
-            >
-              {{ $t('page.resume.saveSync') }}
-            </NButton>
           </div>
           <div class="flex-1 overflow-y-auto p-4">
-            <ResumeEditPanel v-if="resumeStore.draft" v-model:draft="resumeStore.draft" :show-hint="false" />
+            <ResumeEditPanel
+              v-if="resumeStore.draft"
+              v-model:draft="resumeStore.draft"
+              :show-hint="false"
+              :active-section="resumeStore.activeSection"
+              :active-item-key="resumeStore.activeItemKey"
+              :saving="resumeStore.isSaving"
+              @edit="resumeStore.beginEdit"
+              @add="resumeStore.addItem"
+              @remove="resumeStore.removeItem"
+              @save="resumeStore.saveSection"
+              @cancel="resumeStore.cancelSection"
+            />
           </div>
         </div>
       </template>
