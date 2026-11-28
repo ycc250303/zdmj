@@ -1,6 +1,7 @@
 package com.zdmj.common.security;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.Map;
@@ -10,9 +11,9 @@ import javax.crypto.SecretKey;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
-import com.zdmj.common.util.DateTimeUtil;
-
 import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.JwtException;
+import io.jsonwebtoken.JwtParser;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 
@@ -28,15 +29,23 @@ public class JwtTokenService {
     private static final long EXPIRATION_MILLIS = 7L * 24 * 60 * 60 * 1000L;
 
     private final SecretKey signingKey;
+    private final Clock clock;
+    private final JwtParser parser;
 
     /**
      * @param secret {@code JWT_SECRET}，空白时拒绝启动
+     * @param clock 签发和解析过期时间共用的应用时钟
      */
-    public JwtTokenService(@Value("${app.jwt.secret}") String secret) {
+    public JwtTokenService(@Value("${app.jwt.secret}") String secret, Clock clock) {
         if (secret == null || secret.isBlank()) {
             throw new IllegalStateException("JWT_SECRET 未配置，请在项目根目录 .env 中设置");
         }
         this.signingKey = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
+        this.clock = java.util.Objects.requireNonNull(clock, "应用时钟不能为空");
+        this.parser = Jwts.parser()
+                .verifyWith(signingKey)
+                .clock(() -> Date.from(clock.instant()))
+                .build();
     }
 
     /**
@@ -51,7 +60,7 @@ public class JwtTokenService {
         claims.put("userId", userId);
         claims.put("username", username);
 
-        Date now = Date.from(DateTimeUtil.clock().instant());
+        Date now = Date.from(clock.instant());
         Date expiration = new Date(now.getTime() + EXPIRATION_MILLIS);
 
         return Jwts.builder()
@@ -64,83 +73,23 @@ public class JwtTokenService {
     }
 
     /**
-     * 验签并读取声明。签名无效或格式错误时返回 {@code null}。
+     * 使用应用时钟一次验签并校验有效期，返回供认证复用的声明。
      *
      * @param token 请求中的令牌
-     * @return 声明；无法解析时为 {@code null}
+     * @return 已验证声明；令牌无效、已过期或缺少认证所需字段时为 {@code null}
      */
     public Claims getClaimsFromToken(String token) {
         try {
-            return Jwts.parser()
-                    .verifyWith(signingKey)
-                    .build()
-                    .parseSignedClaims(token)
-                    .getPayload();
-        } catch (Exception e) {
+            Claims claims = parser.parseSignedClaims(token).getPayload();
+            Object userId = claims.get("userId");
+            if (claims.getExpiration() == null
+                    || !(userId instanceof Integer || userId instanceof Long)
+                    || !(claims.get("username") instanceof String)) {
+                return null;
+            }
+            return claims;
+        } catch (JwtException | IllegalArgumentException e) {
             return null;
         }
-    }
-
-    /**
-     * 从令牌读取用户编号。
-     *
-     * @param token 请求中的令牌
-     * @return 用户编号；无法解析时为 {@code null}
-     */
-    public Long getUserIdFromToken(String token) {
-        Claims claims = getClaimsFromToken(token);
-        if (claims == null) {
-            return null;
-        }
-        Object userId = claims.get("userId");
-        if (userId instanceof Integer integerId) {
-            return integerId.longValue();
-        }
-        return (Long) userId;
-    }
-
-    /**
-     * 从令牌读取用户名。
-     *
-     * @param token 请求中的令牌
-     * @return 用户名；无法解析时为 {@code null}
-     */
-    public String getUsernameFromToken(String token) {
-        Claims claims = getClaimsFromToken(token);
-        if (claims == null) {
-            return null;
-        }
-        return (String) claims.get("username");
-    }
-
-    /**
-     * 验签并确认令牌未过期。
-     *
-     * @param token 请求中的令牌
-     * @return 签名有效且未过期时为 {@code true}
-     */
-    public boolean validateToken(String token) {
-        try {
-            Claims claims = getClaimsFromToken(token);
-            return claims != null && !isTokenExpired(claims);
-        } catch (Exception e) {
-            return false;
-        }
-    }
-
-    /**
-     * 读取令牌过期时间。
-     *
-     * @param token 请求中的令牌
-     * @return 过期时间；无法解析时为 {@code null}
-     */
-    public Date getExpirationDateFromToken(String token) {
-        Claims claims = getClaimsFromToken(token);
-        return claims != null ? claims.getExpiration() : null;
-    }
-
-    private boolean isTokenExpired(Claims claims) {
-        Date expiration = claims.getExpiration();
-        return expiration.before(Date.from(DateTimeUtil.clock().instant()));
     }
 }

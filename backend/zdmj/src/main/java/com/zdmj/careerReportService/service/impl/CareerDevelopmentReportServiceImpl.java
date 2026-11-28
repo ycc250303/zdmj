@@ -23,7 +23,7 @@ import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.aiService.api.ModelGateway;
 import com.zdmj.aiService.api.ModelRequest;
 import com.zdmj.common.context.CurrentActor;
-import com.zdmj.common.util.DateTimeUtil;
+import java.time.Clock;
 import com.zdmj.jobService.api.JobListItemResponse;
 import com.zdmj.jobService.api.JobReader;
 import com.zdmj.matchService.api.JobMatchSnapshot;
@@ -84,6 +84,7 @@ public class CareerDevelopmentReportServiceImpl
     private final KnowledgeRagService knowledgeRagService;
     private final TransactionTemplate transactionTemplate;
     private final JdbcTemplate jdbcTemplate;
+    private final Clock clock;
 
     @Override
     public CareerReportResponse getLatestOrNull(CurrentActor actor, Long jobId) {
@@ -462,8 +463,8 @@ public class CareerDevelopmentReportServiceImpl
     }
 
     /** 报告生成/润色使用的「今天」日期（Asia/Shanghai，yyyy-MM-dd）。 */
-    private static String reportContextDate() {
-        return LocalDate.now(DateTimeUtil.getDefaultZoneId()).format(REPORT_DATE_FMT);
+    private String reportContextDate() {
+        return LocalDate.now(clock).format(REPORT_DATE_FMT);
     }
 
     /**

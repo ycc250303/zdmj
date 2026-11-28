@@ -69,6 +69,8 @@ class UserServiceImplTest {
             "test-jwt-secret-key-for-jwt-token-generation-2024-very-long-secret-key";
     private static final PasswordEncoder PASSWORD_ENCODER = new BCryptPasswordEncoder();
 
+    private final java.time.Clock clock = java.time.Clock.fixed(
+            java.time.Instant.parse("2024-09-01T00:30:00Z"), com.zdmj.common.config.TimeConfiguration.ZONE_ID);
     private UserLoginServiceImpl userService;
     private static boolean tableInfoInitialized = false;
 
@@ -76,7 +78,7 @@ class UserServiceImplTest {
     void setUp() {
         initMybatisPlusLambdaCache();
         userService = spy(new UserLoginServiceImpl(
-                userMapper, verificationCodeService, jwtSessionStore, new JwtTokenService(TEST_JWT_SECRET)));
+                userMapper, verificationCodeService, jwtSessionStore, new JwtTokenService(TEST_JWT_SECRET, clock), clock));
     }
 
     @Test

@@ -1,7 +1,6 @@
-package com.zdmj.resumeService.utils;
+package com.zdmj.resumeService.service;
 
 import com.zdmj.common.exception.BusinessException;
-import com.zdmj.common.util.DateTimeUtil;
 import com.zdmj.common.exception.ErrorCode;
 import org.junit.jupiter.api.Test;
 
@@ -11,11 +10,11 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-class DateRangeUtilTest {
+class ExperienceDateValidatorTest {
 
     @Test
     void rejectIfEndBeforeStart_whenEndBeforeStart_shouldThrowGivenErrorCode() {
-        BusinessException ex = assertThrows(BusinessException.class, () -> DateTimeUtil.rejectIfEndBeforeStart(
+        BusinessException ex = assertThrows(BusinessException.class, () -> ExperienceDateValidator.rejectIfEndBeforeStart(
                 LocalDate.of(2024, 1, 1), LocalDate.of(2023, 1, 1), ErrorCode.CAREER_LEAVE_TIME_INVALID));
 
         assertEquals(ErrorCode.CAREER_LEAVE_TIME_INVALID.getCode(), ex.getCode());
@@ -23,11 +22,11 @@ class DateRangeUtilTest {
 
     @Test
     void rejectIfEndBeforeStart_whenEitherDateMissingOrEndNotBeforeStart_shouldPass() {
-        assertDoesNotThrow(() -> DateTimeUtil.rejectIfEndBeforeStart(
+        assertDoesNotThrow(() -> ExperienceDateValidator.rejectIfEndBeforeStart(
                 null, LocalDate.of(2024, 1, 1), ErrorCode.PROJECT_END_TIME_INVALID));
-        assertDoesNotThrow(() -> DateTimeUtil.rejectIfEndBeforeStart(
+        assertDoesNotThrow(() -> ExperienceDateValidator.rejectIfEndBeforeStart(
                 LocalDate.of(2024, 1, 1), null, ErrorCode.EDUCATION_GRADUATE_TIME_INVALID));
-        assertDoesNotThrow(() -> DateTimeUtil.rejectIfEndBeforeStart(
+        assertDoesNotThrow(() -> ExperienceDateValidator.rejectIfEndBeforeStart(
                 LocalDate.of(2024, 1, 1), LocalDate.of(2024, 1, 1), ErrorCode.CAREER_LEAVE_TIME_INVALID));
     }
 }

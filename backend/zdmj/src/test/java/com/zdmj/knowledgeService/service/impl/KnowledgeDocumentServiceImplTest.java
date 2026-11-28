@@ -39,7 +39,7 @@ class KnowledgeDocumentServiceImplTest {
     private KnowledgeDocumentServiceImpl service() {
         var manager = mock(PlatformTransactionManager.class);
         when(manager.getTransaction(any())).thenReturn(mock(TransactionStatus.class));
-        return new KnowledgeDocumentServiceImpl(mapper, embedding, files, vectors, new TransactionTemplate(manager));
+        return new KnowledgeDocumentServiceImpl(mapper, embedding, files, vectors, new TransactionTemplate(manager), new com.zdmj.common.config.TimeConfiguration().applicationClock());
     }
 
     @Test void 无权查看文档_不读取原文件() {

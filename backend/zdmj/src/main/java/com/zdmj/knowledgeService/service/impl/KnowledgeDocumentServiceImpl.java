@@ -22,6 +22,8 @@ import com.zdmj.knowledgeService.mapper.KnowledgeDocumentMapper;
 import com.zdmj.knowledgeService.mapper.KnowledgeVectorMapper;
 import com.zdmj.knowledgeService.service.KnowledgeDocumentService;
 import com.zdmj.knowledgeService.service.KnowledgeEmbeddingService;
+import java.time.Clock;
+import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -41,6 +43,7 @@ public class KnowledgeDocumentServiceImpl implements KnowledgeDocumentService {
     private final FileUploadService fileUploadService;
     private final KnowledgeVectorMapper knowledgeVectorMapper;
     private final TransactionTemplate transactionTemplate;
+    private final Clock clock;
 
     @Override
     public KnowledgeDocumentResponse create(CurrentActor actor, KnowledgeDocumentRequest request) {
@@ -282,12 +285,12 @@ public class KnowledgeDocumentServiceImpl implements KnowledgeDocumentService {
             knowledgeDocumentMapper.update(null, new LambdaUpdateWrapper<KnowledgeDocument>()
                     .eq(KnowledgeDocument::getScope, KnowledgeScopeEnum.USER.getCode()).eq(KnowledgeDocument::getFileStatus, KnowledgeFileStatusEnum.WRITING.code())
                     .set(KnowledgeDocument::getFileStatus, KnowledgeFileStatusEnum.FAILED.code())
-                    .set(KnowledgeDocument::getUpdatedAt, com.zdmj.common.util.DateTimeUtil.now()));
+                    .set(KnowledgeDocument::getUpdatedAt, LocalDateTime.now(clock)));
             knowledgeDocumentMapper.update(null, new LambdaUpdateWrapper<KnowledgeDocument>()
                     .eq(KnowledgeDocument::getScope, KnowledgeScopeEnum.USER.getCode()).eq(KnowledgeDocument::getEmbeddingStatus, KnowledgeEmbeddingStatusEnum.RUNNING.getCode())
                     .set(KnowledgeDocument::getEmbeddingStatus, KnowledgeEmbeddingStatusEnum.FAILED.getCode())
                     .set(KnowledgeDocument::getLastError, "处理被中断，请重新处理文档")
-                    .set(KnowledgeDocument::getUpdatedAt, com.zdmj.common.util.DateTimeUtil.now()));
+                    .set(KnowledgeDocument::getUpdatedAt, LocalDateTime.now(clock)));
         });
     }
 
@@ -307,10 +310,10 @@ public class KnowledgeDocumentServiceImpl implements KnowledgeDocumentService {
         }
     }
 
-    private static LambdaUpdateWrapper<KnowledgeDocument> owned(CurrentActor actor, Long id) {
+    private LambdaUpdateWrapper<KnowledgeDocument> owned(CurrentActor actor, Long id) {
         return new LambdaUpdateWrapper<KnowledgeDocument>().eq(KnowledgeDocument::getId, id)
                 .eq(KnowledgeDocument::getScope, KnowledgeScopeEnum.USER.getCode()).eq(KnowledgeDocument::getUserId, actor.userId())
-                .set(KnowledgeDocument::getUpdatedAt, com.zdmj.common.util.DateTimeUtil.now());
+                .set(KnowledgeDocument::getUpdatedAt, LocalDateTime.now(clock));
     }
 
     private static LambdaQueryWrapper<KnowledgeDocument> ownedQuery(CurrentActor actor, Long id) {

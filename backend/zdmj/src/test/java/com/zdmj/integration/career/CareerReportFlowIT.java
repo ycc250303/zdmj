@@ -33,6 +33,11 @@ import com.zdmj.testsupport.ExternalAiStubConfig;
 import com.zdmj.testsupport.IntegrationTestBase;
 import com.zdmj.testsupport.TestJwt;
 import com.zdmj.testsupport.TestUsers;
+import com.zdmj.testsupport.MutableClock;
+import com.zdmj.aiService.api.ModelRequest;
+import org.mockito.ArgumentCaptor;
+import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.verify;
 import com.zdmj.userAuthService.entity.User;
 
 /**
@@ -52,6 +57,9 @@ class CareerReportFlowIT extends IntegrationTestBase {
 
     @MockitoSpyBean(name = "testModelGateway")
     private ModelGateway modelGateway;
+
+    @Autowired
+    private MutableClock clock;
 
     @Autowired
     private KnowledgeRagService knowledge;
@@ -137,6 +145,7 @@ class CareerReportFlowIT extends IntegrationTestBase {
 
     @Test
     void 生成润色手工保存与完整性检查_始终只有一行且模型调用不在事务中() throws Exception {
+        clock.setInstant(java.time.Instant.parse("2024-09-01T15:59:59Z"));
         User owner = testUsers.createPair().userA();
         String token = testJwt.authorize(owner);
         long jobId = createJob(token);
@@ -150,12 +159,28 @@ class CareerReportFlowIT extends IntegrationTestBase {
         assertReport(reportId, owner.getId(), jobId, "career-report/generate", "生成目标", 100, 2);
         assertThat(countReports(owner.getId(), jobId)).isEqualTo(1);
 
+        clock.setInstant(java.time.Instant.parse("2024-09-01T16:00:01Z"));
         String polished = ApiClient.requireOk(api.post(token, "/career-reports/" + reportId + "/polish", "{}"));
         assertThat(JsonPath.<Number>read(polished, "$.data.id").longValue()).isEqualTo(reportId);
         assertThat(JsonPath.<String>read(polished, "$.data.reportContent.careerGoals[0]")).isEqualTo("润色目标");
         assertThat(JsonPath.<String>read(polished, "$.data.promptName")).isEqualTo("career-report/polish");
         assertReport(reportId, owner.getId(), jobId, "career-report/polish", "润色目标", 100, 2);
         assertThat(countReports(owner.getId(), jobId)).isEqualTo(1);
+
+        var requests = ArgumentCaptor.forClass(ModelRequest.class);
+        verify(modelGateway, atLeastOnce()).generateStructured(any(), requests.capture(), any());
+        var reportRequests = requests.getAllValues().stream()
+                .filter(request -> java.util.Set.of("career-report/generate", "career-report/polish")
+                        .contains(request.promptName())).toList();
+        assertThat(reportRequests).hasSize(2);
+        assertThat(reportRequests.get(0).promptVars()).containsEntry("currentDate", "2024-09-01");
+        assertThat(reportRequests.get(0).message()).contains("## 当前日期（北京时间）\n2024-09-01");
+        assertThat(reportRequests.get(1).promptVars()).containsEntry("currentDate", "2024-09-02");
+        assertThat(reportRequests.get(1).message()).contains("## 当前日期（北京时间）\n2024-09-02");
+        var times = jdbcTemplate.queryForMap(
+                "SELECT created_at, updated_at FROM career_development_reports WHERE id = ?", reportId);
+        assertThat(times).containsEntry("created_at", java.sql.Timestamp.valueOf("2024-09-01 23:59:59"))
+                .containsEntry("updated_at", java.sql.Timestamp.valueOf("2024-09-02 00:00:01"));
 
         String saved = ApiClient.requireOk(api.put(token, "/career-reports/" + reportId, MANUAL_BODY));
         assertThat(JsonPath.<Number>read(saved, "$.data.id").longValue()).isEqualTo(reportId);

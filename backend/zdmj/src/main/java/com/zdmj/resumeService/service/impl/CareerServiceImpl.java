@@ -4,7 +4,7 @@ import com.zdmj.common.context.CurrentActor;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
-import com.zdmj.common.util.DateTimeUtil;
+import com.zdmj.resumeService.service.ExperienceDateValidator;
 import com.zdmj.resumeService.dto.CareerRequest;
 import com.zdmj.resumeService.dto.CareerResponse;
 import com.zdmj.resumeService.entity.Career;
@@ -25,7 +25,7 @@ public class CareerServiceImpl extends ServiceImpl<CareerMapper, Career> impleme
     @Override
     public CareerResponse create(CurrentActor actor, CareerRequest careerRequest) {
         Long userId = actor.userId();
-        DateTimeUtil.rejectIfEndBeforeStart(
+        ExperienceDateValidator.rejectIfEndBeforeStart(
                 careerRequest.startDate(),
                 careerRequest.endDate(),
                 ErrorCode.CAREER_LEAVE_TIME_INVALID);
@@ -55,7 +55,7 @@ public class CareerServiceImpl extends ServiceImpl<CareerMapper, Career> impleme
     @Override
     public CareerResponse updateOwned(Career existing, CareerRequest careerRequest) {
         careerPatchMapper.updateEntityFromDto(careerRequest, existing);
-        DateTimeUtil.rejectIfEndBeforeStart(
+        ExperienceDateValidator.rejectIfEndBeforeStart(
                 existing.getStartDate(), existing.getEndDate(), ErrorCode.CAREER_LEAVE_TIME_INVALID);
         if (!updateById(existing)) {
             throw new BusinessException(ErrorCode.CAREER_UPDATE_FAILED);

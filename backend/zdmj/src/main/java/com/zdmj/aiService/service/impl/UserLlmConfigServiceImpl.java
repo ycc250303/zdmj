@@ -4,6 +4,7 @@ import com.zdmj.aiService.dto.ModelOption;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.Arrays;
+import java.util.concurrent.TimeUnit;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.retry.NonTransientAiException;
 import org.springframework.ai.retry.TransientAiException;
@@ -109,7 +110,7 @@ public class UserLlmConfigServiceImpl implements UserLlmConfigService {
      * @param apiKey 明文密钥
      */
     private void testConnection(ModelCode model, String apiKey) {
-        long startedAt = System.currentTimeMillis();
+        long startedAt = System.nanoTime();
         ChatClient client = ChatClient.builder(clients.buildProbe(model, apiKey)).build();
         try {
             client.prompt()
@@ -117,10 +118,10 @@ public class UserLlmConfigServiceImpl implements UserLlmConfigService {
                     .call()
                     .content();
             log.info("[UserLlmConfig] testConnection ok modelCode={} apiModel={} elapsedMs={}",
-                    model.code(), model.apiModelName(), System.currentTimeMillis() - startedAt);
+                    model.code(), model.apiModelName(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt));
         } catch (RestClientException | TransientAiException | NonTransientAiException e) {
             log.warn("[UserLlmConfig] testConnection failed modelCode={} elapsedMs={}",
-                    model.code(), System.currentTimeMillis() - startedAt, e);
+                    model.code(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt), e);
             throw new BusinessException(ErrorCode.USER_LLM_CONNECTION_TEST_FAILED, e);
         }
     }

@@ -2,7 +2,6 @@ package com.zdmj.testsupport;
 
 import org.junit.jupiter.api.BeforeEach;
 
-import com.zdmj.common.util.DateTimeUtil;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
@@ -63,7 +62,6 @@ public abstract class IntegrationTestBase {
         } catch (java.io.IOException exception) {
             throw new IllegalStateException("无法清理隔离测试目录", exception);
         }
-        DateTimeUtil.bind(mutableClock);
         mutableClock.resetToSystem();
         ExternalAiStubConfig.clearModelTransactionObservations();
     }

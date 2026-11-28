@@ -7,6 +7,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.Optional;
+import io.jsonwebtoken.Jwts;
+import org.mockito.Mockito;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -44,9 +46,8 @@ class JwtAuthenticationFilterTest {
 
     @Test
     void 认证成功_建立受约束身份_交给后续请求链() throws Exception {
-        when(tokenService.validateToken("token")).thenReturn(true);
-        when(tokenService.getUserIdFromToken("token")).thenReturn(8L);
-        when(tokenService.getUsernameFromToken("token")).thenReturn("user");
+        when(tokenService.getClaimsFromToken("token")).thenReturn(
+                Jwts.claims().add("userId", 8L).add("username", "user").build());
         when(sessionStore.find(8L)).thenReturn(Optional.of("token"));
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.addHeader("Authorization", "Bearer token");
@@ -57,13 +58,14 @@ class JwtAuthenticationFilterTest {
             assertThat(authentication.getPrincipal()).isEqualTo(new CurrentActor(8L));
             assertThat(authentication.getCredentials()).isNull();
         });
+        verify(tokenService).getClaimsFromToken("token");
+        Mockito.verifyNoMoreInteractions(tokenService);
     }
 
     @Test
     void 认证令牌_用户编号非正数_不建立身份且不查询会话() throws Exception {
-        when(tokenService.validateToken("token")).thenReturn(true);
-        when(tokenService.getUserIdFromToken("token")).thenReturn(-1L);
-        when(tokenService.getUsernameFromToken("token")).thenReturn("user");
+        when(tokenService.getClaimsFromToken("token")).thenReturn(
+                Jwts.claims().add("userId", -1L).add("username", "user").build());
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.addHeader("Authorization", "token");
 

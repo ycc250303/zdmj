@@ -31,7 +31,7 @@ import com.zdmj.common.prompt.PromptLoader;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.security.JwtTokenService;
 import com.zdmj.common.security.RedisJwtSessionStore;
-import com.zdmj.common.util.DateTimeUtil;
+import com.zdmj.common.config.TimeConfiguration;
 import com.zdmj.userAuthService.mapper.UserMapper;
 
 import reactor.core.publisher.Flux;
@@ -110,7 +110,7 @@ public class ExternalAiStubConfig {
     @Bean
     @Primary
     MutableClock mutableClock() {
-        return new MutableClock(DateTimeUtil.getDefaultZoneId());
+        return new MutableClock(TimeConfiguration.ZONE_ID);
     }
 
     @Bean

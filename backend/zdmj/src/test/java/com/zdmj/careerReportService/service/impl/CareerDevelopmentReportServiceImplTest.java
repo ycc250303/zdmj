@@ -104,7 +104,8 @@ class CareerDevelopmentReportServiceImplTest {
                 studentCapabilityProfileService,
                 knowledgeRagService,
                 executingTemplate(),
-                jdbcTemplate));
+                jdbcTemplate, java.time.Clock.fixed(java.time.Instant.parse("2024-09-01T16:30:00Z"),
+                        com.zdmj.common.config.TimeConfiguration.ZONE_ID)));
         ReflectionTestUtils.setField(service, "baseMapper", reportMapper);
         lenient().when(knowledgeRagService.resolveReportReferences(eq(actor), any())).thenAnswer(i -> i.getArgument(1));
     }
@@ -119,6 +120,8 @@ class CareerDevelopmentReportServiceImplTest {
 
         doAnswer(invocation -> {
             ModelRequest request = invocation.getArgument(1, ModelRequest.class);
+            assertThat(request.promptVars()).containsEntry("currentDate", "2024-09-02");
+            assertThat(request.message()).contains("## 当前日期（北京时间）\n2024-09-02");
             assertThat(request.message()).contains("## 岗位信息");
             assertThat(request.message()).contains("## 人岗匹配");
             assertThat(request.message()).doesNotContain("## 岗位画像");
@@ -283,6 +286,9 @@ class CareerDevelopmentReportServiceImplTest {
     void polish_whenModelContentMissing_shouldRejectAndSkipSave(String scenario) throws Exception {
         stubOwnedReport();
         doAnswer(invocation -> {
+            ModelRequest request = invocation.getArgument(1, ModelRequest.class);
+            assertThat(request.promptVars()).containsEntry("currentDate", "2024-09-02");
+            assertThat(request.message()).contains("## 当前日期（北京时间）\n2024-09-02");
             if (scenario.equals("nullPayload")) {
                 return null;
             }

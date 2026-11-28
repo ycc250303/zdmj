@@ -4,7 +4,7 @@ import com.zdmj.common.context.CurrentActor;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
-import com.zdmj.common.util.DateTimeUtil;
+import com.zdmj.resumeService.service.ExperienceDateValidator;
 import com.zdmj.resumeService.dto.ProjectExperienceRequest;
 import com.zdmj.resumeService.dto.ProjectExperienceResponse;
 import com.zdmj.resumeService.entity.ProjectExperience;
@@ -27,7 +27,7 @@ public class ProjectExperienceServiceImpl extends ServiceImpl<ProjectExperienceM
     @Override
     public ProjectExperienceResponse create(CurrentActor actor, ProjectExperienceRequest projectExperienceRequest) {
         Long userId = actor.userId();
-        DateTimeUtil.rejectIfEndBeforeStart(
+        ExperienceDateValidator.rejectIfEndBeforeStart(
                 projectExperienceRequest.startDate(),
                 projectExperienceRequest.endDate(),
                 ErrorCode.PROJECT_END_TIME_INVALID);
@@ -64,7 +64,7 @@ public class ProjectExperienceServiceImpl extends ServiceImpl<ProjectExperienceM
     @Override
     public ProjectExperienceResponse updateOwned(ProjectExperience existing, ProjectExperienceRequest projectExperienceRequest) {
         projectExperiencePatchMapper.updateEntityFromDto(projectExperienceRequest, existing);
-        DateTimeUtil.rejectIfEndBeforeStart(
+        ExperienceDateValidator.rejectIfEndBeforeStart(
                 existing.getStartDate(),
                 existing.getEndDate(),
                 ErrorCode.PROJECT_END_TIME_INVALID);

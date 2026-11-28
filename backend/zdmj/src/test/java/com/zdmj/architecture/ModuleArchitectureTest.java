@@ -2,6 +2,7 @@ package com.zdmj.architecture;
 
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noFields;
 import static com.tngtech.archunit.library.dependencies.SlicesRuleDefinition.slices;
 
 import com.tngtech.archunit.core.importer.ImportOption;
@@ -14,6 +15,28 @@ import com.tngtech.archunit.core.domain.JavaClass;
 /** 严格校验模块公开接口、持久化访问和依赖方向。 */
 @AnalyzeClasses(packages = "com.zdmj", importOptions = ImportOption.DoNotIncludeTests.class)
 class ModuleArchitectureTest {
+
+    @ArchTest
+    static final ArchRule application_clock_has_no_static_state = noFields()
+            .that().haveRawType(java.time.Clock.class).should().beStatic();
+
+    @ArchTest
+    static final ArchRule system_clock_is_created_in_time_configuration = noClasses()
+            .that().doNotHaveFullyQualifiedName("com.zdmj.common.config.TimeConfiguration")
+            .should().callMethodWhere(DescribedPredicate.describe("在统一配置外创建系统时钟",
+                    call -> call.getTargetOwner().isEquivalentTo(java.time.Clock.class)
+                            && java.util.Set.of("system", "systemUTC", "systemDefaultZone").contains(call.getName())));
+
+    @ArchTest
+    static final ArchRule current_time_uses_injected_clock = noClasses()
+            .should().callMethodWhere(DescribedPredicate.describe("绕过应用时钟获取当前时间",
+                    call -> (call.getName().equals("now")
+                            && call.getTargetOwner().getPackageName().equals("java.time")
+                            && !(call.getTarget().getRawParameterTypes().size() == 1
+                                    && call.getTarget().getRawParameterTypes().get(0)
+                                            .isEquivalentTo(java.time.Clock.class)))
+                            || (call.getTargetOwner().isEquivalentTo(System.class)
+                                    && call.getName().equals("currentTimeMillis"))));
 
     private static final String[] MODULES = {
             "userAuthService",

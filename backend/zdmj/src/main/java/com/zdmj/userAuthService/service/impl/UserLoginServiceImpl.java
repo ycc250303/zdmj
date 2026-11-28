@@ -7,7 +7,8 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
-import com.zdmj.common.util.DateTimeUtil;
+import java.time.Clock;
+import java.time.LocalDateTime;
 import com.zdmj.common.security.JwtSessionStore;
 import com.zdmj.common.security.JwtTokenService;
 import com.zdmj.userAuthService.dto.UserResponse;
@@ -44,6 +45,7 @@ public class UserLoginServiceImpl implements UserLoginService, AccountProfileUpd
     private final VerificationCodeService verificationCodeService;
     private final JwtSessionStore jwtSessionStore;
     private final JwtTokenService jwtTokenService;
+    private final Clock clock;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -177,7 +179,7 @@ public class UserLoginServiceImpl implements UserLoginService, AccountProfileUpd
         boolean updated = userMapper.update(new LambdaUpdateWrapper<User>()
                 .eq(User::getId, user.getId())
                 .set(User::getPassword, encodedPassword)
-                .set(User::getUpdatedAt, DateTimeUtil.now())) == 1;
+                .set(User::getUpdatedAt, LocalDateTime.now(clock))) == 1;
         if (!updated) {
             throw new BusinessException(ErrorCode.PASSWORD_CHANGE_FAILED);
         }
@@ -233,7 +235,7 @@ public class UserLoginServiceImpl implements UserLoginService, AccountProfileUpd
         }
 
         // 3. 定向更新资料字段和更新时间
-        update.set(User::getUpdatedAt, DateTimeUtil.now());
+        update.set(User::getUpdatedAt, LocalDateTime.now(clock));
         if (userMapper.update(update) != 1) {
             throw new BusinessException(ErrorCode.USER_UPDATE_FAILED);
         }

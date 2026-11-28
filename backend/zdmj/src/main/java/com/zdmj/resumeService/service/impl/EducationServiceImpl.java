@@ -4,7 +4,7 @@ import com.zdmj.common.context.CurrentActor;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
-import com.zdmj.common.util.DateTimeUtil;
+import com.zdmj.resumeService.service.ExperienceDateValidator;
 import com.zdmj.resumeService.dto.EducationRequest;
 import com.zdmj.resumeService.dto.EducationResponse;
 import com.zdmj.resumeService.entity.Education;
@@ -25,7 +25,7 @@ public class EducationServiceImpl extends ServiceImpl<EducationMapper, Education
     @Override
     public EducationResponse create(CurrentActor actor, EducationRequest educationRequest) {
         Long userId = actor.userId();
-        DateTimeUtil.rejectIfEndBeforeStart(
+        ExperienceDateValidator.rejectIfEndBeforeStart(
                 educationRequest.startDate(),
                 educationRequest.endDate(),
                 ErrorCode.EDUCATION_GRADUATE_TIME_INVALID);
@@ -56,7 +56,7 @@ public class EducationServiceImpl extends ServiceImpl<EducationMapper, Education
     @Override
     public EducationResponse updateOwned(Education existing, EducationRequest educationRequest) {
         educationPatchMapper.updateEntityFromDto(educationRequest, existing);
-        DateTimeUtil.rejectIfEndBeforeStart(
+        ExperienceDateValidator.rejectIfEndBeforeStart(
                 existing.getStartDate(),
                 existing.getEndDate(),
                 ErrorCode.EDUCATION_GRADUATE_TIME_INVALID);

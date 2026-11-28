@@ -42,7 +42,7 @@ class TimePersistenceIT extends IntegrationTestBase {
 
     @Test
     void 用户时间_固定时钟写入后再更新_创建时间不变且更新时间前进() throws Exception {
-        Instant issued = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+        Instant issued = Instant.parse("2024-09-01T16:30:00Z");
         mutableClock.setInstant(issued);
         User user = testUsers.createPair().userA();
         LocalDateTime created = LocalDateTime.ofInstant(issued, java.time.ZoneId.of("Asia/Shanghai"));
@@ -55,6 +55,25 @@ class TimePersistenceIT extends IntegrationTestBase {
         assertThat(read(user.getId(), "created_at")).isEqualTo(created);
         assertThat(read(user.getId(), "updated_at"))
                 .isEqualTo(LocalDateTime.ofInstant(updated, java.time.ZoneId.of("Asia/Shanghai")));
+    }
+
+    @Test
+    void 固定历史时间签发令牌_真实鉴权在到期瞬间有效且超过一毫秒拒绝() throws Exception {
+        Instant issued = Instant.parse("2024-09-01T00:30:00Z");
+        mutableClock.setInstant(issued);
+        User user = testUsers.createPair().userA();
+        String token = testJwt.authorize(user);
+        ApiClient.requireOk(api.get(token, "/users/" + user.getId()));
+
+        Instant expiration = issued.plus(7, ChronoUnit.DAYS);
+        mutableClock.setInstant(expiration.minusMillis(1));
+        ApiClient.requireOk(api.get(token, "/users/" + user.getId()));
+        mutableClock.setInstant(expiration);
+        ApiClient.requireOk(api.get(token, "/users/" + user.getId()));
+        mutableClock.setInstant(expiration.plusMillis(1));
+        ApiClient.assertProblem(api.get(token, "/users/" + user.getId()), 401, 1002);
+        assertThat(read(user.getId(), "updated_at"))
+                .isEqualTo(LocalDateTime.ofInstant(issued, mutableClock.getZone()));
     }
 
     private LocalDateTime read(long userId, String column) {
