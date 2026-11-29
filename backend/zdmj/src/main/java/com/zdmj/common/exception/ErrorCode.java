@@ -126,6 +126,7 @@ public enum ErrorCode {
     CAREER_REPORT_NOT_FOUND(12001, "职业发展报告不存在", HttpStatus.NOT_FOUND),
     CAREER_REPORT_GENERATION_FAILED(12002, "生成职业发展报告失败，请稍后重试", HttpStatus.BAD_REQUEST),
     CAREER_REPORT_POLISH_FAILED(12003, "润色职业发展报告失败，请稍后重试", HttpStatus.BAD_REQUEST),
+    CAREER_REPORT_CONFLICT(12005, "报告或生成依据已更新，请刷新后重试", HttpStatus.CONFLICT),
     CAREER_REPORT_INVALID(12004, "职业发展报告结果不符合要求", HttpStatus.BAD_REQUEST);
 
     private final Integer code;

@@ -20,6 +20,7 @@ import com.zdmj.jobService.api.JobRoleDetectionResult;
 import com.zdmj.jobService.api.JobRoleDetectionService;
 import com.zdmj.matchService.api.JobMatchAnalysis;
 import com.zdmj.matchService.api.JobMatchSnapshot;
+import com.zdmj.matchService.api.MatchReportInput;
 import com.zdmj.matchService.api.MatchDimensionSnapshot;
 import com.zdmj.matchService.api.MatchWeightsSnapshot;
 import com.zdmj.matchService.dto.DimensionMatchResponse;
@@ -89,6 +90,40 @@ public class JobStudentMatchServiceImpl implements JobStudentMatchService, JobMa
         if (result == null) {
             result = generate(actor, jobId, null);
         }
+        return toSnapshot(result);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.NEVER)
+    public MatchReportInput prepareReportInput(CurrentActor actor, Long jobId) {
+        getOrGenerate(actor, jobId);
+        return transactionTemplate.execute(status -> readReportInput(actor, jobId));
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public MatchReportInput lockReportInput(CurrentActor actor, Long jobId) {
+        return readReportInput(actor, jobId);
+    }
+
+    private MatchReportInput readReportInput(CurrentActor actor, Long jobId) {
+        VersionedStudentProfile profile = studentCapabilityProfileService.lockCurrentProfile(actor);
+        JobListItemResponse job = jobService.lockAnalysisInput(jobId);
+        JobStudentMatch match = matchMapper.selectOne(new LambdaQueryWrapper<JobStudentMatch>()
+                .eq(JobStudentMatch::getUserId, actor.userId()).eq(JobStudentMatch::getJobId, jobId).last("FOR SHARE"));
+        if (profile == null || job == null || match == null) {
+            throw new BusinessException(ErrorCode.MATCH_GENERATION_CONFLICT);
+        }
+        JobStudentMatchResponse result = toDto(match);
+        MatchWeightConfigResponse weights = result.weights();
+        if (weights == null || !profile.id().equals(match.getStudentCapabilityProfileId())
+                || !fingerprint(job, profile, weights).equals(match.getInputFingerprint())) {
+            throw new BusinessException(ErrorCode.MATCH_GENERATION_CONFLICT);
+        }
+        return new MatchReportInput(job, profile, toSnapshot(result), match.getRevision());
+    }
+
+    private JobMatchSnapshot toSnapshot(JobStudentMatchResponse result) {
         Map<String, MatchDimensionSnapshot> dimensions = null;
         if (result.dimensions() != null) {
             dimensions = new LinkedHashMap<>();

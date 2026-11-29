@@ -1,6 +1,7 @@
 package com.zdmj.careerReportService.controller;
 
 import io.swagger.v3.oas.annotations.Parameter;
+import jakarta.validation.Valid;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.careerReportService.dto.CareerReportResponse;
 import com.zdmj.careerReportService.dto.CareerReportGenerateRequest;
@@ -105,7 +106,7 @@ public class CareerDevelopmentReportController {
      */
     @PutMapping("/{id}")
     public Result<CareerReportResponse> saveManualEdit(@Parameter(hidden = true) CurrentActor actor, @PathVariable Long id,
-                                                  @RequestBody CareerReportUpdateRequest req) {
+                                                  @Valid @RequestBody CareerReportUpdateRequest req) {
         log.info("保存职业发展报告手动编辑: reportId={}", id);
         return Result.success("保存职业发展报告成功", reportService.saveManualEdit(actor, id, req));
     }

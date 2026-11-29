@@ -1,5 +1,25 @@
 package com.zdmj.careerReportService.service.impl;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
@@ -18,12 +38,12 @@ import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.jobService.api.JobListItemResponse;
-import com.zdmj.jobService.api.JobReader;
 import com.zdmj.knowledgeService.api.KnowledgeRagService;
 import com.zdmj.matchService.api.JobMatchAnalysis;
 import com.zdmj.matchService.api.JobMatchSnapshot;
-import com.zdmj.resumeService.api.StudentProfileReader;
+import com.zdmj.matchService.api.MatchReportInput;
 import com.zdmj.resumeService.api.StudentProfileSnapshot;
+import com.zdmj.resumeService.api.VersionedStudentProfile;
 import java.lang.reflect.Field;
 import java.time.Clock;
 import java.time.Instant;
@@ -44,31 +64,10 @@ import org.mockito.ArgumentMatchers;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.jdbc.core.ConnectionCallback;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.TransactionTemplate;
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.argThat;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.isNull;
-import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.doReturn;
-import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.lenient;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.spy;
-import static org.mockito.Mockito.times;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 @SuppressWarnings("null")
@@ -79,15 +78,9 @@ class CareerDevelopmentReportServiceImplTest {
     @Mock
     private ModelGateway modelGateway;
     @Mock
-    private JobReader jobService;
-    @Mock
     private JobMatchAnalysis jobStudentMatchService;
     @Mock
-    private StudentProfileReader studentCapabilityProfileService;
-    @Mock
     private KnowledgeRagService knowledgeRagService;
-    @Mock
-    private JdbcTemplate jdbcTemplate;
     @Mock
     private CareerDevelopmentReportMapper reportMapper;
 
@@ -104,23 +97,20 @@ class CareerDevelopmentReportServiceImplTest {
         service = spy(new CareerDevelopmentReportServiceImpl(
                 new ObjectMapper(),
                 modelGateway,
-                jobService,
                 jobStudentMatchService,
-                studentCapabilityProfileService,
                 knowledgeRagService,
                 executingTemplate(),
-                jdbcTemplate, Clock.fixed(Instant.parse("2024-09-01T16:30:00Z"),
+                reportMapper, Clock.fixed(Instant.parse("2024-09-01T16:30:00Z"),
                         TimeConfiguration.ZONE_ID)));
-        ReflectionTestUtils.setField(service, "baseMapper", reportMapper);
         lenient().when(knowledgeRagService.resolveReportReferences(eq(actor), any())).thenAnswer(i -> i.getArgument(1));
     }
 
     @Test
     void generate_shouldSaveReport_whenDependenciesReady() throws Exception {
         Long jobId = 10L;
-        doReturn(buildJob()).when(jobService).getDetail(jobId);
-        doReturn(buildStudentProfile()).when(studentCapabilityProfileService).findCurrentProfile(actor);
-        doReturn(buildMatch()).when(jobStudentMatchService).getOrGenerate(actor, jobId);
+        MatchReportInput input = new MatchReportInput(buildJob(), new VersionedStudentProfile(1L, 1L, buildStudentProfile()), buildMatch(), 1L);
+        doReturn(input).when(jobStudentMatchService).prepareReportInput(actor, jobId);
+        lenient().doReturn(input).when(jobStudentMatchService).lockReportInput(actor, jobId);
         stubInsertReport(999L);
 
         doAnswer(invocation -> {
@@ -152,15 +142,15 @@ class CareerDevelopmentReportServiceImplTest {
 
         assertEquals(999L, dto.id());
         assertThat(dto.completenessScore()).isGreaterThanOrEqualTo(60);
-        verify(reportMapper).insert(argThat(saved -> Long.valueOf(300L).equals(saved.getMatchId())));
+        verify(reportMapper).insertIfAbsent(argThat(saved -> Long.valueOf(300L).equals(saved.getMatchId())));
     }
 
     @Test
     void generate_whenRetrievalFails_shouldThrowAndSkipSave() {
         Long jobId = 10L;
-        doReturn(buildJob()).when(jobService).getDetail(jobId);
-        doReturn(buildStudentProfile()).when(studentCapabilityProfileService).findCurrentProfile(actor);
-        doReturn(buildMatch()).when(jobStudentMatchService).getOrGenerate(actor, jobId);
+        MatchReportInput input = new MatchReportInput(buildJob(), new VersionedStudentProfile(1L, 1L, buildStudentProfile()), buildMatch(), 1L);
+        doReturn(input).when(jobStudentMatchService).prepareReportInput(actor, jobId);
+        lenient().doReturn(input).when(jobStudentMatchService).lockReportInput(actor, jobId);
         when(knowledgeRagService.retrieveLearningPaths(eq(actor), any())).thenThrow(
                 new BusinessException(ErrorCode.KNOWLEDGE_RETRIEVAL_FAILED, new RuntimeException("embed fail")));
 
@@ -170,16 +160,16 @@ class CareerDevelopmentReportServiceImplTest {
         assertEquals(ErrorCode.CAREER_REPORT_GENERATION_FAILED.getCode(), ex.getCode());
         assertThat(ex).hasRootCauseMessage("embed fail");
         verify(modelGateway, never()).generateStructured(any(), any(), any());
-        verify(reportMapper, never()).insert(any(CareerDevelopmentReport.class));
-        verify(jdbcTemplate, never()).execute(any(ConnectionCallback.class));
+        verify(reportMapper, never()).insertIfAbsent(any(CareerDevelopmentReport.class));
+
     }
 
     @Test
     void generate_whenReportContentSerializationFails_shouldThrowAndSkipSave() throws Exception {
         Long jobId = 10L;
-        doReturn(buildJob()).when(jobService).getDetail(jobId);
-        doReturn(buildStudentProfile()).when(studentCapabilityProfileService).findCurrentProfile(actor);
-        doReturn(buildMatch()).when(jobStudentMatchService).getOrGenerate(actor, jobId);
+        MatchReportInput input = new MatchReportInput(buildJob(), new VersionedStudentProfile(1L, 1L, buildStudentProfile()), buildMatch(), 1L);
+        doReturn(input).when(jobStudentMatchService).prepareReportInput(actor, jobId);
+        lenient().doReturn(input).when(jobStudentMatchService).lockReportInput(actor, jobId);
         ReflectionTestUtils.setField(service, "objectMapper", new ObjectMapper() {
             @Override
             public String writeValueAsString(Object value) throws JsonProcessingException {
@@ -202,8 +192,8 @@ class CareerDevelopmentReportServiceImplTest {
                 () -> service.generate(actor, jobId, new CareerReportGenerateRequest(null, null)));
 
         assertInstanceOf(JsonProcessingException.class, ex.getCause());
-        verify(reportMapper, never()).insert(any(CareerDevelopmentReport.class));
-        verify(jdbcTemplate, never()).execute(any(ConnectionCallback.class));
+        verify(reportMapper, never()).insertIfAbsent(any(CareerDevelopmentReport.class));
+
     }
 
     @Test
@@ -212,8 +202,7 @@ class CareerDevelopmentReportServiceImplTest {
         entity.setId(51L);
         entity.setUserId(1L);
         entity.setJobId(10L);
-        doReturn(entity).when(service)
-                .getOne(ArgumentMatchers.<Wrapper<CareerDevelopmentReport>>any());
+        doReturn(entity).when(reportMapper).selectOne(ArgumentMatchers.<Wrapper<CareerDevelopmentReport>>any());
 
         CareerReportResponse dto = service.getLatestOrNull(actor, 10L);
 
@@ -229,27 +218,25 @@ class CareerDevelopmentReportServiceImplTest {
         entity.setUserId(1L);
         entity.setJobId(10L);
         entity.setReportContent("{bad-json");
-        doReturn(entity).when(service)
-                .getOne(ArgumentMatchers.<Wrapper<CareerDevelopmentReport>>any());
+        doReturn(entity).when(reportMapper).selectOne(ArgumentMatchers.<Wrapper<CareerDevelopmentReport>>any());
 
         IllegalStateException ex = assertThrows(IllegalStateException.class, () -> service.getLatestOrNull(actor, 10L));
 
         assertInstanceOf(JsonProcessingException.class, ex.getCause());
-        verify(reportMapper, never()).insert(any(CareerDevelopmentReport.class));
-        verify(reportMapper, never()).updateById(any(CareerDevelopmentReport.class));
+        verify(reportMapper, never()).insertIfAbsent(any(CareerDevelopmentReport.class));
+        verify(reportMapper, never()).replaceIfRevision(any(CareerDevelopmentReport.class), anyLong());
     }
 
     @Test
     void checkIntegrity_shouldMarkFailed_whenSectionsMissing() {
         CareerDevelopmentReport existing = new CareerDevelopmentReport();
+        existing.setRevision(1L);
         existing.setId(20L);
         existing.setUserId(1L);
         existing.setJobId(10L);
         existing.setReportContent("{\"careerGoals\":[]}");
-        doReturn(existing).when(service)
-                .getOne(ArgumentMatchers.<Wrapper<CareerDevelopmentReport>>any());
-        when(reportMapper.selectOne(any())).thenReturn(existing);
-        when(reportMapper.update(isNull(), any())).thenReturn(1);
+        doReturn(existing).when(reportMapper).selectOne(ArgumentMatchers.<Wrapper<CareerDevelopmentReport>>any());
+        when(reportMapper.updateIntegrityIfRevision(any(), anyLong())).thenReturn(1);
         CareerReportCheckResponse modelCheck = new CareerReportCheckResponse(true, 80, null, List.of(), List.of(),
                 List.of());
 
@@ -259,9 +246,9 @@ class CareerDevelopmentReportServiceImplTest {
 
         assertFalse(check.passed());
         assertThat(check.missingSections()).contains("职业探索");
-        verify(reportMapper).update(isNull(), any());
-        verify(reportMapper, never()).updateById(any(CareerDevelopmentReport.class));
-        verify(jdbcTemplate).execute(any(ConnectionCallback.class));
+        verify(reportMapper).updateIntegrityIfRevision(any(), anyLong());
+        verify(reportMapper, never()).replaceIfRevision(any(CareerDevelopmentReport.class), anyLong());
+
     }
 
     @Test
@@ -271,8 +258,8 @@ class CareerDevelopmentReportServiceImplTest {
         doThrow(failure).when(modelGateway).generateStructured(any(), any(), any());
 
         assertThat(assertThrows(RuntimeException.class, () -> service.checkIntegrity(actor, 31L))).isSameAs(failure);
-        verify(reportMapper, never()).update(isNull(), any());
-        verify(jdbcTemplate, never()).execute(any(ConnectionCallback.class));
+        verify(reportMapper, never()).updateIntegrityIfRevision(any(), anyLong());
+
     }
 
     @Test
@@ -282,8 +269,8 @@ class CareerDevelopmentReportServiceImplTest {
         BusinessException failure = assertThrows(BusinessException.class, () -> service.checkIntegrity(actor, 31L));
 
         assertEquals(ErrorCode.CAREER_REPORT_INVALID.getCode(), failure.getCode());
-        verify(reportMapper, never()).update(isNull(), any());
-        verify(jdbcTemplate, never()).execute(any(ConnectionCallback.class));
+        verify(reportMapper, never()).updateIntegrityIfRevision(any(), anyLong());
+
     }
 
     @ParameterizedTest
@@ -310,82 +297,86 @@ class CareerDevelopmentReportServiceImplTest {
         BusinessException failure = assertThrows(BusinessException.class, () -> service.polish(actor, 31L, null));
 
         assertEquals(ErrorCode.CAREER_REPORT_INVALID.getCode(), failure.getCode());
-        verify(reportMapper, never()).updateById(any(CareerDevelopmentReport.class));
-        verify(jdbcTemplate, never()).execute(any(ConnectionCallback.class));
+        verify(reportMapper, never()).replaceIfRevision(any(CareerDevelopmentReport.class), anyLong());
+
     }
 
     private void stubOwnedReport() {
         CareerDevelopmentReport existing = new CareerDevelopmentReport();
+        existing.setRevision(1L);
         existing.setId(31L);
         existing.setUserId(1L);
         existing.setJobId(11L);
         existing.setReportContent("{\"careerExploration\":\"原正文\"}");
         existing.setPromptName("career-report/generate");
-        doReturn(existing).when(service).getOne(ArgumentMatchers.<Wrapper<CareerDevelopmentReport>>any());
+        doReturn(existing).when(reportMapper).selectOne(ArgumentMatchers.<Wrapper<CareerDevelopmentReport>>any());
     }
 
     @Test
     void saveManualEdit_shouldOverwriteSameReport() {
         CareerDevelopmentReport existing = new CareerDevelopmentReport();
+        existing.setRevision(1L);
         existing.setId(31L);
         existing.setUserId(1L);
         existing.setJobId(11L);
         existing.setReportContent("{\"careerExploration\":\"old\"}");
         existing.setPromptName("career-report/generate");
-        doReturn(existing).when(service)
-                .getOne(ArgumentMatchers.<Wrapper<CareerDevelopmentReport>>any());
-        when(reportMapper.selectOne(any())).thenReturn(existing);
-        when(reportMapper.updateById(any(CareerDevelopmentReport.class))).thenAnswer(invocation -> {
+        doReturn(existing).when(reportMapper).selectOne(ArgumentMatchers.<Wrapper<CareerDevelopmentReport>>any());
+        when(reportMapper.replaceIfRevision(any(CareerDevelopmentReport.class), anyLong())).thenAnswer(invocation -> {
             CareerDevelopmentReport saved = invocation.getArgument(0);
             assertEquals(31L, saved.getId());
+            assertEquals(existing.getRevision(), invocation.getArgument(1));
+            existing.setRevision(saved.getRevision());
             return 1;
         });
 
         CareerReportResponse first = service.saveManualEdit(actor, 31L, validUpdateRequest());
-        CareerReportResponse second = service.saveManualEdit(actor, 31L, validUpdateRequest());
+        CareerReportResponse second = service.saveManualEdit(actor, 31L,
+                new CareerReportUpdateRequest(first.revision(), validUpdateRequest().reportContent()));
 
         assertEquals(31L, first.id());
         assertEquals(31L, second.id());
-        verify(reportMapper, times(2)).updateById(any(CareerDevelopmentReport.class));
-        verify(reportMapper, never()).insert(any(CareerDevelopmentReport.class));
+        assertEquals(2L, first.revision());
+        assertEquals(3L, second.revision());
+        verify(reportMapper, times(2)).replaceIfRevision(any(CareerDevelopmentReport.class), anyLong());
+        verify(reportMapper, never()).insertIfAbsent(any(CareerDevelopmentReport.class));
     }
 
     @Test
     void saveManualEdit_emptyContent_shouldThrowValidationError() {
         CareerDevelopmentReport existing = new CareerDevelopmentReport();
+        existing.setRevision(1L);
         existing.setId(31L);
         existing.setUserId(1L);
-        doReturn(existing).when(service)
-                .getOne(ArgumentMatchers.<Wrapper<CareerDevelopmentReport>>any());
-        CareerReportUpdateRequest req = new CareerReportUpdateRequest(Map.of());
+        doReturn(existing).when(reportMapper).selectOne(ArgumentMatchers.<Wrapper<CareerDevelopmentReport>>any());
+        CareerReportUpdateRequest req = new CareerReportUpdateRequest(1L, Map.of());
 
         BusinessException ex = assertThrows(BusinessException.class, () -> service.saveManualEdit(actor, 31L, req));
 
         assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), ex.getCode());
-        verify(reportMapper, never()).insert(any(CareerDevelopmentReport.class));
+        verify(reportMapper, never()).insertIfAbsent(any(CareerDevelopmentReport.class));
     }
 
     @Test
     void saveManualEdit_whenOverwriteMisses_shouldNotReturnSuccess() {
         CareerDevelopmentReport existing = new CareerDevelopmentReport();
+        existing.setRevision(1L);
         existing.setId(31L);
         existing.setUserId(1L);
         existing.setJobId(11L);
         existing.setPromptName("career-report/generate");
-        doReturn(existing).when(service)
-                .getOne(ArgumentMatchers.<Wrapper<CareerDevelopmentReport>>any());
-        when(reportMapper.selectOne(any())).thenReturn(existing);
-        when(reportMapper.updateById(any(CareerDevelopmentReport.class))).thenReturn(0);
+        doReturn(existing).when(reportMapper).selectOne(ArgumentMatchers.<Wrapper<CareerDevelopmentReport>>any());
+        when(reportMapper.replaceIfRevision(any(CareerDevelopmentReport.class), anyLong())).thenReturn(0);
 
-        IllegalStateException ex = assertThrows(IllegalStateException.class,
+        BusinessException ex = assertThrows(BusinessException.class,
                 () -> service.saveManualEdit(actor, 31L, validUpdateRequest()));
 
-        assertEquals("职业发展报告未写入", ex.getMessage());
-        verify(reportMapper, never()).insert(any(CareerDevelopmentReport.class));
+        assertEquals(ErrorCode.CAREER_REPORT_CONFLICT.getCode(), ex.getCode());
+        verify(reportMapper, never()).insertIfAbsent(any(CareerDevelopmentReport.class));
     }
 
     private void stubInsertReport(long id) {
-        when(reportMapper.insert(any(CareerDevelopmentReport.class))).thenAnswer(invocation -> {
+        when(reportMapper.insertIfAbsent(any(CareerDevelopmentReport.class))).thenAnswer(invocation -> {
             CareerDevelopmentReport entity = invocation.getArgument(0);
             entity.setId(id);
             return 1;
@@ -393,7 +384,7 @@ class CareerDevelopmentReportServiceImplTest {
     }
 
     private static CareerReportUpdateRequest validUpdateRequest() {
-        CareerReportUpdateRequest req = new CareerReportUpdateRequest(
+        CareerReportUpdateRequest req = new CareerReportUpdateRequest(1L,
                 Map.of("careerExploration", "new", "careerGoals", List.of("g1"), "careerPath", List.of("p1"), "actionPlan", Map.of("shortTerm", List.of(Map.of("task", "t1", "cycle", "2周", "deliverable", "d1")), "midTerm", List.of(Map.of("task", "t2", "cycle", "4周", "deliverable", "d2"))), "evaluationPlan", Map.of("cycle", "monthly"), "evidence", List.of("e1")));
 
         return req;

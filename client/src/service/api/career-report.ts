@@ -60,7 +60,7 @@ export function fetchCheckCareerReportIntegrity(id: number | string) {
 }
 
 /**
- * 保存手动编辑后的报告，并覆盖原报告。
+ * 携带读取报告时取得的 revision 保存手动编辑；版本过期时返回 409。
  * 后端：PUT /career-reports/{id}
  */
 export function fetchSaveCareerReportManualEdit(id: number | string, req: CareerReportApi.CareerReportUpdateReq) {

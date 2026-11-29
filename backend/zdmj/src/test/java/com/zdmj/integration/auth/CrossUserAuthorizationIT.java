@@ -227,7 +227,7 @@ class CrossUserAuthorizationIT extends IntegrationTestBase {
                 "SELECT count(*) FROM career_development_reports WHERE user_id = ? AND job_id = ?",
                 Integer.class, userA.getId(), jobId);
         ApiClient.assertProblem(api.put(tokenB, "/career-reports/" + reportId, """
-                {"reportContent":{"owner":"B"}}
+                {"revision":1,"reportContent":{"owner":"B"}}
                 """), 404, 12001);
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT count(*) FROM career_development_reports WHERE user_id = ? AND job_id = ?",

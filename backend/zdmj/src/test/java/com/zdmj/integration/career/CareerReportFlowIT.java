@@ -84,6 +84,7 @@ class CareerReportFlowIT extends IntegrationTestBase {
 
     private static final String MANUAL_BODY = """
             {
+              "revision": 1,
               "reportContent": {
                 "careerExploration": "手工探索",
                 "careerGoals": ["手工目标"],
@@ -194,7 +195,7 @@ class CareerReportFlowIT extends IntegrationTestBase {
         assertThat(times).containsEntry("created_at", Timestamp.valueOf("2024-09-01 23:59:59"))
                 .containsEntry("updated_at", Timestamp.valueOf("2024-09-02 00:00:01"));
 
-        String saved = ApiClient.requireOk(api.put(token, "/career-reports/" + reportId, MANUAL_BODY));
+        String saved = ApiClient.requireOk(api.put(token, "/career-reports/" + reportId, manualBody(reportId)));
         assertThat(JsonPath.<Number>read(saved, "$.data.id").longValue()).isEqualTo(reportId);
         assertThat(JsonPath.<String>read(saved, "$.data.reportContent.careerGoals[0]")).isEqualTo("手工目标");
         assertThat(JsonPath.<String>read(saved, "$.data.promptName")).isEqualTo("career-report/polish");
@@ -225,7 +226,7 @@ class CareerReportFlowIT extends IntegrationTestBase {
                 CHECK (report_content::text NOT LIKE '%手工目标%')
                 """);
         try {
-            ApiClient.assertProblem(api.put(token, "/career-reports/" + reportId, MANUAL_BODY), 500, 1008);
+            ApiClient.assertProblem(api.put(token, "/career-reports/" + reportId, manualBody(reportId)), 500, 1008);
             assertThat(countReports(owner.getId(), jobId)).isEqualTo(1);
             assertReport(reportId, owner.getId(), jobId, "career-report/generate", "旧正文", 40, 1);
         } finally {
@@ -291,22 +292,26 @@ class CareerReportFlowIT extends IntegrationTestBase {
         CountDownLatch ready = new CountDownLatch(writers);
         CountDownLatch start = new CountDownLatch(1);
         try {
-            List<Future<Long>> savedIds = new ArrayList<>();
+            List<Future<Integer>> savedIds = new ArrayList<>();
             for (int i = 0; i < writers; i++) {
                 int index = i;
                 savedIds.add(pool.submit(() -> {
                     ready.countDown();
                     assertThat(start.await(10, TimeUnit.SECONDS)).isTrue();
                     String body = MANUAL_BODY.replace("手工目标", "并发目标" + index);
-                    String response = ApiClient.requireOk(api.put(token, "/career-reports/" + reportId, body));
-                    return JsonPath.<Number>read(response, "$.data.id").longValue();
+                    var response = api.put(token, "/career-reports/" + reportId, body);
+                    int status = response.getResponse().getStatus();
+                    if (status == 409) ApiClient.assertProblem(response, 409, 12005);
+                    return status;
                 }));
             }
             assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
             start.countDown();
-            for (Future<Long> savedId : savedIds) {
-                assertThat(savedId.get(30, TimeUnit.SECONDS)).isEqualTo(reportId);
-            }
+            List<Integer> statuses = new ArrayList<>();
+            for (Future<Integer> savedId : savedIds) statuses.add(savedId.get(30, TimeUnit.SECONDS));
+            assertThat(statuses).containsOnly(200, 409);
+            assertThat(statuses.stream().filter(status -> status == 200).count()).isEqualTo(1);
+            assertThat(jdbcTemplate.queryForObject("SELECT revision FROM career_development_reports WHERE id=?", Long.class, reportId)).isEqualTo(2L);
             assertThat(countReports(owner.getId(), jobId)).isEqualTo(1);
             String stored = jdbcTemplate.queryForObject("""
                     SELECT report_content::text FROM career_development_reports
@@ -358,7 +363,7 @@ class CareerReportFlowIT extends IntegrationTestBase {
         for (String response : List.of(
                 ApiClient.requireOk(api.get(token, "/career-reports/jobs/" + jobId)),
                 ApiClient.requireOk(api.post(token, "/career-reports/" + reportId + "/polish", "{}")),
-                ApiClient.requireOk(api.put(token, "/career-reports/" + reportId, MANUAL_BODY)))) {
+                ApiClient.requireOk(api.put(token, "/career-reports/" + reportId, manualBody(reportId))))) {
             assertThat(JsonPath.<List<Number>>read(response, "$.data.knowledgeSources[*].documentId"))
                     .extracting(Number::longValue).containsExactly(own, learning);
             assertThat(JsonPath.<List<String>>read(response, "$.data.knowledgeSources[*].title"))
@@ -435,16 +440,17 @@ class CareerReportFlowIT extends IntegrationTestBase {
                 """));
     }
 
+    private String manualBody(long reportId) {
+        long revision = jdbcTemplate.queryForObject("SELECT revision FROM career_development_reports WHERE id=?", Long.class, reportId);
+        return MANUAL_BODY.replace("\"revision\": 1", "\"revision\": " + revision);
+    }
+
     private void seedInputs(Long userId, long jobId) {
         jdbcTemplate.update("""
                 INSERT INTO student_capability_profiles (user_id, professional_skills, target_role_type, prompt_name)
                 VALUES (?, 'Java', 'java-backend', 'resume-analysis/java-backend')
                 """, userId);
-        jdbcTemplate.update("""
-                INSERT INTO job_student_matches (
-                    user_id, job_id, overall_score, summary, target_role_type, prompt_name)
-                VALUES (?, ?, 80, '固定匹配摘要', 'java-backend', 'job-student-match/java-backend')
-                """, userId, jobId);
+        matchAnalysis.getOrGenerate(new CurrentActor(userId), jobId);
     }
 
     private long seedReport(Long userId, long jobId, String goal) {

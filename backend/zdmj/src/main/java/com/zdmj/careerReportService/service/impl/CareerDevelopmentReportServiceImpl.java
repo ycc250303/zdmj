@@ -1,50 +1,46 @@
 package com.zdmj.careerReportService.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
-import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.zdmj.aiService.api.ModelGateway;
+import com.zdmj.aiService.api.ModelRequest;
 import com.zdmj.careerReportService.dto.CareerReportCheckResponse;
-import com.zdmj.careerReportService.dto.LlmReportPayload;
-import com.zdmj.careerReportService.dto.CareerReportResponse;
 import com.zdmj.careerReportService.dto.CareerReportGenerateRequest;
 import com.zdmj.careerReportService.dto.CareerReportPolishRequest;
+import com.zdmj.careerReportService.dto.CareerReportResponse;
 import com.zdmj.careerReportService.dto.CareerReportUpdateRequest;
+import com.zdmj.careerReportService.dto.LlmReportPayload;
 import com.zdmj.careerReportService.entity.CareerDevelopmentReport;
 import com.zdmj.careerReportService.mapper.CareerDevelopmentReportMapper;
 import com.zdmj.careerReportService.service.CareerDevelopmentReportService;
-import com.zdmj.knowledgeService.api.KnowledgeRagService;
-import com.zdmj.knowledgeService.api.KnowledgeHit;
-import com.zdmj.knowledgeService.api.KnowledgeReference;
+import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
-import com.zdmj.aiService.api.ModelGateway;
-import com.zdmj.aiService.api.ModelRequest;
-import com.zdmj.common.context.CurrentActor;
-import java.time.Clock;
 import com.zdmj.jobService.api.JobListItemResponse;
-import com.zdmj.jobService.api.JobReader;
-import com.zdmj.matchService.api.JobMatchSnapshot;
+import com.zdmj.knowledgeService.api.KnowledgeHit;
+import com.zdmj.knowledgeService.api.KnowledgeRagService;
+import com.zdmj.knowledgeService.api.KnowledgeReference;
 import com.zdmj.matchService.api.JobMatchAnalysis;
+import com.zdmj.matchService.api.JobMatchSnapshot;
+import com.zdmj.matchService.api.MatchReportInput;
 import com.zdmj.resumeService.api.StudentProfileSnapshot;
-import com.zdmj.resumeService.api.StudentProfileReader;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
+import java.time.Clock;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
-import java.util.LinkedHashMap;
 import java.util.ArrayList;
-import java.util.Objects;
-import java.util.stream.Stream;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.jdbc.core.ConnectionCallback;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 
@@ -52,13 +48,12 @@ import org.springframework.util.StringUtils;
  * 职业发展报告服务实现类
  *
  * <p>负责聚合学生画像、岗位详情、人岗匹配与知识库向量检索，
- * 调用大模型生成或润色结构化报告。模型调用在事务外完成，覆盖写入在同一次短事务中完成。</p>
+ * 调用大模型生成或润色结构化报告。模型调用在事务外完成，保存时在短事务内复核输入并按版本写入。</p>
  */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class CareerDevelopmentReportServiceImpl
-        extends ServiceImpl<CareerDevelopmentReportMapper, CareerDevelopmentReport>
         implements CareerDevelopmentReportService {
 
     private static final String GENERATE_PROMPT = "career-report/generate";
@@ -78,12 +73,10 @@ public class CareerDevelopmentReportServiceImpl
 
     private final ObjectMapper objectMapper;
     private final ModelGateway modelGateway;
-    private final JobReader jobService;
     private final JobMatchAnalysis jobStudentMatchService;
-    private final StudentProfileReader studentCapabilityProfileService;
     private final KnowledgeRagService knowledgeRagService;
     private final TransactionTemplate transactionTemplate;
-    private final JdbcTemplate jdbcTemplate;
+    private final CareerDevelopmentReportMapper reportMapper;
     private final Clock clock;
 
     @Override
@@ -92,7 +85,7 @@ public class CareerDevelopmentReportServiceImpl
         if (jobId == null) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "jobId不能为空");
         }
-        CareerDevelopmentReport entity = getOne(new LambdaQueryWrapper<CareerDevelopmentReport>()
+        CareerDevelopmentReport entity = reportMapper.selectOne(new LambdaQueryWrapper<CareerDevelopmentReport>()
                 .eq(CareerDevelopmentReport::getUserId, userId)
                 .eq(CareerDevelopmentReport::getJobId, jobId)
                 .last("LIMIT 1"));
@@ -100,23 +93,19 @@ public class CareerDevelopmentReportServiceImpl
     }
 
     @Override
+    @Transactional(propagation = Propagation.NEVER)
     public CareerReportResponse generate(CurrentActor actor, Long jobId, CareerReportGenerateRequest req) {
         Long userId = actor.userId();
         if (jobId == null) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "jobId不能为空");
         }
-        // 1. 校验岗位与学生画像前置条件
-        JobListItemResponse jobDetail = jobService.getDetail(jobId);
-        if (jobDetail == null) {
-            throw new BusinessException(ErrorCode.JOB_NOT_FOUND);
-        }
-        StudentProfileSnapshot studentProfile = studentCapabilityProfileService.findCurrentProfile(actor);
-        if (studentProfile == null) {
-            throw new BusinessException(ErrorCode.MATCH_PRECONDITION_MISSING);
-        }
-        // 2. 加载或生成人岗匹配
-        JobMatchSnapshot match = jobStudentMatchService.getOrGenerate(actor, jobId);
-        // 3. 知识库 RAG 检索学习路径片段
+        CareerDevelopmentReport expected = reportMapper.selectOne(new LambdaQueryWrapper<CareerDevelopmentReport>()
+                .eq(CareerDevelopmentReport::getUserId, userId).eq(CareerDevelopmentReport::getJobId, jobId));
+        MatchReportInput input = prepareInput(actor, jobId);
+        JobListItemResponse jobDetail = input.job();
+        StudentProfileSnapshot studentProfile = input.profile().profile();
+        JobMatchSnapshot match = input.match();
+        // 知识检索与模型调用均在事务外完成。
         List<KnowledgeHit> ragHits;
         try {
             ragHits = knowledgeRagService.retrieveLearningPaths(actor, buildKnowledgeQuery(jobDetail, req));
@@ -124,10 +113,10 @@ public class CareerDevelopmentReportServiceImpl
             if (exception.getErrorCode() != ErrorCode.KNOWLEDGE_RETRIEVAL_FAILED) { throw exception; }
             throw new BusinessException(ErrorCode.CAREER_REPORT_GENERATION_FAILED, exception);
         }
-        // 4. 调用大模型生成结构化报告
+        // 使用同一次读取的岗位、画像与匹配快照生成报告。
         Map<String, Object> reportContent = generateStructuredReport(
                 actor, jobDetail, studentProfile, match, ragHits, req);
-        // 5. 事务外组装快照并校验正文，再覆盖写入唯一一行
+        // 事务外组装快照并校验正文，保存时复核输入与报告版本。
         CareerDevelopmentReport draft = new CareerDevelopmentReport();
         draft.setUserId(userId);
         draft.setJobId(jobId);
@@ -135,10 +124,11 @@ public class CareerDevelopmentReportServiceImpl
         draft.setStudentProfileSnapshot(toJson(studentProfile));
         draft.setMatchSnapshot(toJson(match));
         draft.setKnowledgeSources(toJson(ragHits.stream().map(KnowledgeHit::reference).toList()));
-        return toResponse(actor, saveReport(draft, reportContent, GENERATE_PROMPT));
+        return toResponse(actor, saveReport(actor, draft, reportContent, GENERATE_PROMPT, expected, input));
     }
 
     @Override
+    @Transactional(propagation = Propagation.NEVER)
     public CareerReportResponse polish(CurrentActor actor, Long reportId, CareerReportPolishRequest req) {
         CareerDevelopmentReport current = requireOwnedReport(actor, reportId);
         Map<String, Object> currentContent = readJson(current.getReportContent(), MAP_TYPE, Map.of());
@@ -154,10 +144,11 @@ public class CareerDevelopmentReportServiceImpl
                 + toJson(currentContent);
         Map<String, Object> polished = requestReportContent(actor, userMessage,
                 POLISH_PROMPT, vars, ErrorCode.CAREER_REPORT_POLISH_FAILED);
-        return toResponse(actor, saveReport(draftFromCurrent(current), polished, POLISH_PROMPT));
+        return toResponse(actor, saveReport(actor, draftFromCurrent(current), polished, POLISH_PROMPT, current, null));
     }
 
     @Override
+    @Transactional(propagation = Propagation.NEVER)
     public CareerReportCheckResponse checkIntegrity(CurrentActor actor, Long reportId) {
         CareerDevelopmentReport report = requireOwnedReport(actor, reportId);
         Map<String, Object> reportContent = readJson(report.getReportContent(), MAP_TYPE, Map.of());
@@ -170,19 +161,31 @@ public class CareerDevelopmentReportServiceImpl
         Integer completenessScore = check.completenessScore();
         String qualityFlags = toJson(qualityFlags(check));
         Integer status = Boolean.TRUE.equals(check.passed()) ? STATUS_CHECKED : STATUS_CHECK_FAILED;
-        transactionTemplate.executeWithoutResult(tx -> writeIntegrityResult(
-                report.getId(), report.getUserId(), report.getJobId(),
-                completenessScore, qualityFlags, status));
+        CareerDevelopmentReport update = draftFromCurrent(report);
+        update.setCompletenessScore(completenessScore);
+        update.setQualityFlags(qualityFlags);
+        update.setStatus(status);
+        update.setUpdatedAt(LocalDateTime.now(clock));
+        transactionTemplate.executeWithoutResult(tx -> requireSingleWrite(
+                reportMapper.updateIntegrityIfRevision(update, report.getRevision()), update));
         return check;
     }
 
     @Override
+    @Transactional(propagation = Propagation.NEVER)
     public CareerReportResponse saveManualEdit(CurrentActor actor, Long reportId, CareerReportUpdateRequest req) {
         CareerDevelopmentReport current = requireOwnedReport(actor, reportId);
         if (req == null || req.reportContent() == null || req.reportContent().isEmpty()) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "报告内容不能为空");
         }
-        return toResponse(actor, saveReport(draftFromCurrent(current), req.reportContent(), current.getPromptName()));
+        if (req.revision() == null || req.revision() <= 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "报告版本必须为正整数");
+        }
+        if (!req.revision().equals(current.getRevision())) {
+            throw new BusinessException(ErrorCode.CAREER_REPORT_CONFLICT);
+        }
+        return toResponse(actor, saveReport(actor, draftFromCurrent(current), req.reportContent(),
+                current.getPromptName(), current, null));
     }
 
     private Map<String, Object> generateStructuredReport(CurrentActor actor,
@@ -249,7 +252,7 @@ public class CareerDevelopmentReportServiceImpl
         if (reportId == null) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "reportId不能为空");
         }
-        CareerDevelopmentReport report = getOne(new LambdaQueryWrapper<CareerDevelopmentReport>()
+        CareerDevelopmentReport report = reportMapper.selectOne(new LambdaQueryWrapper<CareerDevelopmentReport>()
                 .eq(CareerDevelopmentReport::getId, reportId)
                 .eq(CareerDevelopmentReport::getUserId, userId));
         if (report == null) {
@@ -259,13 +262,14 @@ public class CareerDevelopmentReportServiceImpl
     }
 
     /**
-     * 用当前报告的快照复制出待覆盖的报告。编号由覆盖写入保留。
+     * 用当前报告的编号与来源快照组装待写入报告。
      *
      * @param current 当前用户拥有的报告
      * @return 尚未写入的报告
      */
     private CareerDevelopmentReport draftFromCurrent(CareerDevelopmentReport current) {
         CareerDevelopmentReport draft = new CareerDevelopmentReport();
+        draft.setId(current.getId());
         draft.setUserId(current.getUserId());
         draft.setJobId(current.getJobId());
         draft.setMatchId(current.getMatchId());
@@ -276,15 +280,19 @@ public class CareerDevelopmentReportServiceImpl
     }
 
     /**
-     * 报告写入的唯一入口。事务外校验正文、组装质量标记及 JSON，短事务内插入或覆盖同一用户与岗位的唯一一行。
+     * 正文写入的统一入口。事务外校验正文并序列化，短事务内复核生成输入并按预期报告版本写入。
      *
+     * @param actor 当前用户
      * @param draft 待写入报告，包含用户、岗位及已有快照
      * @param content 报告正文
      * @param promptName 本次提示词名称
-     * @return 已写入的报告，编号在覆盖时保持不变
+     * @param expected 操作开始时读取的报告；首次生成时为空
+     * @param input 生成时的来源快照；润色与手工编辑时为空
+     * @return 已写入的报告，包含新版本，已有编号保持不变
+     * @throws BusinessException 报告或生成依据变化时返回版本冲突
      */
-    private CareerDevelopmentReport saveReport(CareerDevelopmentReport draft, Map<String, Object> content,
-            String promptName) {
+    private CareerDevelopmentReport saveReport(CurrentActor actor, CareerDevelopmentReport draft, Map<String, Object> content,
+            String promptName, CareerDevelopmentReport expected, MatchReportInput input) {
         if (draft.getUserId() == null || draft.getJobId() == null || !StringUtils.hasText(promptName)) {
             throw new IllegalStateException("报告缺少用户、岗位或提示词");
         }
@@ -294,99 +302,62 @@ public class CareerDevelopmentReportServiceImpl
         draft.setStatus(Boolean.TRUE.equals(check.passed()) ? STATUS_CHECKED : STATUS_CHECK_FAILED);
         draft.setCompletenessScore(check.completenessScore());
         draft.setPromptName(promptName);
-        CareerDevelopmentReport saved = transactionTemplate.execute(status -> overwriteReport(draft));
+        LocalDateTime now = LocalDateTime.now(clock);
+        draft.setCreatedAt(expected == null ? now : expected.getCreatedAt());
+        draft.setUpdatedAt(now);
+        draft.setRevision(expected == null ? 1L : Math.addExact(expected.getRevision(), 1L));
+        if (expected != null) {
+            draft.setId(expected.getId());
+        }
+        CareerDevelopmentReport saved = transactionTemplate.execute(status -> {
+            if (input != null && !input.equals(lockInput(actor, draft.getJobId()))) {
+                throw new BusinessException(ErrorCode.CAREER_REPORT_CONFLICT);
+            }
+            int affected = expected == null ? reportMapper.insertIfAbsent(draft)
+                    : reportMapper.replaceIfRevision(draft, expected.getRevision());
+            requireSingleWrite(affected, draft);
+            return draft;
+        });
         if (saved == null) {
             throw new IllegalStateException("职业发展报告未写入");
         }
         return saved;
     }
 
-    /**
-     * 在当前事务中锁定用户与岗位，没有记录则插入，已有记录则按原编号覆盖。写入行数必须为 1，否则终止并由事务回滚。
-     *
-     * @param draft 待写入报告
-     * @return 已写入的报告
-     */
-    private CareerDevelopmentReport overwriteReport(CareerDevelopmentReport draft) {
-        lockUserJob(draft.getUserId(), draft.getJobId());
-        CareerDevelopmentReport existing = baseMapper.selectOne(new LambdaQueryWrapper<CareerDevelopmentReport>()
-                .eq(CareerDevelopmentReport::getUserId, draft.getUserId())
-                .eq(CareerDevelopmentReport::getJobId, draft.getJobId())
-                .last("FOR UPDATE"));
-        if (existing == null) {
-            draft.setId(null);
-            int inserted = baseMapper.insert(draft);
-            if (inserted != 1 || draft.getId() == null) {
-                throw new IllegalStateException("职业发展报告未写入");
-            }
-            return draft;
+    /** 写入冲突返回 409；异常数量或缺少编号立即终止，由调用方短事务回滚。 */
+    private void requireSingleWrite(int affected, CareerDevelopmentReport report) {
+        if (affected == 0) {
+            throw new BusinessException(ErrorCode.CAREER_REPORT_CONFLICT);
         }
-        if (existing.getId() == null) {
-            throw new IllegalStateException("职业发展报告未写入");
-        }
-        draft.setId(existing.getId());
-        int updated = baseMapper.updateById(draft);
-        if (updated != 1) {
-            throw new IllegalStateException("职业发展报告未写入");
-        }
-        return draft;
-    }
-
-    /**
-     * 在短事务中按用户与岗位加锁后，只更新指定报告的完整度、质量标记和状态。
-     *
-     * @param reportId 报告编号
-     * @param userId 用户编号
-     * @param jobId 岗位编号
-     * @param completenessScore 完整度
-     * @param qualityFlags 质量标记 JSON
-     * @param status 报告状态
-     */
-    private void writeIntegrityResult(Long reportId, Long userId, Long jobId, Integer completenessScore,
-                                      String qualityFlags, Integer status) {
-        lockUserJob(userId, jobId);
-        CareerDevelopmentReport current = baseMapper.selectOne(new LambdaQueryWrapper<CareerDevelopmentReport>()
-                .eq(CareerDevelopmentReport::getId, reportId)
-                .eq(CareerDevelopmentReport::getUserId, userId)
-                .last("FOR UPDATE"));
-        if (current == null) {
-            throw new BusinessException(ErrorCode.CAREER_REPORT_NOT_FOUND);
-        }
-        int updated = baseMapper.update(null, new LambdaUpdateWrapper<CareerDevelopmentReport>()
-                .eq(CareerDevelopmentReport::getId, reportId)
-                .eq(CareerDevelopmentReport::getUserId, userId)
-                .set(CareerDevelopmentReport::getCompletenessScore, completenessScore)
-                .set(CareerDevelopmentReport::getQualityFlags, qualityFlags)
-                .set(CareerDevelopmentReport::getStatus, status));
-        if (updated != 1) {
-            throw new IllegalStateException("完整性检查结果写入失败");
+        if (affected != 1 || report.getId() == null) {
+            throw new IllegalStateException("职业发展报告写入结果异常");
         }
     }
 
-    /**
-     * 按用户与岗位取得事务级咨询锁。同一对用户和岗位的报告写入会排队，事务结束时释放。
-     *
-     * @param userId 用户编号
-     * @param jobId 岗位编号
-     */
-    private void lockUserJob(Long userId, Long jobId) {
-        String lockKey = "career-development-report:" + userId + ":" + jobId;
-        jdbcTemplate.execute((ConnectionCallback<Void>) connection -> {
-            try (PreparedStatement statement = connection.prepareStatement(
-                    "SELECT pg_advisory_xact_lock(hashtextextended(?, 0))")) {
-                statement.setString(1, lockKey);
-                try (ResultSet resultSet = statement.executeQuery()) {
-                    if (!resultSet.next()) {
-                        throw new IllegalStateException("报告写入锁未取得");
-                    }
-                }
+    private MatchReportInput prepareInput(CurrentActor actor, Long jobId) {
+        try {
+            return jobStudentMatchService.prepareReportInput(actor, jobId);
+        } catch (BusinessException exception) {
+            if (exception.getErrorCode() == ErrorCode.MATCH_GENERATION_CONFLICT) {
+                throw new BusinessException(ErrorCode.CAREER_REPORT_CONFLICT, exception);
             }
-            return null;
-        });
+            throw exception;
+        }
+    }
+
+    private MatchReportInput lockInput(CurrentActor actor, Long jobId) {
+        try {
+            return jobStudentMatchService.lockReportInput(actor, jobId);
+        } catch (BusinessException exception) {
+            if (exception.getErrorCode() == ErrorCode.MATCH_GENERATION_CONFLICT) {
+                throw new BusinessException(ErrorCode.CAREER_REPORT_CONFLICT, exception);
+            }
+            throw exception;
+        }
     }
 
     private CareerReportResponse toResponse(CurrentActor actor, CareerDevelopmentReport entity) {
-        return new CareerReportResponse(entity.getId(), entity.getJobId(),
+        return new CareerReportResponse(entity.getId(), entity.getRevision(), entity.getJobId(),
                 entity.getStatus(), entity.getCompletenessScore(), entity.getPromptName(),
                 readJson(entity.getReportContent(), MAP_TYPE, Map.of()),
                 readJson(entity.getQualityFlags(), MAP_TYPE, Map.of()),

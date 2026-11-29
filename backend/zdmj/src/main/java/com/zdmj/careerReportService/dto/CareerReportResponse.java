@@ -12,6 +12,7 @@ import java.util.Map;
  * 职业发展报告 DTO（响应用）
  *
  * @param id 报告ID
+ * @param revision 当前修改版本，手动编辑时必须原样提交
  * @param jobId 岗位ID
  * @param status 状态：1=草稿/2=已校验/3=已发布/4=校验未通过
  * @param completenessScore 完整度评分（0~100）
@@ -23,6 +24,7 @@ import java.util.Map;
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record CareerReportResponse(
         Long id,
+        Long revision,
         Long jobId,
         Integer status,
         Integer completenessScore,

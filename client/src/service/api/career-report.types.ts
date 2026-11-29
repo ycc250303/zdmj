@@ -40,6 +40,8 @@ export interface CareerReportCheck {
  * reportContent 是 LLM 输出的结构化对象，业务上字段较灵活，使用 Record 兼容。
  */
 export interface CareerReport {
+  /** 当前修改版本，保存手动编辑时原样提交 */
+  revision: number;
   id?: number;
   jobId?: number;
   /** 1=草稿 / 2=已校验 / 3=已发布 / 4=校验未通过 */
@@ -78,6 +80,8 @@ export interface CareerReportPolishReq {
  * 手动编辑请求体（对应后端 CareerReportUpdateReqDTO）
  */
 export interface CareerReportUpdateReq {
+  /** 用户读取报告时取得的版本 */
+  revision: number;
   /** 手动编辑后的结构化正文 */
   reportContent?: Record<string, any>;
 }
