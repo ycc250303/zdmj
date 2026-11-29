@@ -1,14 +1,15 @@
 package com.zdmj.testsupport;
 
+import jakarta.mail.Session;
+import jakarta.mail.internet.MimeMessage;
 import java.io.InputStream;
 import java.util.List;
+import java.util.Properties;
 import java.util.concurrent.CopyOnWriteArrayList;
-
 import org.springframework.mail.MailException;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
-import jakarta.mail.Session;
-import jakarta.mail.internet.MimeMessage;
+import org.springframework.mail.javamail.MimeMessagePreparator;
 
 /**
  * 邮件替身。记录待发送消息，不连接 SMTP。
@@ -16,7 +17,7 @@ import jakarta.mail.internet.MimeMessage;
 public class TestMailSender implements JavaMailSender {
 
     private final List<MimeMessage> sent = new CopyOnWriteArrayList<>();
-    private final Session session = Session.getInstance(new java.util.Properties());
+    private final Session session = Session.getInstance(new Properties());
 
     public List<MimeMessage> sentMessages() {
         return List.copyOf(sent);
@@ -50,7 +51,7 @@ public class TestMailSender implements JavaMailSender {
     }
 
     @Override
-    public void send(org.springframework.mail.javamail.MimeMessagePreparator mimeMessagePreparator)
+    public void send(MimeMessagePreparator mimeMessagePreparator)
             throws MailException {
         try {
             MimeMessage message = createMimeMessage();
@@ -63,9 +64,9 @@ public class TestMailSender implements JavaMailSender {
     }
 
     @Override
-    public void send(org.springframework.mail.javamail.MimeMessagePreparator... mimeMessagePreparators)
+    public void send(MimeMessagePreparator... mimeMessagePreparators)
             throws MailException {
-        for (org.springframework.mail.javamail.MimeMessagePreparator preparator : mimeMessagePreparators) {
+        for (MimeMessagePreparator preparator : mimeMessagePreparators) {
             send(preparator);
         }
     }

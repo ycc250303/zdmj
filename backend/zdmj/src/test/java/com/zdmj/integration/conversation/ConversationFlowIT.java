@@ -1,27 +1,72 @@
 package com.zdmj.integration.conversation;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.awaitility.Awaitility.await;
-import java.time.Duration;
-
-import java.nio.charset.StandardCharsets;
-
-import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.MediaType;
-import org.springframework.test.web.servlet.MockMvc;
+import reactor.core.Disposable;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Sinks;
 
 import com.jayway.jsonpath.JsonPath;
+import com.zdmj.common.context.CurrentActor;
+import com.zdmj.common.exception.BusinessException;
+import com.zdmj.common.exception.ErrorCode;
+import com.zdmj.conversationService.dto.ChatStreamRequest;
+import com.zdmj.conversationService.entity.Message;
+import com.zdmj.conversationService.mapper.MessageMapper;
+import com.zdmj.conversationService.service.ConversationService;
+import com.zdmj.conversationService.service.MessageService;
+import com.zdmj.conversationService.service.impl.MessageServiceImpl;
 import com.zdmj.testsupport.ApiClient;
+import com.zdmj.testsupport.DatabaseCleaner;
 import com.zdmj.testsupport.ExternalAiStubConfig;
 import com.zdmj.testsupport.IntegrationTestBase;
 import com.zdmj.testsupport.TestJwt;
 import com.zdmj.testsupport.TestUsers;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.assertj.core.api.Assertions;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
+import org.mockito.ArgumentMatchers;
+import org.mockito.Mockito;
+import org.mybatis.spring.SqlSessionTemplate;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.MessageType;
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
 @AutoConfigureMockMvc
-@org.springframework.boot.test.context.SpringBootTest(webEnvironment = org.springframework.boot.test.context.SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class ConversationFlowIT extends IntegrationTestBase {
 
     private final ApiClient api;
@@ -30,7 +75,7 @@ class ConversationFlowIT extends IntegrationTestBase {
     private final TestJwt testJwt;
 
     @Autowired
-    ConversationFlowIT(com.zdmj.testsupport.DatabaseCleaner databaseCleaner, MockMvc mockMvc, TestUsers testUsers,
+    ConversationFlowIT(DatabaseCleaner databaseCleaner, MockMvc mockMvc, TestUsers testUsers,
             TestJwt testJwt) {
         super(databaseCleaner);
         this.api = new ApiClient(mockMvc);
@@ -76,22 +121,22 @@ class ConversationFlowIT extends IntegrationTestBase {
         assertThat(jdbc.queryForList("SELECT generation_status FROM messages WHERE role=2 AND conversation_id=? ORDER BY sequence",
                 Integer.class, conversationId)).containsExactly(2, 2);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM messages a JOIN messages q ON q.id=a.reply_to_message_id WHERE a.conversation_id=? AND a.user_id=q.user_id AND a.conversation_id=q.conversation_id AND q.role=1", Integer.class, conversationId)).isEqualTo(2);
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> jdbc.update(
+        Assertions.assertThatThrownBy(() -> jdbc.update(
                 "UPDATE messages SET generation_status=NULL,reply_to_message_id=NULL WHERE conversation_id=? AND role=2", conversationId))
                 .hasMessageContaining("ck_messages_generation");
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> jdbc.update("""
+        Assertions.assertThatThrownBy(() -> jdbc.update("""
                 INSERT INTO messages(conversation_id,user_id,role,content,sequence,reply_to_message_id,generation_status)
                 SELECT conversation_id,user_id,role,content,5,reply_to_message_id,generation_status
                 FROM messages WHERE conversation_id=? AND sequence=2
                 """, conversationId)).hasMessageContaining("uk_messages_reply_to");
     }
-    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean(name = "testChatModel")
-    private org.springframework.ai.chat.model.ChatModel model;
+    @MockitoSpyBean(name = "testChatModel")
+    private ChatModel model;
 
     @Autowired
-    private org.springframework.jdbc.core.JdbcTemplate jdbc;
+    private JdbcTemplate jdbc;
     @Autowired
-    private org.mybatis.spring.SqlSessionTemplate sqlSession;
+    private SqlSessionTemplate sqlSession;
 
     @Test
     void 已保存的失败问答_下一轮继续任务时进入真实模型输入() throws Exception {
@@ -109,21 +154,21 @@ class ConversationFlowIT extends IntegrationTestBase {
         jdbc.update("UPDATE conversations SET message_count=2 WHERE id=?", id);
 
         send(token, id, "继续未完成的任务");
-        var captor = org.mockito.ArgumentCaptor.forClass(org.springframework.ai.chat.prompt.Prompt.class);
-        org.mockito.Mockito.verify(model).stream(captor.capture());
-        assertThat(captor.getValue().getInstructions()).extracting(org.springframework.ai.chat.messages.Message::getText)
+        var captor = ArgumentCaptor.forClass(Prompt.class);
+        Mockito.verify(model).stream(captor.capture());
+        assertThat(captor.getValue().getInstructions()).extracting(message -> message.getText())
                 .containsSubsequence("请分析三个项目", "第一个项目建议补充指标", "继续未完成的任务");
     }
 
     @Autowired
-    private com.zdmj.conversationService.service.MessageService messageService;
+    private MessageService messageService;
     @Autowired
-    private com.zdmj.conversationService.service.ConversationService conversationService;
-    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
-    private com.zdmj.conversationService.mapper.MessageMapper messages;
+    private ConversationService conversationService;
+    @MockitoSpyBean
+    private MessageMapper messages;
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(ints = {3, 4, 5})
+    @ParameterizedTest
+    @ValueSource(ints = {3, 4, 5})
     void 历史窗口保留最近20轮_空回复保留问题_用户与会话相互隔离(int state) throws Exception {
         var pair = testUsers.createPair();
         String token = testJwt.authorize(pair.userA());
@@ -137,12 +182,12 @@ class ConversationFlowIT extends IntegrationTestBase {
         seedTurn(foreign, pair.userB().getId(), 1, "其他用户的隐私", "他人回复", 2);
         jdbc.update("UPDATE conversations SET message_count=42 WHERE id=?", id);
         send(token, id, "继续未完成的任务");
-        var captured = org.mockito.ArgumentCaptor.forClass(org.springframework.ai.chat.prompt.Prompt.class);
-        org.mockito.Mockito.verify(model).stream(captured.capture());
+        var captured = ArgumentCaptor.forClass(Prompt.class);
+        Mockito.verify(model).stream(captured.capture());
         var prompt = captured.getValue();
         var text = prompt.getInstructions().stream()
-                .filter(m -> m.getMessageType() != org.springframework.ai.chat.messages.MessageType.SYSTEM)
-                .map(org.springframework.ai.chat.messages.Message::getText).toList();
+                .filter(m -> m.getMessageType() != MessageType.SYSTEM)
+                .map(message -> message.getText()).toList();
         assertThat(text).hasSize(40).startsWith("问题2", "回复2").endsWith("问题21", "继续未完成的任务");
         assertThat(text).doesNotContain("问题1", "回复1", "其他会话的隐私", "其他用户的隐私", "");
         assertThat(prompt.getSystemMessage().getText()).contains(switch (state) {
@@ -153,38 +198,38 @@ class ConversationFlowIT extends IntegrationTestBase {
         assertThat(jdbc.queryForObject("SELECT to_regclass('spring_ai_chat_memory')", String.class)).isNull();
     }
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
     void 生成失败或取消_保存部分回复和状态_下一次请求仍能继续(boolean failed) throws Exception {
         var user = testUsers.createPair().userA();
         String token = testJwt.authorize(user);
         long id = createConversation(token);
-        var part = new org.springframework.ai.chat.model.ChatResponse(java.util.List.of(
-                new org.springframework.ai.chat.model.Generation(
-                        new org.springframework.ai.chat.messages.AssistantMessage("部分结果"))));
-        reactor.core.publisher.Flux<org.springframework.ai.chat.model.ChatResponse> tail = failed
-                ? reactor.core.publisher.Flux.error(new IllegalStateException("模拟模型中断"))
-                : reactor.core.publisher.Flux.never();
-        org.mockito.Mockito.doReturn(reactor.core.publisher.Flux.just(part).concatWith(tail))
-                .when(model).stream(org.mockito.ArgumentMatchers.any(org.springframework.ai.chat.prompt.Prompt.class));
-        var flow = messageService.createStream(new com.zdmj.common.context.CurrentActor(user.getId()), chatRequest(id, "原始任务"));
+        var part = new ChatResponse(List.of(
+                new Generation(
+                        new AssistantMessage("部分结果"))));
+        Flux<ChatResponse> tail = failed
+                ? Flux.error(new IllegalStateException("模拟模型中断"))
+                : Flux.never();
+        Mockito.doReturn(Flux.just(part).concatWith(tail))
+                .when(model).stream(ArgumentMatchers.any(Prompt.class));
+        var flow = messageService.createStream(new CurrentActor(user.getId()), chatRequest(id, "原始任务"));
         if (failed) {
-            org.assertj.core.api.Assertions.assertThatThrownBy(() -> flow.collectList().block())
+            Assertions.assertThatThrownBy(() -> flow.collectList().block())
                     .hasMessageContaining("模拟模型中断");
         } else {
-            var firstDelta = new java.util.concurrent.CountDownLatch(1);
+            var firstDelta = new CountDownLatch(1);
             var subscription = flow.subscribe(event -> firstDelta.countDown());
-            assertThat(firstDelta.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            assertThat(firstDelta.await(5, TimeUnit.SECONDS)).isTrue();
             subscription.dispose();
         }
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
                 assertThat(jdbc.queryForMap("SELECT content,generation_status FROM messages WHERE conversation_id=? AND role=2", id))
                         .containsEntry("content", "部分结果").containsEntry("generation_status", failed ? 3 : 4));
-        org.mockito.Mockito.reset(model);
+        Mockito.reset(model);
         send(token, id, "继续");
-        var captured = org.mockito.ArgumentCaptor.forClass(org.springframework.ai.chat.prompt.Prompt.class);
-        org.mockito.Mockito.verify(model).stream(captured.capture());
-        assertThat(captured.getValue().getInstructions()).extracting(org.springframework.ai.chat.messages.Message::getText)
+        var captured = ArgumentCaptor.forClass(Prompt.class);
+        Mockito.verify(model).stream(captured.capture());
+        assertThat(captured.getValue().getInstructions()).extracting(message -> message.getText())
                 .containsSubsequence("原始任务", "部分结果", "继续");
     }
 
@@ -192,34 +237,34 @@ class ConversationFlowIT extends IntegrationTestBase {
     void 正在生成时并发发送_仅建立一轮问答_删除后回调不会重建消息() throws Exception {
         var users = testUsers.createPair();
         var user = users.userA();
-        var actor = new com.zdmj.common.context.CurrentActor(user.getId());
+        var actor = new CurrentActor(user.getId());
         long id = createConversation(testJwt.authorize(user));
-        var upstream = reactor.core.publisher.Sinks.many().unicast()
-                .<org.springframework.ai.chat.model.ChatResponse>onBackpressureBuffer();
-        var upstreamCancelled = new java.util.concurrent.atomic.AtomicBoolean();
-        var barrier = new java.util.concurrent.CyclicBarrier(2);
-        var rejected = new java.util.concurrent.CompletableFuture<Throwable>();
-        var started = new java.util.concurrent.CountDownLatch(1);
-        var completed = new java.util.concurrent.CountDownLatch(1);
-        org.mockito.Mockito.doReturn(upstream.asFlux().doOnSubscribe(ignored -> started.countDown())
+        var upstream = Sinks.many().unicast()
+                .<ChatResponse>onBackpressureBuffer();
+        var upstreamCancelled = new AtomicBoolean();
+        var barrier = new CyclicBarrier(2);
+        var rejected = new CompletableFuture<Throwable>();
+        var started = new CountDownLatch(1);
+        var completed = new CountDownLatch(1);
+        Mockito.doReturn(upstream.asFlux().doOnSubscribe(ignored -> started.countDown())
                 .doOnCancel(() -> upstreamCancelled.set(true))).when(model)
-                .stream(org.mockito.ArgumentMatchers.any(org.springframework.ai.chat.prompt.Prompt.class));
-        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
-            java.util.concurrent.Callable<reactor.core.Disposable> start = () -> {
-                barrier.await(5, java.util.concurrent.TimeUnit.SECONDS);
+                .stream(ArgumentMatchers.any(Prompt.class));
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            Callable<Disposable> start = () -> {
+                barrier.await(5, TimeUnit.SECONDS);
                 return messageService.createStream(actor, chatRequest(id, "任务"))
                         .doOnComplete(completed::countDown).subscribe(ignored -> { }, rejected::complete);
             };
             var a = pool.submit(start);
             var b = pool.submit(start);
-            var subscriptions = java.util.List.of(a.get(10, java.util.concurrent.TimeUnit.SECONDS),
-                    b.get(10, java.util.concurrent.TimeUnit.SECONDS));
+            var subscriptions = List.of(a.get(10, TimeUnit.SECONDS),
+                    b.get(10, TimeUnit.SECONDS));
             try {
-                assertThat(rejected.get(5, java.util.concurrent.TimeUnit.SECONDS))
-                        .isInstanceOf(com.zdmj.common.exception.BusinessException.class)
-                        .extracting(error -> ((com.zdmj.common.exception.BusinessException) error).getErrorCode())
-                        .isEqualTo(com.zdmj.common.exception.ErrorCode.CONVERSATION_GENERATING);
-                assertThat(started.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                assertThat(rejected.get(5, TimeUnit.SECONDS))
+                        .isInstanceOf(BusinessException.class)
+                        .extracting(error -> ((BusinessException) error).getErrorCode())
+                        .isEqualTo(ErrorCode.CONVERSATION_GENERATING);
+                assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
                 assertThat(jdbc.queryForList("SELECT sequence FROM messages WHERE conversation_id=? ORDER BY sequence", Integer.class, id))
                         .containsExactly(1, 2);
                 assertThat(jdbc.queryForObject("SELECT message_count FROM conversations WHERE id=?", Integer.class, id)).isEqualTo(2);
@@ -230,26 +275,26 @@ class ConversationFlowIT extends IntegrationTestBase {
                 assertChatProblem(testJwt.authorize(user), id, 409, 9007);
                 conversationService.delete(actor, id);
                 assertThat(upstreamCancelled.get()).isTrue();
-                assertThat(completed.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                assertThat(completed.await(5, TimeUnit.SECONDS)).isTrue();
                 assertThat(jdbc.queryForObject("SELECT count(*) FROM messages WHERE conversation_id=?", Integer.class, id)).isZero();
                 assertThat(jdbc.queryForObject("SELECT count(*) FROM conversations WHERE id=?", Integer.class, id)).isZero();
             } finally {
-                subscriptions.forEach(reactor.core.Disposable::dispose);
+                subscriptions.forEach(Disposable::dispose);
             }
         }
     }
 
     @Autowired
-    private org.springframework.transaction.support.TransactionTemplate transactions;
+    private TransactionTemplate transactions;
 
     @Test
     void 未订阅不建立问答_不存在和他人会话返回原有错误契约() throws Exception {
         var users = testUsers.createPair();
         String token = testJwt.authorize(users.userA());
         long id = createConversation(token);
-        messageService.createStream(new com.zdmj.common.context.CurrentActor(users.userA().getId()), chatRequest(id, "问题"));
+        messageService.createStream(new CurrentActor(users.userA().getId()), chatRequest(id, "问题"));
         assertThat(jdbc.queryForObject("SELECT count(*) FROM messages WHERE conversation_id=?", Integer.class, id)).isZero();
-        org.mockito.Mockito.verifyNoInteractions(model);
+        Mockito.verifyNoInteractions(model);
         assertChatProblem(token, Long.MAX_VALUE, 404, 9003);
         assertChatProblem(testJwt.authorize(users.userB()), id, 403, 1003);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM messages WHERE conversation_id=?", Integer.class, id)).isZero();
@@ -258,29 +303,29 @@ class ConversationFlowIT extends IntegrationTestBase {
     @Test
     void 删除事务回滚_生成继续且完整回复可以保存() throws Exception {
         var user = testUsers.createPair().userA();
-        var actor = new com.zdmj.common.context.CurrentActor(user.getId());
+        var actor = new CurrentActor(user.getId());
         long id = createConversation(testJwt.authorize(user));
-        var started = new java.util.concurrent.CountDownLatch(1);
-        var cancelled = new java.util.concurrent.atomic.AtomicBoolean();
-        var upstream = reactor.core.publisher.Sinks.many().unicast()
-                .<org.springframework.ai.chat.model.ChatResponse>onBackpressureBuffer();
-        org.mockito.Mockito.doReturn(upstream.asFlux().doOnSubscribe(ignored -> started.countDown())
+        var started = new CountDownLatch(1);
+        var cancelled = new AtomicBoolean();
+        var upstream = Sinks.many().unicast()
+                .<ChatResponse>onBackpressureBuffer();
+        Mockito.doReturn(upstream.asFlux().doOnSubscribe(ignored -> started.countDown())
                 .doOnCancel(() -> cancelled.set(true))).when(model)
-                .stream(org.mockito.ArgumentMatchers.any(org.springframework.ai.chat.prompt.Prompt.class));
+                .stream(ArgumentMatchers.any(Prompt.class));
         var completed = messageService.createStream(actor, chatRequest(id, "问题")).collectList().toFuture();
         try {
-            assertThat(started.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
             transactions.executeWithoutResult(status -> {
                 conversationService.delete(actor, id);
                 assertThat(cancelled.get()).isFalse();
                 status.setRollbackOnly();
             });
             assertThat(cancelled.get()).isFalse();
-            upstream.tryEmitNext(new org.springframework.ai.chat.model.ChatResponse(java.util.List.of(
-                    new org.springframework.ai.chat.model.Generation(new org.springframework.ai.chat.messages.AssistantMessage("回滚后继续")))))
+            upstream.tryEmitNext(new ChatResponse(List.of(
+                    new Generation(new AssistantMessage("回滚后继续")))))
                     .orThrow();
             upstream.tryEmitComplete().orThrow();
-            assertThat(completed.get(5, java.util.concurrent.TimeUnit.SECONDS)).hasSize(1);
+            assertThat(completed.get(5, TimeUnit.SECONDS)).hasSize(1);
             assertThat(jdbc.queryForMap("SELECT content,generation_status FROM messages WHERE conversation_id=? AND role=2", id))
                     .containsEntry("content", "回滚后继续").containsEntry("generation_status", 2);
             assertThat(jdbc.queryForObject("SELECT message_count FROM conversations WHERE id=?", Integer.class, id)).isEqualTo(2);
@@ -293,37 +338,37 @@ class ConversationFlowIT extends IntegrationTestBase {
     void 准备事务提交前取消_已提交问答保存取消状态且不启动模型() throws Exception {
         var user = testUsers.createPair().userA();
         long id = createConversation(testJwt.authorize(user));
-        var inserted = new java.util.concurrent.CountDownLatch(1);
-        var release = new java.util.concurrent.CountDownLatch(1);
-        var realMapper = sqlSession.getMapper(com.zdmj.conversationService.mapper.MessageMapper.class);
-        org.mockito.Mockito.doAnswer(invocation -> {
-            com.zdmj.conversationService.entity.Message message = invocation.getArgument(0);
+        var inserted = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var realMapper = sqlSession.getMapper(MessageMapper.class);
+        Mockito.doAnswer(invocation -> {
+            Message message = invocation.getArgument(0);
             int rows = realMapper.insert(message);
             inserted.countDown();
             // 控制准备事务窗口，保证取消与数据库提交重叠；中断由取消清理处理。
             boolean released = false;
             while (!released) {
                 try {
-                    released = release.await(5, java.util.concurrent.TimeUnit.SECONDS);
+                    released = release.await(5, TimeUnit.SECONDS);
                     if (!released) throw new IllegalStateException("等待准备事务释放超时");
                 } catch (InterruptedException expected) {
                     // 取消会中断准备线程，继续完成已开始的短事务以检验提交后的清理。
                 }
             }
             return rows;
-        }).when(messages).insert(org.mockito.ArgumentMatchers.argThat(
-                (com.zdmj.conversationService.entity.Message message) -> message.getRole() == 2));
-        var subscription = messageService.createStream(new com.zdmj.common.context.CurrentActor(user.getId()),
+        }).when(messages).insert(ArgumentMatchers.argThat(
+                (Message message) -> message.getRole() == 2));
+        var subscription = messageService.createStream(new CurrentActor(user.getId()),
                 chatRequest(id, "问题")).subscribe();
         try {
-            assertThat(inserted.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            assertThat(inserted.await(5, TimeUnit.SECONDS)).isTrue();
             subscription.dispose();
             release.countDown();
             await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
                     assertThat(jdbc.queryForObject("SELECT generation_status FROM messages WHERE conversation_id=? AND role=2",
                             Integer.class, id)).isEqualTo(4));
             assertThat(jdbc.queryForObject("SELECT message_count FROM conversations WHERE id=?", Integer.class, id)).isEqualTo(2);
-            org.mockito.Mockito.verifyNoInteractions(model);
+            Mockito.verifyNoInteractions(model);
         } finally {
             release.countDown();
             subscription.dispose();
@@ -333,30 +378,30 @@ class ConversationFlowIT extends IntegrationTestBase {
     @Test
     void 取消后终态保存失败_保留生成中状态且拒绝下一次生成() throws Exception {
         var user = testUsers.createPair().userA();
-        var actor = new com.zdmj.common.context.CurrentActor(user.getId());
+        var actor = new CurrentActor(user.getId());
         long id = createConversation(testJwt.authorize(user));
-        var delta = new java.util.concurrent.CountDownLatch(1);
-        var failed = new java.util.concurrent.CountDownLatch(1);
-        org.mockito.Mockito.doReturn(reactor.core.publisher.Flux.just(new org.springframework.ai.chat.model.ChatResponse(
-                java.util.List.of(new org.springframework.ai.chat.model.Generation(
-                        new org.springframework.ai.chat.messages.AssistantMessage("部分内容")))))
-                .concatWith(reactor.core.publisher.Flux.never())).when(model)
-                .stream(org.mockito.ArgumentMatchers.any(org.springframework.ai.chat.prompt.Prompt.class));
-        org.mockito.Mockito.doAnswer(invocation -> {
+        var delta = new CountDownLatch(1);
+        var failed = new CountDownLatch(1);
+        Mockito.doReturn(Flux.just(new ChatResponse(
+                List.of(new Generation(
+                        new AssistantMessage("部分内容")))))
+                .concatWith(Flux.never())).when(model)
+                .stream(ArgumentMatchers.any(Prompt.class));
+        Mockito.doAnswer(invocation -> {
             failed.countDown();
             throw new IllegalStateException("模拟取消保存失败");
-        }).when(messages).finishAssistant(org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.eq(user.getId()),
-                org.mockito.ArgumentMatchers.eq(id), org.mockito.ArgumentMatchers.eq("部分内容"), org.mockito.ArgumentMatchers.eq(4));
+        }).when(messages).finishAssistant(ArgumentMatchers.anyLong(), ArgumentMatchers.eq(user.getId()),
+                ArgumentMatchers.eq(id), ArgumentMatchers.eq("部分内容"), ArgumentMatchers.eq(4));
         var subscription = messageService.createStream(actor, chatRequest(id, "问题")).subscribe(event -> delta.countDown());
         try {
-            assertThat(delta.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            assertThat(delta.await(5, TimeUnit.SECONDS)).isTrue();
             subscription.dispose();
-            assertThat(failed.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
-            org.assertj.core.api.Assertions.assertThatThrownBy(() -> messageService.createStream(actor, chatRequest(id, "继续"))
+            assertThat(failed.await(5, TimeUnit.SECONDS)).isTrue();
+            Assertions.assertThatThrownBy(() -> messageService.createStream(actor, chatRequest(id, "继续"))
                             .collectList().block(Duration.ofSeconds(5)))
-                    .isInstanceOf(com.zdmj.common.exception.BusinessException.class)
-                    .extracting(error -> ((com.zdmj.common.exception.BusinessException) error).getErrorCode())
-                    .isEqualTo(com.zdmj.common.exception.ErrorCode.CONVERSATION_GENERATING);
+                    .isInstanceOf(BusinessException.class)
+                    .extracting(error -> ((BusinessException) error).getErrorCode())
+                    .isEqualTo(ErrorCode.CONVERSATION_GENERATING);
             assertThat(jdbc.queryForMap("SELECT content,generation_status FROM messages WHERE conversation_id=? AND role=2", id))
                     .containsEntry("content", "").containsEntry("generation_status", 1);
         } finally {
@@ -370,23 +415,23 @@ class ConversationFlowIT extends IntegrationTestBase {
         var user = testUsers.createPair().userA();
         String token = testJwt.authorize(user);
         long id = createConversation(token);
-        var cancelled = new java.util.concurrent.atomic.AtomicBoolean();
-        org.mockito.Mockito.doReturn(reactor.core.publisher.Flux.interval(Duration.ofMillis(30))
-                .map(sequence -> new org.springframework.ai.chat.model.ChatResponse(java.util.List.of(
-                        new org.springframework.ai.chat.model.Generation(new org.springframework.ai.chat.messages.AssistantMessage("增量")))))
+        var cancelled = new AtomicBoolean();
+        Mockito.doReturn(Flux.interval(Duration.ofMillis(30))
+                .map(sequence -> new ChatResponse(List.of(
+                        new Generation(new AssistantMessage("增量")))))
                 .doOnCancel(() -> cancelled.set(true))).when(model)
-                .stream(org.mockito.ArgumentMatchers.any(org.springframework.ai.chat.prompt.Prompt.class));
-        var request = java.net.http.HttpRequest.newBuilder(java.net.URI.create(
+                .stream(ArgumentMatchers.any(Prompt.class));
+        var request = HttpRequest.newBuilder(URI.create(
                         "http://127.0.0.1:" + port + ApiClient.PREFIX + "/messages/chat"))
                 .timeout(Duration.ofSeconds(10))
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                 .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
                 .header(HttpHeaders.ACCEPT, MediaType.TEXT_EVENT_STREAM_VALUE)
-                .POST(java.net.http.HttpRequest.BodyPublishers.ofString(
+                .POST(HttpRequest.BodyPublishers.ofString(
                         "{\"conversationId\":" + id + ",\"message\":\"问题\"}"))
                 .build();
-        try (var client = java.net.http.HttpClient.newHttpClient()) {
-            var response = client.send(request, java.net.http.HttpResponse.BodyHandlers.ofInputStream());
+        try (var client = HttpClient.newHttpClient()) {
+            var response = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
             assertThat(response.statusCode()).isEqualTo(200);
             try (var body = response.body()) {
                 assertThat(body.readNBytes(16)).isNotEmpty();
@@ -403,36 +448,36 @@ class ConversationFlowIT extends IntegrationTestBase {
     @Test
     void 终态保存持有行锁时删除_两项事务完成且没有遗留消息() throws Exception {
         var user = testUsers.createPair().userA();
-        var actor = new com.zdmj.common.context.CurrentActor(user.getId());
+        var actor = new CurrentActor(user.getId());
         long id = createConversation(testJwt.authorize(user));
-        var saving = new java.util.concurrent.CountDownLatch(1);
-        var release = new java.util.concurrent.CountDownLatch(1);
-        var deleting = new java.util.concurrent.CountDownLatch(1);
-        var realMapper = sqlSession.getMapper(com.zdmj.conversationService.mapper.MessageMapper.class);
-        org.mockito.Mockito.doAnswer(invocation -> {
+        var saving = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var deleting = new CountDownLatch(1);
+        var realMapper = sqlSession.getMapper(MessageMapper.class);
+        Mockito.doAnswer(invocation -> {
             int rows = realMapper.finishAssistant(invocation.getArgument(0), invocation.getArgument(1),
                     invocation.getArgument(2), invocation.getArgument(3), invocation.getArgument(4));
             saving.countDown();
-            if (!release.await(5, java.util.concurrent.TimeUnit.SECONDS)) throw new IllegalStateException("等待终态事务释放超时");
+            if (!release.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("等待终态事务释放超时");
             return rows;
-        }).when(messages).finishAssistant(org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.eq(user.getId()),
-                org.mockito.ArgumentMatchers.eq(id), org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.eq(2));
+        }).when(messages).finishAssistant(ArgumentMatchers.anyLong(), ArgumentMatchers.eq(user.getId()),
+                ArgumentMatchers.eq(id), ArgumentMatchers.anyString(), ArgumentMatchers.eq(2));
         var completed = messageService.createStream(actor, chatRequest(id, "问题")).collectList().toFuture();
-        try (var pool = java.util.concurrent.Executors.newSingleThreadExecutor()) {
-            assertThat(saving.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        try (var pool = Executors.newSingleThreadExecutor()) {
+            assertThat(saving.await(5, TimeUnit.SECONDS)).isTrue();
             var deleted = pool.submit(() -> {
                 deleting.countDown();
                 conversationService.delete(actor, id);
             });
             try {
-                assertThat(deleting.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
-                org.assertj.core.api.Assertions.assertThatThrownBy(() -> deleted.get(100, java.util.concurrent.TimeUnit.MILLISECONDS))
-                        .isInstanceOf(java.util.concurrent.TimeoutException.class);
+                assertThat(deleting.await(5, TimeUnit.SECONDS)).isTrue();
+                Assertions.assertThatThrownBy(() -> deleted.get(100, TimeUnit.MILLISECONDS))
+                        .isInstanceOf(TimeoutException.class);
             } finally {
                 release.countDown();
             }
-            completed.get(5, java.util.concurrent.TimeUnit.SECONDS);
-            deleted.get(5, java.util.concurrent.TimeUnit.SECONDS);
+            completed.get(5, TimeUnit.SECONDS);
+            deleted.get(5, TimeUnit.SECONDS);
             assertThat(jdbc.queryForObject("SELECT count(*) FROM messages WHERE conversation_id=?", Integer.class, id)).isZero();
             assertThat(jdbc.queryForObject("SELECT count(*) FROM conversations WHERE id=?", Integer.class, id)).isZero();
         } finally {
@@ -446,30 +491,30 @@ class ConversationFlowIT extends IntegrationTestBase {
         var user = testUsers.createPair().userA();
         long id = createConversation(testJwt.authorize(user));
         var before = jdbc.queryForMap("SELECT message_count,title FROM conversations WHERE id=?", id);
-        org.mockito.Mockito.doThrow(new IllegalStateException("模拟助手写入失败")).when(messages)
-                .insert(org.mockito.ArgumentMatchers.argThat((com.zdmj.conversationService.entity.Message m) -> m.getRole() == 2));
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> messageService.createStream(
-                new com.zdmj.common.context.CurrentActor(user.getId()), chatRequest(id, "问题")).collectList().block(Duration.ofSeconds(5)))
+        Mockito.doThrow(new IllegalStateException("模拟助手写入失败")).when(messages)
+                .insert(ArgumentMatchers.argThat((Message m) -> m.getRole() == 2));
+        Assertions.assertThatThrownBy(() -> messageService.createStream(
+                new CurrentActor(user.getId()), chatRequest(id, "问题")).collectList().block(Duration.ofSeconds(5)))
                 .hasMessage("模拟助手写入失败");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM messages WHERE conversation_id=?", Integer.class, id)).isZero();
         assertThat(jdbc.queryForMap("SELECT message_count,title FROM conversations WHERE id=?", id)).isEqualTo(before);
-        org.mockito.Mockito.verify(model, org.mockito.Mockito.never())
-                .stream(org.mockito.ArgumentMatchers.any(org.springframework.ai.chat.prompt.Prompt.class));
+        Mockito.verify(model, Mockito.never())
+                .stream(ArgumentMatchers.any(Prompt.class));
     }
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
     void 终态写入或提交失败_数据库回滚且内存保持生成中(boolean commitFailure) throws Exception {
         var user = testUsers.createPair().userA();
         long id = createConversation(testJwt.authorize(user));
-        var realMapper = sqlSession.getMapper(com.zdmj.conversationService.mapper.MessageMapper.class);
+        var realMapper = sqlSession.getMapper(MessageMapper.class);
         var failure = new IllegalStateException("模拟终态保存失败");
-        org.mockito.Mockito.doAnswer(invocation -> {
+        Mockito.doAnswer(invocation -> {
             int rows = realMapper.finishAssistant(invocation.getArgument(0), invocation.getArgument(1),
                     invocation.getArgument(2), invocation.getArgument(3), invocation.getArgument(4));
             if (commitFailure) {
-                org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
-                        new org.springframework.transaction.support.TransactionSynchronization() {
+                TransactionSynchronizationManager.registerSynchronization(
+                        new TransactionSynchronization() {
                             @Override
                             public void beforeCommit(boolean readOnly) {
                                 throw failure;
@@ -478,22 +523,22 @@ class ConversationFlowIT extends IntegrationTestBase {
                 return rows;
             }
             throw failure;
-        }).when(messages).finishAssistant(org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong(),
-                org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyInt());
+        }).when(messages).finishAssistant(ArgumentMatchers.anyLong(), ArgumentMatchers.anyLong(),
+                ArgumentMatchers.anyLong(), ArgumentMatchers.anyString(), ArgumentMatchers.anyInt());
 
-        var flow = messageService.createStream(new com.zdmj.common.context.CurrentActor(user.getId()), chatRequest(id, "问题"));
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> flow.collectList().block(java.time.Duration.ofSeconds(5)))
+        var flow = messageService.createStream(new CurrentActor(user.getId()), chatRequest(id, "问题"));
+        Assertions.assertThatThrownBy(() -> flow.collectList().block(Duration.ofSeconds(5)))
                 .isSameAs(failure);
         assertThat(jdbc.queryForMap("SELECT content,generation_status FROM messages WHERE conversation_id=? AND role=2", id))
                 .containsEntry("content", "").containsEntry("generation_status", 1);
-        var inserted = org.mockito.ArgumentCaptor.forClass(com.zdmj.conversationService.entity.Message.class);
-        org.mockito.Mockito.verify(messages, org.mockito.Mockito.times(2)).insert(inserted.capture());
+        var inserted = ArgumentCaptor.forClass(Message.class);
+        Mockito.verify(messages, Mockito.times(2)).insert(inserted.capture());
         var answer = inserted.getAllValues().stream().filter(message -> message.getRole() == 2).findFirst().orElseThrow();
         assertThat(answer.getGenerationStatus()).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT message_count FROM conversations WHERE id=?", Integer.class, id)).isEqualTo(2);
-        org.mockito.Mockito.verify(messages).finishAssistant(answer.getId(), user.getId(), id,
+        Mockito.verify(messages).finishAssistant(answer.getId(), user.getId(), id,
                 ExternalAiStubConfig.FIXED_REPLY, 2);
-        conversationService.delete(new com.zdmj.common.context.CurrentActor(user.getId()), id);
+        conversationService.delete(new CurrentActor(user.getId()), id);
     }
 
     @Test
@@ -503,14 +548,14 @@ class ConversationFlowIT extends IntegrationTestBase {
         long id = createConversation(token);
         seedTurn(id, user.getId(), 1, "未完成的任务", "已保存的进度", 1);
         jdbc.update("UPDATE conversations SET message_count=2 WHERE id=?", id);
-        ((com.zdmj.conversationService.service.impl.MessageServiceImpl) messageService).recoverInterruptedGenerations();
+        ((MessageServiceImpl) messageService).recoverInterruptedGenerations();
         assertThat(jdbc.queryForMap("SELECT content,generation_status FROM messages WHERE role=2"))
                 .containsEntry("content", "已保存的进度").containsEntry("generation_status", 3);
         send(token, id, "继续");
     }
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings = {
+    @ParameterizedTest
+    @ValueSource(strings = {
             "{\"ragDocumentIds\":\"10\"}", "{\"ragDocumentIds\":10}", "{\"ragDocumentIds\":true}",
             "{\"ragDocumentIds\":{}}", "{\"ragDocumentIds\":[\"10\"]}", "{\"ragDocumentIds\":[10.0]}",
             "{\"ragDocumentIds\":[true]}", "{\"ragDocumentIds\":[1,null]}", "{\"ragDocumentIds\":[0]}",
@@ -532,7 +577,7 @@ class ConversationFlowIT extends IntegrationTestBase {
         ApiClient.assertProblem(updated, 400, 1001);
         assertThat(JsonPath.<String>read(updated.getResponse().getContentAsString(), "$.detail")).contains(key);
         assertThat(jdbc.queryForObject("SELECT config::text FROM conversations WHERE id=?", String.class, id)).isEqualTo(original);
-        org.mockito.Mockito.verifyNoInteractions(model);
+        Mockito.verifyNoInteractions(model);
     }
 
     @Test
@@ -543,16 +588,16 @@ class ConversationFlowIT extends IntegrationTestBase {
                 """));
         String path = "/conversations/" + id + "/config";
         String initial = ApiClient.requireOk(api.get(token, "/conversations/" + id));
-        assertThat(JsonPath.<java.util.Map<String, Object>>read(initial, "$.data.config")).doesNotContainKey("model");
+        assertThat(JsonPath.<Map<String, Object>>read(initial, "$.data.config")).doesNotContainKey("model");
         ApiClient.requireOk(api.put(token, path, "{\"useSystemKnowledge\":false}"));
         String stored = jdbc.queryForObject("SELECT config::text FROM conversations WHERE id=?", String.class, id);
-        assertThat(JsonPath.<java.util.List<Number>>read(stored, "$.ragDocumentIds"))
+        assertThat(JsonPath.<List<Number>>read(stored, "$.ragDocumentIds"))
                 .extracting(Number::longValue).containsExactly(1L, Long.MAX_VALUE, 1L);
         assertThat(JsonPath.<Boolean>read(stored, "$.useSystemKnowledge")).isFalse();
 
         ApiClient.requireOk(api.put(token, path, "{\"ragDocumentIds\":[]}"));
         stored = jdbc.queryForObject("SELECT config::text FROM conversations WHERE id=?", String.class, id);
-        assertThat(JsonPath.<java.util.List<?>>read(stored, "$.ragDocumentIds")).isEmpty();
+        assertThat(JsonPath.<List<?>>read(stored, "$.ragDocumentIds")).isEmpty();
         assertThat(JsonPath.<Boolean>read(stored, "$.useSystemKnowledge")).isFalse();
         ApiClient.requireOk(api.put(token, path, "{\"useSystemKnowledge\":true}"));
         ApiClient.requireOk(api.put(token, path, "{\"ragDocumentIds\":null,\"useSystemKnowledge\":null}"));
@@ -565,8 +610,8 @@ class ConversationFlowIT extends IntegrationTestBase {
                 Boolean.class, defaultId, nullId)).isTrue();
     }
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings = {"{\"ragDocumentIds\":\"invalid\"}", "{\"useSystemKnowledge\":1}"})
+    @ParameterizedTest
+    @ValueSource(strings = {"{\"ragDocumentIds\":\"invalid\"}", "{\"useSystemKnowledge\":1}"})
     void 已存非法配置_更新返回系统错误_生成立即失败且不调用模型(String config) throws Exception {
         var user = testUsers.createPair().userA();
         String token = testJwt.authorize(user);
@@ -578,27 +623,27 @@ class ConversationFlowIT extends IntegrationTestBase {
         assertThat(jdbc.queryForObject("SELECT config::text FROM conversations WHERE id=?", String.class, id)).isEqualTo(original);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM messages WHERE conversation_id=?", Integer.class, id)).isZero();
 
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> messageService.createStream(
-                new com.zdmj.common.context.CurrentActor(user.getId()), chatRequest(id, "测试问题")).collectList().block())
+        Assertions.assertThatThrownBy(() -> messageService.createStream(
+                new CurrentActor(user.getId()), chatRequest(id, "测试问题")).collectList().block())
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("conversationId=" + id)
                 .hasCauseInstanceOf(IllegalArgumentException.class);
-        org.mockito.Mockito.verifyNoInteractions(model);
+        Mockito.verifyNoInteractions(model);
         assertThat(jdbc.queryForObject("SELECT generation_status FROM messages WHERE conversation_id=? AND role=2",
                 Integer.class, id)).isEqualTo(3);
     }
 
     private void assertChatProblem(String token, long id, int status, int code) throws Exception {
-        var request = java.net.http.HttpRequest.newBuilder(java.net.URI.create(
+        var request = HttpRequest.newBuilder(URI.create(
                         "http://127.0.0.1:" + port + ApiClient.PREFIX + "/messages/chat"))
                 .timeout(Duration.ofSeconds(10))
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                 .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
                 .header(HttpHeaders.ACCEPT, MediaType.TEXT_EVENT_STREAM_VALUE + "," + MediaType.APPLICATION_PROBLEM_JSON_VALUE)
-                .POST(java.net.http.HttpRequest.BodyPublishers.ofString(
+                .POST(HttpRequest.BodyPublishers.ofString(
                         "{\"conversationId\":" + id + ",\"message\":\"问题\"}"))
                 .build();
-        try (var client = java.net.http.HttpClient.newHttpClient()) {
-            var response = client.send(request, java.net.http.HttpResponse.BodyHandlers.ofString());
+        try (var client = HttpClient.newHttpClient()) {
+            var response = client.send(request, HttpResponse.BodyHandlers.ofString());
             assertThat(response.statusCode()).as(response.body()).isEqualTo(status);
             assertThat(response.headers().firstValue("content-type").orElseThrow()).startsWith(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
             assertThat(JsonPath.<Integer>read(response.body(), "$.code")).isEqualTo(code);
@@ -609,27 +654,27 @@ class ConversationFlowIT extends IntegrationTestBase {
         return ApiClient.dataId(api.post(token, "/conversations", "{\"config\":{\"useSystemKnowledge\":false,\"ragDocumentIds\":[]}}"));
     }
 
-    @org.springframework.boot.test.web.server.LocalServerPort
+    @LocalServerPort
     private int port;
 
     private String send(String token, long id, String question) throws Exception {
-        var request = java.net.http.HttpRequest.newBuilder(java.net.URI.create("http://127.0.0.1:" + port + ApiClient.PREFIX + "/messages/chat"))
-                .timeout(java.time.Duration.ofSeconds(10))
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + ApiClient.PREFIX + "/messages/chat"))
+                .timeout(Duration.ofSeconds(10))
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                 .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
                 .header(HttpHeaders.ACCEPT, MediaType.TEXT_EVENT_STREAM_VALUE)
-                .POST(java.net.http.HttpRequest.BodyPublishers.ofString(
+                .POST(HttpRequest.BodyPublishers.ofString(
                         "{\"conversationId\":" + id + ",\"message\":\"" + question + "\"}"))
                 .build();
-        try (var client = java.net.http.HttpClient.newHttpClient()) {
-            var response = client.send(request, java.net.http.HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        try (var client = HttpClient.newHttpClient()) {
+            var response = client.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
             return response.body();
         }
     }
 
-    private com.zdmj.conversationService.dto.ChatStreamRequest chatRequest(long id, String question) {
-        var request = new com.zdmj.conversationService.dto.ChatStreamRequest(id, question);
+    private ChatStreamRequest chatRequest(long id, String question) {
+        var request = new ChatStreamRequest(id, question);
 
         return request;
     }

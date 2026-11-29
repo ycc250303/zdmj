@@ -1,5 +1,7 @@
 package com.zdmj.aiService.api;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -18,7 +20,7 @@ public record ModelRequest(String message, String promptName, Map<String, Object
 
     public ModelRequest {
         promptVars = promptVars == null ? null
-                : java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(promptVars));
+                : Collections.unmodifiableMap(new LinkedHashMap<>(promptVars));
         history = List.copyOf(Objects.requireNonNull(history, "历史消息不能为空"));
         Objects.requireNonNull(historyNotice, "历史状态说明不能为空");
     }

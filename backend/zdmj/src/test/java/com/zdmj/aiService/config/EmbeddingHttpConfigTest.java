@@ -1,9 +1,9 @@
 package com.zdmj.aiService.config;
 
-import static org.assertj.core.api.Assertions.*;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
-import com.zdmj.common.config.EmbeddingHttpConfig;
 import com.zdmj.aiService.service.impl.EmbeddingGatewayImpl;
+import com.zdmj.common.config.EmbeddingHttpConfig;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -16,6 +16,7 @@ import org.springframework.ai.retry.autoconfigure.SpringAiRetryAutoConfiguration
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.autoconfigure.web.client.RestClientAutoConfiguration;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import static org.assertj.core.api.Assertions.*;
 
 class EmbeddingHttpConfigTest {
     @Test
@@ -48,7 +49,7 @@ class EmbeddingHttpConfigTest {
                         var gateway = new EmbeddingGatewayImpl(context.getBean(EmbeddingModel.class));
                         assertThat(gateway.embedSystem(List.of("技术资料")).getFirst())
                                 .containsExactly(1.0F, 0.0F);
-                        var json = new com.fasterxml.jackson.databind.ObjectMapper().readTree(body.get());
+                        var json = new ObjectMapper().readTree(body.get());
                         assertThat(json.path("model").asText()).isEqualTo("text-embedding-v4");
                         assertThat(json.path("dimensions").asInt()).isEqualTo(1024);
                         assertThatThrownBy(() -> gateway.embedSystem(List.of("技术资料")))

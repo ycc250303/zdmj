@@ -1,24 +1,20 @@
 package com.zdmj.knowledgeService.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.zdmj.knowledgeService.config.SystemKnowledgeImportConfig;
-import java.nio.file.*;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import org.springframework.ai.transformer.splitter.TextSplitter;
-import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.zdmj.aiService.api.EmbeddingGateway;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.common.util.PdfParserUtil;
 import com.zdmj.knowledgeService.config.KnowledgeDocumentConfig;
+import com.zdmj.knowledgeService.config.SystemKnowledgeImportConfig;
 import com.zdmj.knowledgeService.dto.SystemKnowledgeImportRequest;
-import com.zdmj.knowledgeService.dto.SystemKnowledgeSource;
+import com.zdmj.knowledgeService.dto.SystemKnowledgeImportResult;
 import com.zdmj.knowledgeService.dto.SystemKnowledgeImportSnapshot;
 import com.zdmj.knowledgeService.dto.SystemKnowledgePreparedDocument;
-import com.zdmj.knowledgeService.dto.SystemKnowledgeImportResult;
+import com.zdmj.knowledgeService.dto.SystemKnowledgeSource;
 import com.zdmj.knowledgeService.entity.KnowledgeDocument;
 import com.zdmj.knowledgeService.entity.KnowledgeVector;
 import com.zdmj.knowledgeService.enums.KnowledgeEmbeddingStatusEnum;
@@ -30,11 +26,18 @@ import com.zdmj.knowledgeService.mapper.KnowledgeVectorMapper;
 import com.zdmj.knowledgeService.service.SystemKnowledgeImportService;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.*;
+import java.util.stream.StreamSupport;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.ai.transformer.splitter.TextSplitter;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /** 命令行增量导入；按成功入库摘要识别变化，新增和变更文档的向量准备成功后单事务发布。 */
@@ -275,7 +278,7 @@ public class SystemKnowledgeImportServiceImpl implements SystemKnowledgeImportSe
                 if (!name.startsWith("docs/") || !name.endsWith(".md") || name.contains("\\")
                         || relative.isAbsolute() || relative.getNameCount() < 2
                         || !relative.normalize().equals(relative)
-                        || java.util.stream.StreamSupport.stream(relative.spliterator(), false)
+                        || StreamSupport.stream(relative.spliterator(), false)
                             .anyMatch(part -> part.toString().equals("..") || part.toString().equals("."))
                         || !name.equals(relative.toString()) || !names.add(name)
                         || !name.equals(text(document, "output_path")) || !"SYSTEM".equals(text(document, "scope"))) {
@@ -293,7 +296,7 @@ public class SystemKnowledgeImportServiceImpl implements SystemKnowledgeImportSe
                 totalBytes += bytes.length;
                 if (totalBytes > 100L * 1024 * 1024 || !hash(bytes).equals(digest)) { throw invalid("正文容量超限或摘要不一致"); }
                 // UTF-8 解码必须完整成功，防止非法字节被解析器替换。
-                java.nio.charset.StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes));
+                StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes));
                 sources.add(new SystemKnowledgeSource(name, title, digest, url, commit, bytes));
             }
             return List.copyOf(sources);

@@ -1,13 +1,45 @@
 package com.zdmj.knowledgeService.service.impl;
 
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.zdmj.aiService.api.EmbeddingGateway;
 import com.zdmj.common.context.CurrentActor;
-import static org.assertj.core.api.Assertions.*;
-import static org.mockito.Mockito.*;
+import com.zdmj.common.exception.BusinessException;
+import com.zdmj.common.exception.ErrorCode;
+import com.zdmj.common.storage.FileUploadService;
+import com.zdmj.common.util.PdfParserUtil;
+import com.zdmj.knowledgeService.config.KnowledgeDocumentConfig;
+import com.zdmj.knowledgeService.entity.KnowledgeDocument;
+import com.zdmj.knowledgeService.entity.KnowledgeVector;
+import com.zdmj.knowledgeService.enums.KnowledgeEmbeddingStatusEnum;
+import com.zdmj.knowledgeService.enums.KnowledgeScopeEnum;
+import com.zdmj.knowledgeService.enums.KnowledgeTypeEnum;
+import com.zdmj.knowledgeService.mapper.KnowledgeDocumentMapper;
+import com.zdmj.knowledgeService.mapper.KnowledgeVectorMapper;
+import java.io.IOException;
+import java.io.InputStream;
+import java.time.Clock;
+import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.IntStream;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.InOrder;
+import org.mockito.Mockito;
+import org.springframework.ai.document.Document;
+import org.springframework.ai.transformer.splitter.TextSplitter;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionStatus;
+import org.springframework.transaction.support.TransactionCallback;
+import org.springframework.transaction.support.TransactionTemplate;
+import static org.assertj.core.api.Assertions.*;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -16,46 +48,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.*;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
-
-import java.util.List;
-import java.util.concurrent.atomic.AtomicBoolean;
-
-import org.apache.ibatis.builder.MapperBuilderAssistant;
-import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.Test;
-import org.mockito.InOrder;
-import org.mockito.Mockito;
-
-import com.baomidou.mybatisplus.core.MybatisConfiguration;
-import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
-import org.springframework.ai.document.Document;
-import com.zdmj.aiService.api.EmbeddingGateway;
-import org.springframework.ai.transformer.splitter.TextSplitter;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.TransactionStatus;
-import org.springframework.transaction.support.TransactionCallback;
-import org.springframework.transaction.support.TransactionTemplate;
-
-import com.zdmj.common.exception.BusinessException;
-import com.zdmj.common.exception.ErrorCode;
-import com.zdmj.common.util.PdfParserUtil;
-import com.zdmj.common.storage.FileUploadService;
-import com.zdmj.knowledgeService.config.KnowledgeDocumentConfig;
-import java.io.InputStream;
-import java.io.IOException;
-import com.zdmj.knowledgeService.entity.KnowledgeDocument;
-import com.zdmj.knowledgeService.entity.KnowledgeVector;
-import com.zdmj.knowledgeService.enums.KnowledgeScopeEnum;
-import com.zdmj.knowledgeService.enums.KnowledgeTypeEnum;
-import com.zdmj.knowledgeService.enums.KnowledgeEmbeddingStatusEnum;
-import com.zdmj.knowledgeService.mapper.KnowledgeDocumentMapper;
-import com.zdmj.knowledgeService.mapper.KnowledgeVectorMapper;
 
 class KnowledgeEmbeddingServiceImplTest {
 
@@ -166,10 +165,10 @@ class KnowledgeEmbeddingServiceImplTest {
         when(knowledgeDocumentMapper.update(isNull(), any())).thenReturn(1);
         when(fileUploadService.openInputStream(actor, kd.getContent())).thenReturn(input);
         when(pdfParserUtil.extractText(input, documentConfig.maxExtractedChars())).thenReturn("正文");
-        when(textSplitter.apply(any())).thenReturn(java.util.stream.IntStream.range(0, 11)
+        when(textSplitter.apply(any())).thenReturn(IntStream.range(0, 11)
                 .mapToObj(index -> new Document("正文" + index)).toList());
         when(embeddingGateway.embed(any(), anyList()))
-                .thenReturn(java.util.stream.IntStream.range(0, 10).mapToObj(index -> new float[] {0.5f}).toList())
+                .thenReturn(IntStream.range(0, 10).mapToObj(index -> new float[] {0.5f}).toList())
                 .thenThrow(new RuntimeException("embed down"));
         KnowledgeEmbeddingServiceImpl service = newService();
 
@@ -239,8 +238,8 @@ class KnowledgeEmbeddingServiceImplTest {
         verify(knowledgeDocumentMapper, times(2)).update(isNull(), any());
     }
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(ints = {0, 2})
+    @ParameterizedTest
+    @ValueSource(ints = {0, 2})
     void 向量写入数量异常_立即终止且不保存成功状态(int count) throws Exception {
         KnowledgeDocument document = projectDocument(110L, "user-1/test.md");
         when(knowledgeDocumentMapper.selectById(110L)).thenReturn(document);
@@ -278,7 +277,7 @@ class KnowledgeEmbeddingServiceImplTest {
     private KnowledgeEmbeddingServiceImpl newService(TransactionTemplate transactionTemplate) {
         return new KnowledgeEmbeddingServiceImpl(
                 textSplitter, embeddingGateway, knowledgeDocumentMapper, knowledgeVectorMapper,
-                pdfParserUtil, fileUploadService, transactionTemplate, documentConfig, java.time.Clock.system(java.time.ZoneId.of("Asia/Shanghai")));
+                pdfParserUtil, fileUploadService, transactionTemplate, documentConfig, Clock.system(ZoneId.of("Asia/Shanghai")));
     }
 
     private static TransactionTemplate executingTemplate() {
@@ -365,7 +364,7 @@ class KnowledgeEmbeddingServiceImplTest {
     @ValueSource(booleans = {false, true})
     void 数据库异常保留原始原因并立即终止(boolean system) {
         when(knowledgeVectorMapper.deleteSystemByDocumentId(42L)).thenReturn(1);
-        var failure = new org.springframework.dao.DataAccessResourceFailureException("测试数据库故障");
+        var failure = new DataAccessResourceFailureException("测试数据库故障");
         when(knowledgeVectorMapper.batchInsert(anyList())).thenThrow(failure);
 
         assertThatThrownBy(() -> replace(system, rows(501))).isSameAs(failure);

@@ -1,13 +1,14 @@
 package com.zdmj.common.util;
 
-import static org.assertj.core.api.Assertions.*;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
-import java.io.InputStream;
-import java.io.IOException;
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import org.apache.tika.exception.WriteLimitReachedException;
 import org.junit.jupiter.api.Test;
+import static org.assertj.core.api.Assertions.*;
 
 class PdfParserUtilTest {
     private final PdfParserUtil parser = new PdfParserUtil();
@@ -50,7 +51,7 @@ class PdfParserUtilTest {
         }).isInstanceOf(BusinessException.class).hasMessageContaining("100000")
                 .satisfies(exception -> {
                     assertThat(((BusinessException) exception).getErrorCode()).isEqualTo(ErrorCode.VALIDATION_ERROR);
-                    assertThat(org.apache.tika.exception.WriteLimitReachedException.isWriteLimitReached(exception)).isTrue();
+                    assertThat(WriteLimitReachedException.isWriteLimitReached(exception)).isTrue();
                 });
     }
 

@@ -1,15 +1,24 @@
 package com.zdmj.knowledgeService.service.impl;
 
-import static org.assertj.core.api.Assertions.*;
-import static org.mockito.Mockito.mock;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.zdmj.aiService.api.EmbeddingGateway;
 import com.zdmj.common.exception.BusinessException;
+import com.zdmj.common.util.PdfParserUtil;
+import com.zdmj.knowledgeService.config.KnowledgeDocumentConfig;
 import com.zdmj.knowledgeService.config.SystemKnowledgeImportConfig;
 import com.zdmj.knowledgeService.dto.SystemKnowledgeImportRequest;
+import com.zdmj.knowledgeService.mapper.KnowledgeDocumentMapper;
+import com.zdmj.knowledgeService.mapper.KnowledgeVectorMapper;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
+import java.time.Clock;
 import java.util.*;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.ai.transformer.splitter.TextSplitter;
+import org.springframework.transaction.support.TransactionTemplate;
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.Mockito.mock;
 
 class SystemKnowledgeImportServiceImplTest {
     @TempDir Path root;
@@ -20,7 +29,7 @@ class SystemKnowledgeImportServiceImplTest {
     void 读取固定提交全文并复制字节数组() throws Exception {
         var request = fixture("docs/java/test.md", "SYSTEM", false);
         var source = service().readSources(request).getFirst();
-        assertThat(new String(source.bytes(), java.nio.charset.StandardCharsets.UTF_8)).isEqualTo("# Java\n知识内容\n");
+        assertThat(new String(source.bytes(), StandardCharsets.UTF_8)).isEqualTo("# Java\n知识内容\n");
         byte[] changed = source.bytes(); changed[0] = 0;
         assertThat(source.bytes()[0]).isEqualTo((byte) '#');
     }
@@ -63,10 +72,10 @@ class SystemKnowledgeImportServiceImplTest {
 
     private SystemKnowledgeImportServiceImpl service() throws Exception {
         return new SystemKnowledgeImportServiceImpl(new SystemKnowledgeImportConfig(root.toRealPath().toString()), json,
-                mock(com.zdmj.common.util.PdfParserUtil.class), new com.zdmj.knowledgeService.config.KnowledgeDocumentConfig(1_000_000),
-                mock(com.zdmj.aiService.api.EmbeddingGateway.class), mock(com.zdmj.knowledgeService.mapper.KnowledgeDocumentMapper.class),
-                mock(com.zdmj.knowledgeService.mapper.KnowledgeVectorMapper.class), mock(org.springframework.ai.transformer.splitter.TextSplitter.class),
-                mock(org.springframework.transaction.support.TransactionTemplate.class), java.time.Clock.systemUTC());
+                mock(PdfParserUtil.class), new KnowledgeDocumentConfig(1_000_000),
+                mock(EmbeddingGateway.class), mock(KnowledgeDocumentMapper.class),
+                mock(KnowledgeVectorMapper.class), mock(TextSplitter.class),
+                mock(TransactionTemplate.class), Clock.systemUTC());
     }
 
     private SystemKnowledgeImportRequest fixture(String path, String scope, boolean symlink) throws Exception {

@@ -1,16 +1,17 @@
 package com.zdmj.jobService.service.impl;
 
-import com.zdmj.jobService.dto.JobRoleScore;
-import com.zdmj.jobService.dto.JobRoleModelResponse;
-import com.zdmj.jobService.api.JobRole;
 import com.zdmj.aiService.api.ModelGateway;
 import com.zdmj.aiService.api.ModelRequest;
 import com.zdmj.common.context.CurrentActor;
-import org.springframework.stereotype.Service;
-import com.zdmj.jobService.api.JobRoleDetectionService;
+import com.zdmj.jobService.api.JobRole;
 import com.zdmj.jobService.api.JobRoleDetectionResult;
-import org.springframework.util.StringUtils;
+import com.zdmj.jobService.api.JobRoleDetectionService;
+import com.zdmj.jobService.dto.JobRoleModelResponse;
+import com.zdmj.jobService.dto.JobRoleScore;
 import java.util.Locale;
+import java.util.Objects;
+import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 
 /**
  * 岗位方向识别：关键词达到阈值时返回结果，其余文本通过模型识别。
@@ -31,7 +32,7 @@ public final class JobRoleDetectionServiceImpl implements JobRoleDetectionServic
 
     @Override
     public JobRoleDetectionResult detect(CurrentActor actor, String text) {
-        java.util.Objects.requireNonNull(actor, "操作者不能为空");
+        Objects.requireNonNull(actor, "操作者不能为空");
         if (!StringUtils.hasText(text)) {
             return new JobRoleDetectionResult(JobRole.UNKNOWN, 0.0, "文本为空");
         }

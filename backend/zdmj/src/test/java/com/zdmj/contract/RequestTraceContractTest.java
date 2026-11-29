@@ -1,15 +1,10 @@
 package com.zdmj.contract;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
-
 import com.zdmj.common.config.RequestTraceFilter;
 import com.zdmj.common.config.WebMvcConfig;
 import com.zdmj.common.exception.GlobalExceptionHandler;
 import com.zdmj.contract.support.ContractProbeController;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -23,6 +18,11 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(controllers = ContractProbeController.class, useDefaultFilters = false)
 @Import({ContractProbeController.class, GlobalExceptionHandler.class, WebMvcConfig.class})
@@ -50,7 +50,7 @@ class RequestTraceContractTest {
 
     @Test
     void JSON解析和字段校验失败_错误响应保持请求编号() throws Exception {
-        for (String body : java.util.List.of("{", "{}")) {
+        for (String body : List.of("{", "{}")) {
             var result = mvc.perform(post("/api/zdmj/contract/validate")
                             .contentType(MediaType.APPLICATION_JSON).content(body))
                     .andExpect(status().isBadRequest()).andReturn();

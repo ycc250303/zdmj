@@ -1,21 +1,21 @@
 package com.zdmj.aiService.service.impl;
 
-import java.util.List;
-
-import org.springframework.ai.embedding.EmbeddingModel;
-import org.springframework.stereotype.Service;
-import org.springframework.util.StringUtils;
-
 import com.zdmj.aiService.api.EmbeddingGateway;
+import com.zdmj.common.config.EmbeddingHttpConfig;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
+import java.util.List;
+import org.springframework.ai.embedding.EmbeddingModel;
+import org.springframework.context.annotation.Import;
+import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 
 /**
  * {@link EmbeddingGateway} 的实现：校验身份和文本后，委托平台 {@link EmbeddingModel}。
  */
 @Service
-@org.springframework.context.annotation.Import(com.zdmj.common.config.EmbeddingHttpConfig.class)
+@Import(EmbeddingHttpConfig.class)
 public class EmbeddingGatewayImpl implements EmbeddingGateway {
 
     private final EmbeddingModel embeddingModel;

@@ -1,50 +1,60 @@
 package com.zdmj.integration.profile;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-
-import java.nio.charset.StandardCharsets;
-import java.time.Instant;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
-
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.provider.ValueSource;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.mock.web.MockMultipartFile;
-import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
-import org.springframework.test.annotation.DirtiesContext;
-import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
-import org.springframework.transaction.IllegalTransactionStateException;
-import org.springframework.transaction.support.TransactionTemplate;
-
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jayway.jsonpath.JsonPath;
 import com.zdmj.aiService.api.ModelGateway;
 import com.zdmj.aiService.api.ModelRequest;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.resumeService.api.StudentCapabilityScoreDetail;
+import com.zdmj.resumeService.api.StudentProfileReader;
 import com.zdmj.resumeService.dto.CapabilityProfileGenerateRequest;
 import com.zdmj.resumeService.dto.StudentCapabilityProfileResponse;
+import com.zdmj.resumeService.entity.StudentCapabilityProfile;
 import com.zdmj.resumeService.mapper.StudentCapabilityProfileMapper;
 import com.zdmj.resumeService.service.StudentCapabilityProfileService;
 import com.zdmj.testsupport.ApiClient;
 import com.zdmj.testsupport.DatabaseCleaner;
 import com.zdmj.testsupport.ExternalAiStubConfig;
 import com.zdmj.testsupport.IntegrationTestBase;
+import com.zdmj.testsupport.MutableClock;
+import com.zdmj.testsupport.TestContainers;
 import com.zdmj.testsupport.TestJwt;
 import com.zdmj.testsupport.TestUsers;
-import com.zdmj.testsupport.MutableClock;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentMatchers;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
+import org.springframework.transaction.IllegalTransactionStateException;
+import org.springframework.transaction.support.TransactionTemplate;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 
 /** 使用真实数据库和 HTTP 入口验证画像生成期间的版本竞争。 */
 @AutoConfigureMockMvc
@@ -60,7 +70,7 @@ class ProfileCasIT extends IntegrationTestBase {
     @Autowired
     private StudentCapabilityProfileService profileService;
     @Autowired
-    private com.zdmj.resumeService.api.StudentProfileReader profileReader;
+    private StudentProfileReader profileReader;
     @Autowired
     private TransactionTemplate transactions;
     @Autowired
@@ -108,7 +118,7 @@ class ProfileCasIT extends IntegrationTestBase {
             Object result = call.callRealMethod();
             if (result instanceof StudentCapabilityProfileResponse response) {
                 response.setProfessionalSkills(request.message().contains("旧请求") ? "旧分析结果" : "新分析结果");
-                response.setStrengths(java.util.List.of(request.message().contains("旧请求") ? "旧优势" : "新优势"));
+                response.setStrengths(List.of(request.message().contains("旧请求") ? "旧优势" : "新优势"));
                 response.setSummary(request.message().contains("旧请求") ? "旧评价" : "新评价");
             }
             return result;
@@ -131,7 +141,7 @@ class ProfileCasIT extends IntegrationTestBase {
                     Long.class, owner.getId())).isEqualTo(existing ? 2L : 1L);
             String current = ApiClient.requireOk(api.get(token, "/capability-profile/current"));
             assertThat(JsonPath.<String>read(current, "$.data.professionalSkills")).isEqualTo("新分析结果");
-            assertThat(JsonPath.<java.util.List<String>>read(current, "$.data.strengths")).containsExactly("新优势");
+            assertThat(JsonPath.<List<String>>read(current, "$.data.strengths")).containsExactly("新优势");
             assertThat(JsonPath.<String>read(current, "$.data.summary")).isEqualTo("新评价");
             assertThat(ExternalAiStubConfig.modelTransactionObservations()).isNotEmpty().containsOnly(false);
             assertThat(oldModelCalls.get()).isEqualTo(blockDetection ? 2 : 1);
@@ -147,17 +157,17 @@ class ProfileCasIT extends IntegrationTestBase {
         var owner = users.createPair().userA();
         String token = jwt.authorize(owner);
         var result = new StudentCapabilityProfileResponse();
-        result.setStrengths(java.util.List.of("项目中使用 Redis 缓存", "能够解释\"并发控制\"方案"));
+        result.setStrengths(List.of("项目中使用 Redis 缓存", "能够解释\"并发控制\"方案"));
         result.setSummary("具备后端开发基础\n建议补充性能指标");
         doAnswer(call -> result).when(modelGateway).generateStructured(any(), any(),
-                org.mockito.ArgumentMatchers.eq(StudentCapabilityProfileResponse.class));
-        var json = new com.fasterxml.jackson.databind.ObjectMapper();
+                ArgumentMatchers.eq(StudentCapabilityProfileResponse.class));
+        var json = new ObjectMapper();
         for (int round = 0; round < 4; round++) {
             if (round == 1) {
-                result.setStrengths(java.util.List.of("更新后的项目优势"));
+                result.setStrengths(List.of("更新后的项目优势"));
                 result.setSummary("更新后的整体评价");
             } else if (round == 2) {
-                result.setStrengths(java.util.List.of());
+                result.setStrengths(List.of());
                 result.setSummary("");
             } else if (round == 3) {
                 result.setStrengths(null);
@@ -177,7 +187,7 @@ class ProfileCasIT extends IntegrationTestBase {
             var snapshot = profileService.getCurrentUserProfile(new CurrentActor(owner.getId()));
             assertThat(snapshot.getStrengths()).isEqualTo(result.getStrengths());
             assertThat(snapshot.getSummary()).isEqualTo(result.getSummary());
-            assertThat(json.<com.fasterxml.jackson.databind.JsonNode>valueToTree(
+            assertThat(json.<JsonNode>valueToTree(
                     profileReader.findCurrentProfile(new CurrentActor(owner.getId()))))
                     .isEqualTo(json.readTree(queried).get("data"));
         }
@@ -198,31 +208,31 @@ class ProfileCasIT extends IntegrationTestBase {
             response.setCommunicationAbility("沟通能力");
             response.setPracticalAbility("实习能力");
             response.setScoreDetail(new StudentCapabilityScoreDetail(20, 10, 5, 5, 5));
-            response.setSuggestions(java.util.List.of());
-            response.setStrengths(java.util.List.of("项目实践"));
+            response.setSuggestions(List.of());
+            response.setStrengths(List.of("项目实践"));
             response.setSummary("具备后端开发基础");
             return response;
-        }).when(modelGateway).generateStructured(any(), any(), org.mockito.ArgumentMatchers.eq(StudentCapabilityProfileResponse.class));
+        }).when(modelGateway).generateStructured(any(), any(), ArgumentMatchers.eq(StudentCapabilityProfileResponse.class));
         ApiClient.requireOk(generate(token, "Java Spring Boot MySQL Redis"));
         var before = jdbc.queryForMap("SELECT * FROM student_capability_profiles WHERE user_id = ?", pair.userA().getId());
         assertThat(before.get("revision")).isEqualTo(1L);
         assertThat(before.get("competitiveness_score")).isEqualTo(45);
         clock.setInstant(Instant.parse("2026-11-29T03:00:00Z"));
         doAnswer(call -> new StudentCapabilityProfileResponse()).when(modelGateway)
-                .generateStructured(any(), any(), org.mockito.ArgumentMatchers.eq(StudentCapabilityProfileResponse.class));
+                .generateStructured(any(), any(), ArgumentMatchers.eq(StudentCapabilityProfileResponse.class));
         var body = ApiClient.requireOk(upload(token, "Java Spring Boot MySQL Redis"));
         assertThat(JsonPath.<Object>read(body, "$.data.professionalSkills")).isNull();
         var after = jdbc.queryForMap("SELECT * FROM student_capability_profiles WHERE user_id = ?", pair.userA().getId());
         assertThat(after).containsEntry("revision", 2L).containsEntry("competitiveness_score", 0)
                 .containsEntry("id", before.get("id")).containsEntry("user_id", before.get("user_id"))
                 .containsEntry("created_at", before.get("created_at"));
-        assertThat(after.get("updated_at")).isEqualTo(java.sql.Timestamp.valueOf("2026-11-29 11:00:00"));
-        for (String column : java.util.List.of("professional_skills", "honors_and_awards", "innovation_ability",
+        assertThat(after.get("updated_at")).isEqualTo(Timestamp.valueOf("2026-11-29 11:00:00"));
+        for (String column : List.of("professional_skills", "honors_and_awards", "innovation_ability",
                 "learning_ability", "pressure_resistance", "communication_ability", "practical_ability",
                 "score_detail", "suggestions", "strengths", "summary")) {
             assertThat(after.get(column)).as(column).isNull();
         }
-        var unauthorized = new com.zdmj.resumeService.entity.StudentCapabilityProfile();
+        var unauthorized = new StudentCapabilityProfile();
         unauthorized.setId(((Number) after.get("id")).longValue());
         unauthorized.setUserId(pair.userB().getId());
         assertThat(profileMapper.replaceIfRevision(unauthorized, 2L)).isZero();
@@ -247,18 +257,18 @@ class ProfileCasIT extends IntegrationTestBase {
         var before = jdbc.queryForList("SELECT * FROM student_capability_profiles");
         doAnswer(call -> {
             var response = new StudentCapabilityProfileResponse();
-            response.setStrengths(java.util.List.of("待保存优势"));
+            response.setStrengths(List.of("待保存优势"));
             response.setSummary("待保存评价");
             return response;
         }).when(modelGateway).generateStructured(any(), any(),
-                org.mockito.ArgumentMatchers.eq(StudentCapabilityProfileResponse.class));
+                ArgumentMatchers.eq(StudentCapabilityProfileResponse.class));
         if (existing) {
             doAnswer(call -> { call.callRealMethod(); return 2; }).when(profileMapper)
-                    .replaceIfRevision(any(), org.mockito.ArgumentMatchers.anyLong());
+                    .replaceIfRevision(any(), ArgumentMatchers.anyLong());
         } else {
             doAnswer(call -> {
                 call.callRealMethod();
-                call.<com.zdmj.resumeService.entity.StudentCapabilityProfile>getArgument(0).setId(null);
+                call.<StudentCapabilityProfile>getArgument(0).setId(null);
                 return 1;
             }).when(profileMapper).insertIfAbsent(any());
         }
@@ -284,10 +294,10 @@ class ProfileCasIT extends IntegrationTestBase {
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void 字段迁移_兼容未建字段和已有字段_保留历史内容且允许重复执行(boolean existing) throws Exception {
-        var postgres = com.zdmj.testsupport.TestContainers.POSTGRES;
-        var migration = java.nio.file.Files.readString(java.nio.file.Path.of(System.getProperty("zdmj.repo.root"))
+        var postgres = TestContainers.POSTGRES;
+        var migration = Files.readString(Path.of(System.getProperty("zdmj.repo.root"))
                 .resolve("sql/migrations/20261129_add_student_profile_strengths_and_summary.sql"));
-        try (var connection = java.sql.DriverManager.getConnection(postgres.getJdbcUrl(),
+        try (var connection = DriverManager.getConnection(postgres.getJdbcUrl(),
                 postgres.getUsername(), postgres.getPassword()); var statement = connection.createStatement()) {
             statement.execute("CREATE TEMP TABLE student_capability_profiles (id BIGINT, professional_skills TEXT) ");
             if (existing) {
@@ -317,13 +327,13 @@ class ProfileCasIT extends IntegrationTestBase {
 
     @Test
     void 字段迁移_已有类型不兼容_立即终止且整体回滚() throws Exception {
-        var postgres = com.zdmj.testsupport.TestContainers.POSTGRES;
-        var migration = java.nio.file.Files.readString(java.nio.file.Path.of(System.getProperty("zdmj.repo.root"))
+        var postgres = TestContainers.POSTGRES;
+        var migration = Files.readString(Path.of(System.getProperty("zdmj.repo.root"))
                 .resolve("sql/migrations/20261129_add_student_profile_strengths_and_summary.sql"));
-        try (var connection = java.sql.DriverManager.getConnection(postgres.getJdbcUrl(),
+        try (var connection = DriverManager.getConnection(postgres.getJdbcUrl(),
                 postgres.getUsername(), postgres.getPassword()); var statement = connection.createStatement()) {
             statement.execute("CREATE TEMP TABLE student_capability_profiles (id BIGINT, strengths TEXT)");
-            assertThrows(java.sql.SQLException.class, () -> statement.execute(migration));
+            assertThrows(SQLException.class, () -> statement.execute(migration));
             statement.execute("ROLLBACK");
             try (var row = statement.executeQuery("SELECT count(*) FROM pg_attribute WHERE attrelid='pg_temp.student_capability_profiles'::regclass AND attname='summary'")) {
                 assertThat(row.next()).isTrue();
@@ -332,7 +342,7 @@ class ProfileCasIT extends IntegrationTestBase {
         }
     }
 
-    private org.springframework.test.web.servlet.MvcResult upload(String token, String text) throws Exception {
+    private MvcResult upload(String token, String text) throws Exception {
         return api.exchange(MockMvcRequestBuilders.multipart(ApiClient.PREFIX + "/capability-profile/generate")
                 .file(textFile(text)), token, null);
     }
@@ -341,7 +351,7 @@ class ProfileCasIT extends IntegrationTestBase {
         return new MockMultipartFile("file", "resume.txt", "text/plain", text.getBytes(StandardCharsets.UTF_8));
     }
 
-    private org.springframework.test.web.servlet.MvcResult generate(String token, String text) throws Exception {
+    private MvcResult generate(String token, String text) throws Exception {
         return api.post(token, "/capability-profile/generate", "{\"rawText\":\"" + text + "\"}");
     }
 }

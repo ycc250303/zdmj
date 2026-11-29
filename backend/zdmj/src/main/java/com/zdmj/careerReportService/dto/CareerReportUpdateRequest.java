@@ -1,5 +1,7 @@
 package com.zdmj.careerReportService.dto;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
@@ -13,6 +15,6 @@ public record CareerReportUpdateRequest(
     /** 复制集合结构，保留既有空值和元素语义。 */
     public CareerReportUpdateRequest {
         reportContent = reportContent == null ? null
-                : java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(reportContent));
+                : Collections.unmodifiableMap(new LinkedHashMap<>(reportContent));
     }
 }

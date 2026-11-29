@@ -1,5 +1,26 @@
 package com.zdmj.userAuthService.service.impl;
 
+import com.zdmj.common.exception.BusinessException;
+import com.zdmj.common.exception.ErrorCode;
+import com.zdmj.userAuthService.enums.VerificationCodeScene;
+import com.zdmj.userAuthService.service.EmailService;
+import java.time.Duration;
+import java.util.List;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
+import org.mockito.ArgumentMatchers;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.redis.RedisConnectionFailureException;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.data.redis.core.script.RedisScript;
+import org.springframework.mail.MailSendException;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -11,29 +32,6 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
-
-import java.time.Duration;
-import java.util.List;
-
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
-import org.junit.jupiter.params.provider.ValueSource;
-import org.mockito.ArgumentCaptor;
-import org.mockito.Mock;
-import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.data.redis.RedisConnectionFailureException;
-import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.core.ValueOperations;
-import org.springframework.data.redis.core.script.RedisScript;
-import org.springframework.mail.MailSendException;
-
-import com.zdmj.common.exception.BusinessException;
-import com.zdmj.common.exception.ErrorCode;
-import com.zdmj.userAuthService.enums.VerificationCodeScene;
-import com.zdmj.userAuthService.service.EmailService;
 
 @ExtendWith(MockitoExtension.class)
 class VerificationCodeServiceImplTest {
@@ -193,7 +191,7 @@ class VerificationCodeServiceImplTest {
     }
 
     private static RedisScript<Long> anyScript() {
-        return org.mockito.ArgumentMatchers.<RedisScript<Long>>any();
+        return ArgumentMatchers.<RedisScript<Long>>any();
     }
 
     private static BusinessException assertError(Runnable action, ErrorCode error) {

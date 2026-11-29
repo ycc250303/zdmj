@@ -1,5 +1,7 @@
 package com.zdmj.careerReportService.dto;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -23,10 +25,10 @@ public record CareerReportCheckResponse(
     /** 复制集合结构，保留既有空值和元素语义。 */
     public CareerReportCheckResponse {
         missingSections = missingSections == null ? null
-                : java.util.Collections.unmodifiableList(new java.util.ArrayList<>(missingSections));
+                : Collections.unmodifiableList(new ArrayList<>(missingSections));
         nonActionableItems = nonActionableItems == null ? null
-                : java.util.Collections.unmodifiableList(new java.util.ArrayList<>(nonActionableItems));
+                : Collections.unmodifiableList(new ArrayList<>(nonActionableItems));
         weakEvidenceItems = weakEvidenceItems == null ? null
-                : java.util.Collections.unmodifiableList(new java.util.ArrayList<>(weakEvidenceItems));
+                : Collections.unmodifiableList(new ArrayList<>(weakEvidenceItems));
     }
 }

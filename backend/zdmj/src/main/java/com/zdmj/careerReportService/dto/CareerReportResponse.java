@@ -1,8 +1,11 @@
 package com.zdmj.careerReportService.dto;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
-import java.util.List;
 import com.zdmj.knowledgeService.api.KnowledgeReference;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -31,10 +34,10 @@ public record CareerReportResponse(
     /** 复制集合结构，保留既有空值和元素语义。 */
     public CareerReportResponse {
         reportContent = reportContent == null ? null
-                : java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(reportContent));
+                : Collections.unmodifiableMap(new LinkedHashMap<>(reportContent));
         qualityFlags = qualityFlags == null ? null
-                : java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(qualityFlags));
+                : Collections.unmodifiableMap(new LinkedHashMap<>(qualityFlags));
         knowledgeSources = knowledgeSources == null ? null
-                : java.util.Collections.unmodifiableList(new java.util.ArrayList<>(knowledgeSources));
+                : Collections.unmodifiableList(new ArrayList<>(knowledgeSources));
     }
 }

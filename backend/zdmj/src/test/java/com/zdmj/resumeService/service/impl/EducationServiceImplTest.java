@@ -1,16 +1,6 @@
 package com.zdmj.resumeService.service.impl;
 
-import static org.assertj.core.api.Assertions.*;
-import static org.mockito.Mockito.*;
-import static org.mockito.ArgumentMatchers.*;
-import java.time.*;
-import java.util.*;
-import org.junit.jupiter.api.*;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
-import org.mockito.*;
-import org.mockito.junit.jupiter.MockitoExtension;
-import org.junit.jupiter.api.extension.ExtendWith;
+import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.*;
 import com.zdmj.resumeService.dto.*;
@@ -18,6 +8,17 @@ import com.zdmj.resumeService.entity.*;
 import com.zdmj.resumeService.mapper.EducationMapper;
 import com.zdmj.resumeService.service.ResumeSectionValidator;
 import jakarta.validation.*;
+import java.time.*;
+import java.util.*;
+import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.*;
+import org.mockito.junit.jupiter.MockitoExtension;
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 class EducationServiceImplTest {
@@ -71,7 +72,7 @@ class EducationServiceImplTest {
                 .isInstanceOfSatisfying(BusinessException.class, ex -> assertThat(ex.getCode()).isEqualTo(ErrorCode.EDUCATION_NOT_FOUND.getCode()));
         verify(educationMapper, never()).replaceOwned(any(), any(), any());
         verify(educationMapper, never()).insert(any(Education.class));
-        verify(educationMapper, never()).delete(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class));
+        verify(educationMapper, never()).delete(any(Wrapper.class));
     }
 
 
@@ -83,7 +84,7 @@ class EducationServiceImplTest {
                 .isInstanceOfSatisfying(BusinessException.class, ex -> assertThat(ex.getCode()).isEqualTo(ErrorCode.NO_PERMISSION.getCode()));
         verify(educationMapper, never()).replaceOwned(any(), any(), any());
         verify(educationMapper, never()).insert(any(Education.class));
-        verify(educationMapper, never()).delete(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class));
+        verify(educationMapper, never()).delete(any(Wrapper.class));
     }
 
 
@@ -92,7 +93,7 @@ class EducationServiceImplTest {
         Long id = 10L;
         assertThatThrownBy(() -> service.replaceAll(actor, List.of(new EducationRequest(id, "测试大学", "计算机", 3, LocalDate.of(2020, 1, 1), null, null), new EducationRequest(id, "测试大学", "计算机", 3, LocalDate.of(2020, 1, 1), null, null))))
                 .isInstanceOfSatisfying(BusinessException.class, ex -> assertThat(ex.getCode()).isEqualTo(ErrorCode.VALIDATION_ERROR.getCode()));
-        verify(educationMapper, never()).delete(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class));
+        verify(educationMapper, never()).delete(any(Wrapper.class));
     }
 
 
@@ -100,9 +101,9 @@ class EducationServiceImplTest {
     void educations_空集合_删除当前用户条目() {
         Education existing = new Education(); existing.setId(10L); existing.setUserId(1L);
         when(educationMapper.selectByUserId(1L)).thenReturn(List.of(existing));
-        when(educationMapper.delete(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class))).thenReturn(1);
+        when(educationMapper.delete(any(Wrapper.class))).thenReturn(1);
         service.replaceAll(actor, List.of());
-        verify(educationMapper).delete(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class));
+        verify(educationMapper).delete(any(Wrapper.class));
         verify(educationMapper, never()).replaceOwned(any(), any(), any());
     }
 

@@ -1,12 +1,14 @@
 package com.zdmj.knowledgeService.service;
 
-import com.zdmj.knowledgeService.dto.KnowledgeDocumentDownload;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.model.PageDTO;
+import com.zdmj.knowledgeService.dto.KnowledgeDocumentDownload;
 import com.zdmj.knowledgeService.dto.KnowledgeDocumentPublicResponse;
 import com.zdmj.knowledgeService.dto.KnowledgeDocumentRequest;
 import com.zdmj.knowledgeService.dto.KnowledgeDocumentResponse;
 import com.zdmj.knowledgeService.entity.KnowledgeDocument;
+import java.util.Objects;
+import org.springframework.web.multipart.MultipartFile;
 
 public interface KnowledgeDocumentService {
 
@@ -60,11 +62,11 @@ public interface KnowledgeDocumentService {
     void delete(CurrentActor actor, Long id);
     /** 接收文件并同步保存和向量化。 */
     KnowledgeDocumentResponse upload(CurrentActor actor, KnowledgeDocumentRequest request,
-            org.springframework.web.multipart.MultipartFile file);
+            MultipartFile file);
 
     /** 替换当前文档原文件，保留文档编号并重新向量化。 */
     KnowledgeDocumentResponse replace(CurrentActor actor, KnowledgeDocumentRequest request,
-            org.springframework.web.multipart.MultipartFile file);
+            MultipartFile file);
 
     /** 验证归属后打开原文件，响应转换器负责关闭输入流。 */
     KnowledgeDocumentDownload openDownload(CurrentActor actor, Long id);
@@ -77,7 +79,7 @@ public interface KnowledgeDocumentService {
         private final Long documentId;
         public OperationFailure(Long documentId, RuntimeException cause) {
             super(cause);
-            this.documentId = java.util.Objects.requireNonNull(documentId);
+            this.documentId = Objects.requireNonNull(documentId);
         }
         public Long documentId() { return documentId; }
     }

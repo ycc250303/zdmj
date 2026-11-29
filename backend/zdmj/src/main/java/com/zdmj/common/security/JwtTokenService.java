@@ -1,21 +1,19 @@
 package com.zdmj.common.security;
 
-import java.nio.charset.StandardCharsets;
-import java.time.Clock;
-import java.util.Date;
-import java.util.HashMap;
-import java.util.Map;
-
-import javax.crypto.SecretKey;
-
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Component;
-
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.JwtParser;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
+import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Objects;
+import javax.crypto.SecretKey;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
 
 /**
  * 登录令牌的签发与验签。密钥来自 {@code app.jwt.secret}，过期判断使用应用时钟。
@@ -41,7 +39,7 @@ public class JwtTokenService {
             throw new IllegalStateException("JWT_SECRET 未配置，请在项目根目录 .env 中设置");
         }
         this.signingKey = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
-        this.clock = java.util.Objects.requireNonNull(clock, "应用时钟不能为空");
+        this.clock = Objects.requireNonNull(clock, "应用时钟不能为空");
         this.parser = Jwts.parser()
                 .verifyWith(signingKey)
                 .clock(() -> Date.from(clock.instant()))

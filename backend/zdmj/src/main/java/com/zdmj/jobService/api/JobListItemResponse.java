@@ -1,5 +1,7 @@
 package com.zdmj.jobService.api;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -41,8 +43,8 @@ public record JobListItemResponse(
     /** 复制集合结构，保留既有空值和元素语义。 */
     public JobListItemResponse {
         keywords = keywords == null ? null
-                : java.util.Collections.unmodifiableList(new java.util.ArrayList<>(keywords));
+                : Collections.unmodifiableList(new ArrayList<>(keywords));
         companyIndustries = companyIndustries == null ? null
-                : java.util.Collections.unmodifiableList(new java.util.ArrayList<>(companyIndustries));
+                : Collections.unmodifiableList(new ArrayList<>(companyIndustries));
     }
 }

@@ -1,43 +1,46 @@
 package com.zdmj.resumeService.service.impl;
 
-import com.zdmj.resumeService.dto.ResumeImportProjectItem;
-import com.zdmj.resumeService.dto.ResumeImportEducationItem;
-import com.zdmj.resumeService.dto.ResumeImportCareerItem;
-import com.zdmj.resumeService.dto.ResumeImportAwardItem;
+import com.zdmj.aiService.api.ModelGateway;
+import com.zdmj.aiService.api.ModelRequest;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
-import com.zdmj.aiService.api.ModelGateway;
-import com.zdmj.aiService.api.ModelRequest;
 import com.zdmj.common.util.PdfParserUtil;
 import com.zdmj.resumeService.dto.ResumeContentResponse;
 import com.zdmj.resumeService.dto.ResumeContentSaveRequest;
-import com.zdmj.resumeService.dto.ResumePersonalInfoDTO;
+import com.zdmj.resumeService.dto.ResumeImportAwardItem;
+import com.zdmj.resumeService.dto.ResumeImportCareerItem;
+import com.zdmj.resumeService.dto.ResumeImportEducationItem;
 import com.zdmj.resumeService.dto.ResumeImportParseRequest;
 import com.zdmj.resumeService.dto.ResumeImportParseResponse;
+import com.zdmj.resumeService.dto.ResumeImportProjectItem;
+import com.zdmj.resumeService.dto.ResumePersonalInfoDTO;
+import com.zdmj.resumeService.dto.SkillRequest;
+import com.zdmj.resumeService.mapper.ResumeContentRow;
+import com.zdmj.resumeService.mapper.ResumeMapper;
 import com.zdmj.resumeService.service.AwardService;
 import com.zdmj.resumeService.service.CareerService;
 import com.zdmj.resumeService.service.EducationService;
 import com.zdmj.resumeService.service.ProjectExperienceService;
-import com.zdmj.resumeService.mapper.ResumeContentRow;
-import com.zdmj.resumeService.mapper.ResumeMapper;
-import com.zdmj.resumeService.service.SkillService;
 import com.zdmj.resumeService.service.ResumeSectionValidator;
-import com.zdmj.resumeService.dto.SkillRequest;
+import com.zdmj.resumeService.service.SkillService;
 import com.zdmj.userAuthService.api.AccountProfileUpdate;
 import com.zdmj.userAuthService.api.AccountProfileUpdater;
 import jakarta.validation.Validator;
-import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
+import java.io.IOException;
+import java.io.InputStream;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Set;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
+import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
-import java.time.LocalDate;
-import java.io.IOException;
-import java.io.InputStream;
-import java.util.List;
+import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
 import org.springframework.web.multipart.MultipartFile;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -45,11 +48,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.mock;
-import static org.mockito.ArgumentMatchers.same;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
@@ -99,7 +102,7 @@ class ResumeServiceImplTest {
         assertEquals(1, out.size());
         assertEquals(9L, out.get(0).skills().get(0).id());
         assertEquals("Java", out.get(0).skills().get(0).name());
-        org.mockito.Mockito.verifyNoInteractions(educationService);
+        Mockito.verifyNoInteractions(educationService);
     }
 
     @Test
@@ -141,7 +144,7 @@ class ResumeServiceImplTest {
         assertEquals("张三", out.personalInfo().name());
         assertEquals("https://example.com", out.personalInfo().homepageUrl());
         assertEquals("上海", out.personalInfo().preferredWorkCity());
-        org.mockito.Mockito.verifyNoInteractions(educationService);
+        Mockito.verifyNoInteractions(educationService);
     }
 
     @Test
@@ -366,7 +369,7 @@ class ResumeServiceImplTest {
 
         resumeService.parseImport(actor, file);
 
-        var order = org.mockito.Mockito.inOrder(input, modelGateway);
+        var order = Mockito.inOrder(input, modelGateway);
         order.verify(input).close();
         order.verify(modelGateway).generateStructured(same(actor),
                 argThat(value -> value.message().equals("简历文本")), eq(ResumeImportParseResponse.class));
@@ -381,7 +384,7 @@ class ResumeServiceImplTest {
         BusinessException failure = new BusinessException(ErrorCode.VALIDATION_ERROR, "文件文本提取失败");
         doThrow(failure).when(pdfParserUtil).extractText(same(input));
 
-        org.junit.jupiter.api.Assertions.assertSame(failure,
+        Assertions.assertSame(failure,
                 assertThrows(BusinessException.class, () -> resumeService.parseImport(actor, file)));
         verify(input).close();
         verify(modelGateway, never()).generateStructured(any(), any(), any());
@@ -412,7 +415,7 @@ class ResumeServiceImplTest {
 
     @Test
     void saveImportedContent_shouldUpdatePersonalInfoThroughPublicInterface() {
-        doReturn(java.util.Set.of()).when(validator).validate(any(), any(Class[].class));
+        doReturn(Set.of()).when(validator).validate(any(), any(Class[].class));
         doReturn(emptyContent()).when(resumeMapper).selectContentByUserId(1L);
         ResumeContentSaveRequest request = new ResumeContentSaveRequest();
         request.setSkills(List.of());

@@ -1,5 +1,7 @@
 package com.zdmj.resumeService.api;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -34,7 +36,7 @@ public record StudentProfileSnapshot(
         String summary) {
     /** 复制集合结构，保留 null 与元素语义。 */
     public StudentProfileSnapshot {
-        strengths = strengths == null ? null : java.util.Collections.unmodifiableList(new java.util.ArrayList<>(strengths));
-        suggestions = suggestions == null ? null : java.util.Collections.unmodifiableList(new java.util.ArrayList<>(suggestions));
+        strengths = strengths == null ? null : Collections.unmodifiableList(new ArrayList<>(strengths));
+        suggestions = suggestions == null ? null : Collections.unmodifiableList(new ArrayList<>(suggestions));
     }
 }

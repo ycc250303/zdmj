@@ -1,43 +1,65 @@
 package com.zdmj.integration.resume;
 
-import static org.assertj.core.api.Assertions.assertThat;
-
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
-import com.zdmj.common.exception.ErrorCode;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.web.servlet.MockMvc;
-
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jayway.jsonpath.JsonPath;
+import com.zdmj.common.context.CurrentActor;
+import com.zdmj.common.exception.ErrorCode;
+import com.zdmj.resumeService.dto.AwardRequest;
+import com.zdmj.resumeService.dto.CareerRequest;
+import com.zdmj.resumeService.dto.EducationRequest;
+import com.zdmj.resumeService.dto.ProjectExperienceRequest;
+import com.zdmj.resumeService.dto.SkillRequest;
+import com.zdmj.resumeService.service.AwardService;
+import com.zdmj.resumeService.service.CareerService;
+import com.zdmj.resumeService.service.EducationService;
+import com.zdmj.resumeService.service.ProjectExperienceService;
+import com.zdmj.resumeService.service.SkillService;
 import com.zdmj.testsupport.ApiClient;
+import com.zdmj.testsupport.DatabaseCleaner;
 import com.zdmj.testsupport.IntegrationTestBase;
+import com.zdmj.testsupport.MutableClock;
 import com.zdmj.testsupport.TestJwt;
 import com.zdmj.testsupport.TestUsers;
 import com.zdmj.userAuthService.entity.User;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.assertj.core.api.Assertions;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.web.servlet.MockMvc;
+import static org.assertj.core.api.Assertions.assertThat;
 
 @AutoConfigureMockMvc
 class ResumeFlowIT extends IntegrationTestBase {
 
     @Autowired
-    private com.zdmj.testsupport.MutableClock clock;
+    private MutableClock clock;
 
     @Autowired
-    private com.zdmj.resumeService.service.SkillService skillService;
+    private SkillService skillService;
 
     @Autowired
-    private com.zdmj.resumeService.service.EducationService educationService;
+    private EducationService educationService;
 
     @Autowired
-    private com.zdmj.resumeService.service.CareerService careerService;
+    private CareerService careerService;
 
     @Autowired
-    private com.zdmj.resumeService.service.ProjectExperienceService projectExperienceService;
+    private ProjectExperienceService projectExperienceService;
 
     @Autowired
-    private com.zdmj.resumeService.service.AwardService awardService;
+    private AwardService awardService;
 
     private final ApiClient api;
     private final TestUsers testUsers;
@@ -45,7 +67,7 @@ class ResumeFlowIT extends IntegrationTestBase {
     private final JdbcTemplate jdbcTemplate;
 
     @Autowired
-    ResumeFlowIT(com.zdmj.testsupport.DatabaseCleaner databaseCleaner, MockMvc mockMvc, TestUsers testUsers,
+    ResumeFlowIT(DatabaseCleaner databaseCleaner, MockMvc mockMvc, TestUsers testUsers,
             TestJwt testJwt, JdbcTemplate jdbcTemplate) {
         super(databaseCleaner);
         this.api = new ApiClient(mockMvc);
@@ -114,14 +136,14 @@ class ResumeFlowIT extends IntegrationTestBase {
         String changed = contentJson(educationId, "Java", "测试大学").replace("\"2024-06-30\"", "null").replace("\"3.8\"", "null");
         String saved = ApiClient.requireOk(api.put(token, "/resumes/import/content", changed));
         assertThat(JsonPath.<Object>read(saved, "$.data.educations[0].endDate")).isNull();
-        assertThat(jdbcTemplate.queryForObject("SELECT end_date FROM educations WHERE id = ?", java.time.LocalDate.class, educationId)).isNull();
+        assertThat(jdbcTemplate.queryForObject("SELECT end_date FROM educations WHERE id = ?", LocalDate.class, educationId)).isNull();
         assertThat(jdbcTemplate.queryForObject("SELECT gpa FROM educations WHERE id = ?", String.class, educationId)).isNull();
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"skills", "educations", "careers", "projects", "awards"})
     void 栏目保存_缺失空值重复编号越权及删除隔离(String section) throws Exception {
-        clock.setInstant(java.time.Instant.parse("2024-01-01T00:00:00Z"));
+        clock.setInstant(Instant.parse("2024-01-01T00:00:00Z"));
         var pair = testUsers.createPair();
         String tokenA = testJwt.authorize(pair.userA());
         String tokenB = testJwt.authorize(pair.userB());
@@ -132,8 +154,8 @@ class ResumeFlowIT extends IntegrationTestBase {
         for (String invalid : new String[]{"{}", "{\"items\":null}", "{\"items\":[null]}"}) {
             ApiClient.assertProblem(api.put(tokenA, url, invalid), 400, 1001);
         }
-        java.util.Map<String, Object> item = JsonPath.read(foreign, "$.data." + section + "[0]");
-        String one = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(item);
+        Map<String, Object> item = JsonPath.read(foreign, "$.data." + section + "[0]");
+        String one = new ObjectMapper().writeValueAsString(item);
         ApiClient.assertProblem(api.put(tokenA, url, "{\"items\":[" + one + "]}"), 403, 1003);
         ApiClient.assertProblem(api.put(tokenA, url, "{\"items\":[" + one + "," + one + "]}"), 400, 1001);
         String table = switch(section) {
@@ -141,24 +163,24 @@ class ResumeFlowIT extends IntegrationTestBase {
             case "projects" -> "project_experiences"; case "awards" -> "awards"; default -> "skills";
         };
         assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM " + table + " WHERE user_id = ?", Integer.class, pair.userA().getId())).isEqualTo(1);
-        java.util.Map<String, Object> owned = JsonPath.read(own, "$.data." + section + "[0]");
+        Map<String, Object> owned = JsonPath.read(own, "$.data." + section + "[0]");
         String field = section.equals("educations") ? "school" : section.equals("careers") ? "company" : "name";
         owned.put(field, "更新记录");
-        java.util.Map<String, Object> added = new java.util.LinkedHashMap<>(owned);
+        Map<String, Object> added = new LinkedHashMap<>(owned);
         added.remove("id");
         added.put(field, "首次新增记录");
-        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
-        clock.setInstant(java.time.Instant.parse("2024-01-01T00:01:00Z"));
-        ApiClient.requireOk(api.put(tokenA, url, mapper.writeValueAsString(java.util.Map.of("items", java.util.List.of(owned, added)))));
+        var mapper = new ObjectMapper();
+        clock.setInstant(Instant.parse("2024-01-01T00:01:00Z"));
+        ApiClient.requireOk(api.put(tokenA, url, mapper.writeValueAsString(Map.of("items", List.of(owned, added)))));
         owned.put(field, "再次更新记录");
         added.put(field, "再次新增记录");
-        String batch = ApiClient.requireOk(api.put(tokenA, url, mapper.writeValueAsString(java.util.Map.of("items", java.util.List.of(owned, added)))));
+        String batch = ApiClient.requireOk(api.put(tokenA, url, mapper.writeValueAsString(Map.of("items", List.of(owned, added)))));
         assertThat(JsonPath.<Integer>read(batch, "$.data." + section + ".length()")).isEqualTo(2);
         assertThat(jdbcTemplate.queryForList("SELECT " + (field.equals("school") ? "school" : field.equals("company") ? "company" : "name") + " FROM " + table + " WHERE user_id = ?", String.class, pair.userA().getId()))
                 .containsExactlyInAnyOrder("再次更新记录", "再次新增记录");
         var audit = jdbcTemplate.queryForMap("SELECT created_at, updated_at FROM " + table + " WHERE id = ?", ((Number)owned.get("id")).longValue());
-        assertThat(((java.sql.Timestamp)audit.get("created_at")).toLocalDateTime()).isEqualTo(java.time.LocalDateTime.of(2024,1,1,8,0));
-        assertThat(((java.sql.Timestamp)audit.get("updated_at")).toLocalDateTime()).isEqualTo(java.time.LocalDateTime.of(2024,1,1,8,1));
+        assertThat(((Timestamp)audit.get("created_at")).toLocalDateTime()).isEqualTo(LocalDateTime.of(2024,1,1,8,0));
+        assertThat(((Timestamp)audit.get("updated_at")).toLocalDateTime()).isEqualTo(LocalDateTime.of(2024,1,1,8,1));
         ApiClient.requireOk(api.put(tokenA, url, "{\"items\":[]}"));
         assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM " + table + " WHERE user_id = ?", Integer.class, pair.userA().getId())).isZero();
         assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM " + table + " WHERE user_id = ?", Integer.class, pair.userB().getId())).isEqualTo(1);
@@ -233,26 +255,26 @@ class ResumeFlowIT extends IntegrationTestBase {
             default -> "name";
         };
         var before = jdbcTemplate.queryForList("SELECT * FROM " + table + " WHERE user_id = ? ORDER BY id", user.getId());
-        java.util.Map<String, Object> first = JsonPath.read(seed, "$.data." + section + "[0]");
+        Map<String, Object> first = JsonPath.read(seed, "$.data." + section + "[0]");
         first.remove("id");
         first.put(field, "成功条目");
-        var second = new java.util.LinkedHashMap<>(first);
+        var second = new LinkedHashMap<>(first);
         second.put(field, "失败条目");
-        var items = java.util.List.of(first, second);
-        var actor = new com.zdmj.common.context.CurrentActor(user.getId());
-        var mapper = org.springframework.http.converter.json.Jackson2ObjectMapperBuilder.json().build();
+        var items = List.of(first, second);
+        var actor = new CurrentActor(user.getId());
+        var mapper = Jackson2ObjectMapperBuilder.json().build();
         jdbcTemplate.execute("ALTER TABLE " + table + " ADD CONSTRAINT test_reject_resume_section CHECK (" + field + " <> '失败条目')");
         try {
-            org.assertj.core.api.Assertions.assertThatThrownBy(() -> {
+            Assertions.assertThatThrownBy(() -> {
                 switch (section) {
-                    case "skills" -> skillService.replaceAll(actor, items.stream().map(item -> mapper.convertValue(item, com.zdmj.resumeService.dto.SkillRequest.class)).toList());
-                    case "educations" -> educationService.replaceAll(actor, items.stream().map(item -> mapper.convertValue(item, com.zdmj.resumeService.dto.EducationRequest.class)).toList());
-                    case "careers" -> careerService.replaceAll(actor, items.stream().map(item -> mapper.convertValue(item, com.zdmj.resumeService.dto.CareerRequest.class)).toList());
-                    case "projects" -> projectExperienceService.replaceAll(actor, items.stream().map(item -> mapper.convertValue(item, com.zdmj.resumeService.dto.ProjectExperienceRequest.class)).toList());
-                    case "awards" -> awardService.replaceAll(actor, items.stream().map(item -> mapper.convertValue(item, com.zdmj.resumeService.dto.AwardRequest.class)).toList());
+                    case "skills" -> skillService.replaceAll(actor, items.stream().map(item -> mapper.convertValue(item, SkillRequest.class)).toList());
+                    case "educations" -> educationService.replaceAll(actor, items.stream().map(item -> mapper.convertValue(item, EducationRequest.class)).toList());
+                    case "careers" -> careerService.replaceAll(actor, items.stream().map(item -> mapper.convertValue(item, CareerRequest.class)).toList());
+                    case "projects" -> projectExperienceService.replaceAll(actor, items.stream().map(item -> mapper.convertValue(item, ProjectExperienceRequest.class)).toList());
+                    case "awards" -> awardService.replaceAll(actor, items.stream().map(item -> mapper.convertValue(item, AwardRequest.class)).toList());
                     default -> throw new IllegalArgumentException("未知栏目: " + section);
                 }
-            }).isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+            }).isInstanceOf(DataIntegrityViolationException.class);
             assertThat(jdbcTemplate.queryForList("SELECT * FROM " + table + " WHERE user_id = ? ORDER BY id", user.getId())).isEqualTo(before);
         } finally {
             jdbcTemplate.execute("ALTER TABLE " + table + " DROP CONSTRAINT test_reject_resume_section");

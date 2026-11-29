@@ -2,6 +2,9 @@ package com.zdmj.matchService.api;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -38,14 +41,14 @@ public record JobMatchSnapshot(
     /** 复制集合结构，保留既有空值和元素语义。 */
     public JobMatchSnapshot {
         dimensions = dimensions == null ? null
-                : java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(dimensions));
+                : Collections.unmodifiableMap(new LinkedHashMap<>(dimensions));
         matchedHighlights = matchedHighlights == null ? null
-                : java.util.Collections.unmodifiableList(new java.util.ArrayList<>(matchedHighlights));
+                : Collections.unmodifiableList(new ArrayList<>(matchedHighlights));
         criticalGaps = criticalGaps == null ? null
-                : java.util.Collections.unmodifiableList(new java.util.ArrayList<>(criticalGaps));
+                : Collections.unmodifiableList(new ArrayList<>(criticalGaps));
         matchedKeywords = matchedKeywords == null ? null
-                : java.util.Collections.unmodifiableList(new java.util.ArrayList<>(matchedKeywords));
+                : Collections.unmodifiableList(new ArrayList<>(matchedKeywords));
         missingKeywords = missingKeywords == null ? null
-                : java.util.Collections.unmodifiableList(new java.util.ArrayList<>(missingKeywords));
+                : Collections.unmodifiableList(new ArrayList<>(missingKeywords));
     }
 }

@@ -1,5 +1,7 @@
 package com.zdmj.knowledgeService.api;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -23,6 +25,6 @@ public record KnowledgeRetrievalResponse(
     /** 复制集合结构，保留既有空值和元素语义。 */
     public KnowledgeRetrievalResponse {
         hits = hits == null ? null
-                : java.util.Collections.unmodifiableList(new java.util.ArrayList<>(hits));
+                : Collections.unmodifiableList(new ArrayList<>(hits));
     }
 }

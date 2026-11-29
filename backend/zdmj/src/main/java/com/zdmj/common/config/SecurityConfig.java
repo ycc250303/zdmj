@@ -1,5 +1,7 @@
 package com.zdmj.common.config;
 
+import jakarta.servlet.DispatcherType;
+
 import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.common.exception.ProblemDetailHttpWriter;
 import org.springframework.context.annotation.Bean;
@@ -66,7 +68,7 @@ public class SecurityConfig {
                         // 对于异步分发（ASYNC dispatcher），允许所有请求
                         // 这可以避免 "Unable to handle the Spring Security Exception because the response is already committed" 错误
                         // 异步分发发生在响应提交后，此时无法再发送错误响应
-                        .requestMatchers(request -> request.getDispatcherType() == jakarta.servlet.DispatcherType.ASYNC)
+                        .requestMatchers(request -> request.getDispatcherType() == DispatcherType.ASYNC)
                         .permitAll()
 
                         // 其他所有请求需要认证（包括/api/zdmj/users/{id}等）

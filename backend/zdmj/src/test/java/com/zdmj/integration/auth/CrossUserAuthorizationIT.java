@@ -1,10 +1,13 @@
 package com.zdmj.integration.auth;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
-
+import com.jayway.jsonpath.JsonPath;
+import com.zdmj.testsupport.ApiClient;
+import com.zdmj.testsupport.DatabaseCleaner;
+import com.zdmj.testsupport.IntegrationTestBase;
+import com.zdmj.testsupport.TestJwt;
+import com.zdmj.testsupport.TestUsers;
+import com.zdmj.userAuthService.entity.User;
 import java.nio.charset.StandardCharsets;
-
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -14,13 +17,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-
-import com.jayway.jsonpath.JsonPath;
-import com.zdmj.testsupport.ApiClient;
-import com.zdmj.testsupport.IntegrationTestBase;
-import com.zdmj.testsupport.TestJwt;
-import com.zdmj.testsupport.TestUsers;
-import com.zdmj.userAuthService.entity.User;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 
 /**
  * 跨用户访问沿用当前错误语义：隐藏资源返回 404，显式无权返回 403。
@@ -41,7 +39,7 @@ class CrossUserAuthorizationIT extends IntegrationTestBase {
     private String tokenB;
 
     @Autowired
-    CrossUserAuthorizationIT(com.zdmj.testsupport.DatabaseCleaner databaseCleaner, MockMvc mockMvc,
+    CrossUserAuthorizationIT(DatabaseCleaner databaseCleaner, MockMvc mockMvc,
             TestUsers testUsers, TestJwt testJwt, JdbcTemplate jdbcTemplate) {
         super(databaseCleaner);
         this.api = new ApiClient(mockMvc);

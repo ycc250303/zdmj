@@ -1,12 +1,5 @@
 package com.zdmj.integration.knowledge;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.anyList;
-import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.doReturn;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
-
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.knowledgeService.entity.KnowledgeVector;
 import com.zdmj.knowledgeService.enums.KnowledgeScopeEnum;
@@ -19,13 +12,23 @@ import com.zdmj.testsupport.MutableClock;
 import com.zdmj.testsupport.TestJwt;
 import com.zdmj.testsupport.TestUsers;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mybatis.spring.SqlSessionTemplate;
+import org.postgresql.util.PSQLException;
+import org.springframework.ai.document.Document;
+import org.springframework.ai.transformer.splitter.TextSplitter;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.http.HttpHeaders;
@@ -33,6 +36,13 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 
 /** 验证文档归属、时间和覆盖向量事务，故障仅注入隔离数据库调用。 */
 @AutoConfigureMockMvc
@@ -45,7 +55,7 @@ class KnowledgeWriteIT extends IntegrationTestBase {
     @Autowired private MutableClock clock;
     @Autowired private KnowledgeEmbeddingService embedding;
     @MockitoSpyBean private KnowledgeVectorMapper vectors;
-    @MockitoSpyBean private org.springframework.ai.transformer.splitter.TextSplitter splitter;
+    @MockitoSpyBean private TextSplitter splitter;
 
     @Autowired
     KnowledgeWriteIT(DatabaseCleaner cleaner) { super(cleaner); }
@@ -54,8 +64,8 @@ class KnowledgeWriteIT extends IntegrationTestBase {
     void 上传登记本人私有文档并使用应用时间() throws Exception {
         var user = users.createPair().userA();
         String token = jwt.authorize(user);
-        clock.setInstant(Instant.now().plusSeconds(120).truncatedTo(java.time.temporal.ChronoUnit.SECONDS));
-        var expectedTime = java.sql.Timestamp.valueOf(java.time.LocalDateTime.now(clock));
+        clock.setInstant(Instant.now().plusSeconds(120).truncatedTo(ChronoUnit.SECONDS));
+        var expectedTime = Timestamp.valueOf(LocalDateTime.now(clock));
         long document = upload(token, "知识内容");
         assertThat(jdbc.queryForMap("SELECT user_id,scope,created_at,updated_at FROM knowledge_documents WHERE id=?", document))
                 .containsEntry("user_id", user.getId()).containsEntry("scope", KnowledgeScopeEnum.USER.getCode())
@@ -96,10 +106,10 @@ class KnowledgeWriteIT extends IntegrationTestBase {
 
     @Test
     void 数据库结构脚本只包含结构操作() throws Exception {
-        var directory = java.nio.file.Path.of(System.getProperty("zdmj.repo.root"), "sql/migrations");
-        try (var paths = java.nio.file.Files.walk(directory)) {
+        var directory = Path.of(System.getProperty("zdmj.repo.root"), "sql/migrations");
+        try (var paths = Files.walk(directory)) {
             for (var path : paths.filter(file -> file.toString().endsWith(".sql")).toList()) {
-                String sql = java.nio.file.Files.readString(path).replaceAll("(?m)--[^\\r\\n]*", "");
+                String sql = Files.readString(path).replaceAll("(?m)--[^\\r\\n]*", "");
                 assertThat(sql).as("结构脚本 %s", path.getFileName())
                         .doesNotContainPattern("(?i)\\b(UPDATE|INSERT|DELETE|MERGE|COPY|TRUNCATE)\\b");
             }
@@ -136,7 +146,7 @@ class KnowledgeWriteIT extends IntegrationTestBase {
             return sessions.getMapper(KnowledgeVectorMapper.class).batchInsert(rows);
         }).when(vectors).batchInsert(anyList());
         assertThatThrownBy(() -> embedding.vectorizeAndStore(new CurrentActor(user.getId()), document))
-                .hasRootCauseInstanceOf(org.postgresql.util.PSQLException.class);
+                .hasRootCauseInstanceOf(PSQLException.class);
         assertThat(vectorRows(document)).isEqualTo(old);
         assertThat(jdbc.queryForObject("SELECT embedding_status FROM knowledge_documents WHERE id=?", Integer.class, document)).isEqualTo(4);
     }
@@ -147,12 +157,12 @@ class KnowledgeWriteIT extends IntegrationTestBase {
         long document = upload(jwt.authorize(user), "保留原有片段");
         var oldVectors = vectorRows(document);
         var oldInfo = completedInfo(document);
-        var chunks = java.util.stream.IntStream.range(0, 501)
-                .mapToObj(index -> new org.springframework.ai.document.Document("新片段" + index)).toList();
+        var chunks = IntStream.range(0, 501)
+                .mapToObj(index -> new Document("新片段" + index)).toList();
         doReturn(chunks).when(splitter).apply(anyList());
-        List<Integer> sizes = new java.util.ArrayList<>();
+        List<Integer> sizes = new ArrayList<>();
         doAnswer(invocation -> {
-            assertThat(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()).isTrue();
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isTrue();
             List<KnowledgeVector> rows = invocation.getArgument(0);
             sizes.add(rows.size());
             int inserted = sessions.getMapper(KnowledgeVectorMapper.class).batchInsert(rows);
@@ -173,13 +183,13 @@ class KnowledgeWriteIT extends IntegrationTestBase {
     void 向量化完成时间_使用保存阶段的应用时间() throws Exception {
         var user = users.createPair().userA();
         long document = upload(jwt.authorize(user), "应用时间测试");
-        Instant completed = Instant.now().plusSeconds(120).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        Instant completed = Instant.now().plusSeconds(120).truncatedTo(ChronoUnit.SECONDS);
         doAnswer(invocation -> {
             clock.setInstant(completed);
             return sessions.getMapper(KnowledgeVectorMapper.class).batchInsert(invocation.getArgument(0));
         }).when(vectors).batchInsert(anyList());
         embedding.vectorizeAndStore(new CurrentActor(user.getId()), document);
-        var time = java.sql.Timestamp.valueOf(java.time.LocalDateTime.ofInstant(completed, clock.getZone()));
+        var time = Timestamp.valueOf(LocalDateTime.ofInstant(completed, clock.getZone()));
         assertThat(jdbc.queryForMap("SELECT last_embedded_at,updated_at FROM knowledge_documents WHERE id=?", document))
                 .containsEntry("last_embedded_at", time).containsEntry("updated_at", time);
     }

@@ -1,39 +1,29 @@
 package com.zdmj.integration.conversation;
 
-import java.time.LocalDateTime;
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.awaitility.Awaitility.await;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.ArgumentMatchers.argThat;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.verify;
-
 import com.zdmj.common.context.CurrentActor;
-import com.zdmj.conversationService.dto.ConversationRequest;
+import com.zdmj.common.exception.BusinessException;
 import com.zdmj.conversationService.dto.ChatStreamRequest;
+import com.zdmj.conversationService.dto.ConversationRequest;
+import com.zdmj.conversationService.entity.Message;
 import com.zdmj.conversationService.mapper.ConversationMapper;
 import com.zdmj.conversationService.mapper.MessageMapper;
 import com.zdmj.conversationService.service.ConversationService;
 import com.zdmj.conversationService.service.MessageService;
-import com.zdmj.common.exception.BusinessException;
 import com.zdmj.knowledgeService.api.KnowledgeRagService;
 import com.zdmj.testsupport.ApiClient;
 import com.zdmj.testsupport.DatabaseCleaner;
 import com.zdmj.testsupport.IntegrationTestBase;
 import com.zdmj.testsupport.TestJwt;
 import com.zdmj.testsupport.TestUsers;
+import java.time.Duration;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
-import java.time.Duration;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -45,6 +35,16 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.verify;
 
 /** 使用真实数据库连接验证配置合并、事务回滚与会话行锁。 */
 @AutoConfigureMockMvc
@@ -216,7 +216,7 @@ class ConversationConfigIT extends IntegrationTestBase {
         var holder = new AtomicInteger();
         holdNextLock(acquired, release, holder);
         var failure = new IllegalStateException("模拟助手占位写入失败");
-        doThrow(failure).when(messages).insert(argThat((com.zdmj.conversationService.entity.Message message) -> message.getRole() == 2));
+        doThrow(failure).when(messages).insert(argThat((Message message) -> message.getRole() == 2));
 
         try (var executor = Executors.newFixedThreadPool(2)) {
             try {

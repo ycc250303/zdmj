@@ -1,5 +1,7 @@
 package com.zdmj.matchService.api;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -18,6 +20,6 @@ public record MatchDimensionSnapshot(
         List<String> evidence) {
     /** 复制集合结构，保留 null 与元素语义。 */
     public MatchDimensionSnapshot {
-        evidence = evidence == null ? null : java.util.Collections.unmodifiableList(new java.util.ArrayList<>(evidence));
+        evidence = evidence == null ? null : Collections.unmodifiableList(new ArrayList<>(evidence));
     }
 }

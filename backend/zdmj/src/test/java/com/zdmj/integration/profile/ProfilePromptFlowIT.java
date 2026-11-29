@@ -1,30 +1,33 @@
 package com.zdmj.integration.profile;
 
-import static org.assertj.core.api.Assertions.assertThat;
-
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.jayway.jsonpath.JsonPath;
+import com.zdmj.common.context.CurrentActor;
+import com.zdmj.resumeService.api.StudentProfileReader;
+import com.zdmj.testsupport.ApiClient;
+import com.zdmj.testsupport.DatabaseCleaner;
+import com.zdmj.testsupport.ExternalAiStubConfig;
+import com.zdmj.testsupport.IntegrationTestBase;
+import com.zdmj.testsupport.TestJwt;
+import com.zdmj.testsupport.TestUsers;
+import com.zdmj.userAuthService.entity.User;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-
-import com.jayway.jsonpath.JsonPath;
-import com.zdmj.testsupport.ApiClient;
-import com.zdmj.testsupport.IntegrationTestBase;
-import com.zdmj.testsupport.TestJwt;
-import com.zdmj.testsupport.TestUsers;
-import com.zdmj.userAuthService.entity.User;
+import static org.assertj.core.api.Assertions.assertThat;
 
 /** 验证学生画像保存方向与提示词，以及缺少学生画像时匹配不会调用模型。 */
 @AutoConfigureMockMvc
 class ProfilePromptFlowIT extends IntegrationTestBase {
 
     @Autowired
-    private com.zdmj.resumeService.api.StudentProfileReader profileReader;
+    private StudentProfileReader profileReader;
 
     @Autowired
-    private com.fasterxml.jackson.databind.ObjectMapper objectMapper;
+    private ObjectMapper objectMapper;
 
     private final ApiClient api;
     private final TestUsers testUsers;
@@ -32,7 +35,7 @@ class ProfilePromptFlowIT extends IntegrationTestBase {
     private final JdbcTemplate jdbcTemplate;
 
     @Autowired
-    ProfilePromptFlowIT(com.zdmj.testsupport.DatabaseCleaner databaseCleaner, MockMvc mockMvc, TestUsers testUsers,
+    ProfilePromptFlowIT(DatabaseCleaner databaseCleaner, MockMvc mockMvc, TestUsers testUsers,
             TestJwt testJwt, JdbcTemplate jdbcTemplate) {
         super(databaseCleaner);
         this.api = new ApiClient(mockMvc);
@@ -48,12 +51,12 @@ class ProfilePromptFlowIT extends IntegrationTestBase {
                 {"jobName":"后端工程师","companyName":"测试企业","description":"Java 开发",
                  "location":"上海","salaryType":2,"salaryMin":10000,"salaryMax":20000}
                 """));
-        com.zdmj.testsupport.ExternalAiStubConfig.clearModelTransactionObservations();
+        ExternalAiStubConfig.clearModelTransactionObservations();
 
         ApiClient.assertProblem(api.post(token, "/matches/jobs/" + jobId, "{}"), 400, 11002);
 
         assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM job_student_matches", Integer.class)).isZero();
-        assertThat(com.zdmj.testsupport.ExternalAiStubConfig.modelTransactionObservations()).isEmpty();
+        assertThat(ExternalAiStubConfig.modelTransactionObservations()).isEmpty();
     }
 
     @Test
@@ -73,10 +76,10 @@ class ProfilePromptFlowIT extends IntegrationTestBase {
                 .isEqualTo("resume-analysis/java-backend");
         String body = ApiClient.requireOk(api.get(token, "/capability-profile/current/query"));
         assertThat(JsonPath.<String>read(body, "$.data.professionalSkills")).isEqualTo("Java 简历能力");
-        var snapshot = profileReader.findCurrentProfile(new com.zdmj.common.context.CurrentActor(owner.getId()));
+        var snapshot = profileReader.findCurrentProfile(new CurrentActor(owner.getId()));
         assertThat(objectMapper.readTree(objectMapper.writeValueAsString(snapshot)))
                 .isEqualTo(objectMapper.readTree(body).get("data"));
         var other = users.userB();
-        assertThat(profileReader.findCurrentProfile(new com.zdmj.common.context.CurrentActor(other.getId()))).isNull();
+        assertThat(profileReader.findCurrentProfile(new CurrentActor(other.getId()))).isNull();
     }
 }

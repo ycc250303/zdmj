@@ -1,16 +1,6 @@
 package com.zdmj.resumeService.service.impl;
 
-import static org.assertj.core.api.Assertions.*;
-import static org.mockito.Mockito.*;
-import static org.mockito.ArgumentMatchers.*;
-import java.time.*;
-import java.util.*;
-import org.junit.jupiter.api.*;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
-import org.mockito.*;
-import org.mockito.junit.jupiter.MockitoExtension;
-import org.junit.jupiter.api.extension.ExtendWith;
+import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.*;
 import com.zdmj.resumeService.dto.*;
@@ -18,6 +8,17 @@ import com.zdmj.resumeService.entity.*;
 import com.zdmj.resumeService.mapper.CareerMapper;
 import com.zdmj.resumeService.service.ResumeSectionValidator;
 import jakarta.validation.*;
+import java.time.*;
+import java.util.*;
+import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.*;
+import org.mockito.junit.jupiter.MockitoExtension;
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 class CareerServiceImplTest {
@@ -70,7 +71,7 @@ class CareerServiceImplTest {
                 .isInstanceOfSatisfying(BusinessException.class, ex -> assertThat(ex.getCode()).isEqualTo(ErrorCode.CAREER_NOT_FOUND.getCode()));
         verify(careerMapper, never()).replaceOwned(any(), any(), any());
         verify(careerMapper, never()).insert(any(Career.class));
-        verify(careerMapper, never()).delete(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class));
+        verify(careerMapper, never()).delete(any(Wrapper.class));
     }
 
 
@@ -82,7 +83,7 @@ class CareerServiceImplTest {
                 .isInstanceOfSatisfying(BusinessException.class, ex -> assertThat(ex.getCode()).isEqualTo(ErrorCode.NO_PERMISSION.getCode()));
         verify(careerMapper, never()).replaceOwned(any(), any(), any());
         verify(careerMapper, never()).insert(any(Career.class));
-        verify(careerMapper, never()).delete(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class));
+        verify(careerMapper, never()).delete(any(Wrapper.class));
     }
 
 
@@ -91,7 +92,7 @@ class CareerServiceImplTest {
         Long id = 10L;
         assertThatThrownBy(() -> service.replaceAll(actor, List.of(new CareerRequest(id, "公司", "开发", LocalDate.of(2020, 1, 1), null, null), new CareerRequest(id, "公司", "开发", LocalDate.of(2020, 1, 1), null, null))))
                 .isInstanceOfSatisfying(BusinessException.class, ex -> assertThat(ex.getCode()).isEqualTo(ErrorCode.VALIDATION_ERROR.getCode()));
-        verify(careerMapper, never()).delete(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class));
+        verify(careerMapper, never()).delete(any(Wrapper.class));
     }
 
 
@@ -99,9 +100,9 @@ class CareerServiceImplTest {
     void careers_空集合_删除当前用户条目() {
         Career existing = new Career(); existing.setId(10L); existing.setUserId(1L);
         when(careerMapper.selectByUserId(1L)).thenReturn(List.of(existing));
-        when(careerMapper.delete(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class))).thenReturn(1);
+        when(careerMapper.delete(any(Wrapper.class))).thenReturn(1);
         service.replaceAll(actor, List.of());
-        verify(careerMapper).delete(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class));
+        verify(careerMapper).delete(any(Wrapper.class));
         verify(careerMapper, never()).replaceOwned(any(), any(), any());
     }
 

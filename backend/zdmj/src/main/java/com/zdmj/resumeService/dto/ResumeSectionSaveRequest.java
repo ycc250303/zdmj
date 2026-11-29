@@ -1,8 +1,10 @@
 package com.zdmj.resumeService.dto;
 
-import java.util.List;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 
 /**
  * 一个简历栏目的完整替换请求。
@@ -12,6 +14,6 @@ import jakarta.validation.constraints.NotNull;
 public record ResumeSectionSaveRequest<T>(@NotNull List<@NotNull @Valid T> items) {
     /** 复制请求列表，保留 null 供字段校验拒绝。 */
     public ResumeSectionSaveRequest {
-        items = items == null ? null : java.util.Collections.unmodifiableList(new java.util.ArrayList<>(items));
+        items = items == null ? null : Collections.unmodifiableList(new ArrayList<>(items));
     }
 }

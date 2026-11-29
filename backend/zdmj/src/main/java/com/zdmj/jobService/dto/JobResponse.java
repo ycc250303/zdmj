@@ -1,5 +1,7 @@
 package com.zdmj.jobService.dto;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -33,6 +35,6 @@ public record JobResponse(
     /** 复制集合结构，保留既有空值和元素语义。 */
     public JobResponse {
         keywords = keywords == null ? null
-                : java.util.Collections.unmodifiableList(new java.util.ArrayList<>(keywords));
+                : Collections.unmodifiableList(new ArrayList<>(keywords));
     }
 }

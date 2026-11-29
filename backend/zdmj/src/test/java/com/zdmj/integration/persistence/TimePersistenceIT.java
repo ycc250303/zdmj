@@ -1,24 +1,23 @@
 package com.zdmj.integration.persistence;
 
-import static org.assertj.core.api.Assertions.assertThat;
-
-import java.sql.Timestamp;
-import java.time.Instant;
-import java.time.LocalDateTime;
-import java.time.temporal.ChronoUnit;
-
-import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.web.servlet.MockMvc;
-
 import com.zdmj.testsupport.ApiClient;
+import com.zdmj.testsupport.DatabaseCleaner;
 import com.zdmj.testsupport.IntegrationTestBase;
 import com.zdmj.testsupport.MutableClock;
 import com.zdmj.testsupport.TestJwt;
 import com.zdmj.testsupport.TestUsers;
 import com.zdmj.userAuthService.entity.User;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.web.servlet.MockMvc;
+import static org.assertj.core.api.Assertions.assertThat;
 
 @AutoConfigureMockMvc
 class TimePersistenceIT extends IntegrationTestBase {
@@ -30,7 +29,7 @@ class TimePersistenceIT extends IntegrationTestBase {
     private final JdbcTemplate jdbcTemplate;
 
     @Autowired
-    TimePersistenceIT(com.zdmj.testsupport.DatabaseCleaner databaseCleaner, MutableClock mutableClock,
+    TimePersistenceIT(DatabaseCleaner databaseCleaner, MutableClock mutableClock,
             TestUsers testUsers, TestJwt testJwt, MockMvc mockMvc, JdbcTemplate jdbcTemplate) {
         super(databaseCleaner);
         this.mutableClock = mutableClock;
@@ -45,7 +44,7 @@ class TimePersistenceIT extends IntegrationTestBase {
         Instant issued = Instant.parse("2024-09-01T16:30:00Z");
         mutableClock.setInstant(issued);
         User user = testUsers.createPair().userA();
-        LocalDateTime created = LocalDateTime.ofInstant(issued, java.time.ZoneId.of("Asia/Shanghai"));
+        LocalDateTime created = LocalDateTime.ofInstant(issued, ZoneId.of("Asia/Shanghai"));
         assertThat(read(user.getId(), "created_at")).isEqualTo(created);
         assertThat(read(user.getId(), "updated_at")).isEqualTo(created);
 
@@ -54,7 +53,7 @@ class TimePersistenceIT extends IntegrationTestBase {
         ApiClient.requireOk(api.put(testJwt.authorize(user), "/users/me", "{\"name\":\"新姓名\"}"));
         assertThat(read(user.getId(), "created_at")).isEqualTo(created);
         assertThat(read(user.getId(), "updated_at"))
-                .isEqualTo(LocalDateTime.ofInstant(updated, java.time.ZoneId.of("Asia/Shanghai")));
+                .isEqualTo(LocalDateTime.ofInstant(updated, ZoneId.of("Asia/Shanghai")));
     }
 
     @Test

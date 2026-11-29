@@ -1,37 +1,35 @@
 package com.zdmj.knowledgeService.service.impl;
 
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HashMap;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Locale;
-import java.util.Set;
-import java.util.Map;
-import java.util.stream.Collectors;
-
-import org.springframework.stereotype.Service;
-import org.springframework.util.StringUtils;
-
 import com.zdmj.aiService.api.EmbeddingGateway;
 import com.zdmj.aiService.api.ModelGateway;
 import com.zdmj.aiService.api.ModelRequest;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
-import com.zdmj.knowledgeService.config.RagConfig;
-import com.zdmj.knowledgeService.config.RagConfig.Search;
-import com.zdmj.knowledgeService.dto.KnowledgeRetrivalDTO;
-import com.zdmj.knowledgeService.api.KnowledgeRetrievalResponse;
-import com.zdmj.knowledgeService.enums.KnowledgeScopeEnum;
-import com.zdmj.knowledgeService.mapper.KnowledgeVectorMapper;
 import com.zdmj.knowledgeService.api.KnowledgeHit;
-import com.zdmj.knowledgeService.api.KnowledgeReference;
-import com.zdmj.knowledgeService.mapper.KnowledgeDocumentMapper;
 import com.zdmj.knowledgeService.api.KnowledgeRagService;
-
+import com.zdmj.knowledgeService.api.KnowledgeReference;
+import com.zdmj.knowledgeService.api.KnowledgeRetrievalResponse;
+import com.zdmj.knowledgeService.config.RagConfig.Search;
+import com.zdmj.knowledgeService.config.RagConfig;
+import com.zdmj.knowledgeService.dto.KnowledgeRetrivalDTO;
+import com.zdmj.knowledgeService.enums.KnowledgeScopeEnum;
+import com.zdmj.knowledgeService.mapper.KnowledgeDocumentMapper;
+import com.zdmj.knowledgeService.mapper.KnowledgeVectorMapper;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
@@ -191,7 +189,7 @@ public class KnowledgeRagServiceImpl implements KnowledgeRagService {
      */
     @Override
     public List<KnowledgeHit> retrieveLearningPaths(CurrentActor actor, String query) {
-        java.util.Objects.requireNonNull(actor, "操作者不能为空");
+        Objects.requireNonNull(actor, "操作者不能为空");
         long started = System.nanoTime();
         try {
             String vector = toPgVector(actor, query);
@@ -226,7 +224,7 @@ public class KnowledgeRagServiceImpl implements KnowledgeRagService {
      */
     @Override
     public List<KnowledgeReference> resolveReportReferences(CurrentActor actor, List<KnowledgeReference> snapshots) {
-        java.util.Objects.requireNonNull(actor, "操作者不能为空");
+        Objects.requireNonNull(actor, "操作者不能为空");
         if (snapshots.isEmpty()) { return List.of(); }
         Map<Long, KnowledgeReference> visible = knowledgeDocumentMapper.selectReportReferences(actor.userId(),
                         snapshots.stream().map(KnowledgeReference::documentId).distinct().toList())

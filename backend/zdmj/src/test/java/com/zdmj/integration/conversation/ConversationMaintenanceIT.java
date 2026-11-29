@@ -1,8 +1,5 @@
 package com.zdmj.integration.conversation;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
-
 import com.jayway.jsonpath.JsonPath;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.conversationService.dto.ChatStreamRequest;
@@ -13,9 +10,11 @@ import com.zdmj.testsupport.IntegrationTestBase;
 import com.zdmj.testsupport.MutableClock;
 import com.zdmj.testsupport.TestJwt;
 import com.zdmj.testsupport.TestUsers;
+import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -25,6 +24,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 
 /** 验证会话维护的 HTTP 边界、分页隔离及应用时间写入。 */
 @AutoConfigureMockMvc
@@ -84,22 +85,22 @@ class ConversationMaintenanceIT extends IntegrationTestBase {
         var user = users.createPair().userA();
         String token = jwt.authorize(user);
         var api = new ApiClient(mvc);
-        Instant start = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        Instant start = Instant.now().truncatedTo(ChronoUnit.SECONDS);
         clock.setInstant(start);
         long id = ApiClient.dataId(api.post(token, "/conversations", "{}"));
         LocalDateTime created = LocalDateTime.ofInstant(start, clock.getZone());
-        assertThat(times(id).get("created_at")).isEqualTo(java.sql.Timestamp.valueOf(created));
+        assertThat(times(id).get("created_at")).isEqualTo(Timestamp.valueOf(created));
         clock.setInstant(start.plusSeconds(10));
         ApiClient.requireOk(api.exchange(put(ApiClient.PREFIX + "/conversations/" + id + "/title").param("title", "标题"), token, null));
-        assertThat(times(id).get("updated_at")).isEqualTo(java.sql.Timestamp.valueOf(created.plusSeconds(10)));
+        assertThat(times(id).get("updated_at")).isEqualTo(Timestamp.valueOf(created.plusSeconds(10)));
         clock.setInstant(start.plusSeconds(20));
         ApiClient.requireOk(api.put(token, "/conversations/" + id + "/config", "{\"ragDocumentIds\":[]}"));
-        assertThat(times(id).get("updated_at")).isEqualTo(java.sql.Timestamp.valueOf(created.plusSeconds(20)));
+        assertThat(times(id).get("updated_at")).isEqualTo(Timestamp.valueOf(created.plusSeconds(20)));
         clock.setInstant(start.plusSeconds(30));
         messages.createStream(new CurrentActor(user.getId()), new ChatStreamRequest(id, "问题")).blockLast(Duration.ofSeconds(10));
-        assertThat(times(id)).containsEntry("created_at", java.sql.Timestamp.valueOf(created))
-                .containsEntry("updated_at", java.sql.Timestamp.valueOf(created.plusSeconds(30)))
-                .containsEntry("last_message_at", java.sql.Timestamp.valueOf(created.plusSeconds(30)));
+        assertThat(times(id)).containsEntry("created_at", Timestamp.valueOf(created))
+                .containsEntry("updated_at", Timestamp.valueOf(created.plusSeconds(30)))
+                .containsEntry("last_message_at", Timestamp.valueOf(created.plusSeconds(30)));
     }
 
     private Map<String,Object> times(long id) {

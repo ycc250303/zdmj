@@ -1,10 +1,9 @@
 package com.zdmj.knowledgeService.service.impl;
 
-import static org.assertj.core.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.*;
-import static org.mockito.Mockito.*;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.zdmj.common.config.TimeConfiguration;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
@@ -20,10 +19,15 @@ import java.util.*;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.TransactionTemplate;
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
 
 class KnowledgeDocumentServiceImplTest {
     private final CurrentActor actor = new CurrentActor(1L);
@@ -39,7 +43,7 @@ class KnowledgeDocumentServiceImplTest {
     private KnowledgeDocumentServiceImpl service() {
         var manager = mock(PlatformTransactionManager.class);
         when(manager.getTransaction(any())).thenReturn(mock(TransactionStatus.class));
-        return new KnowledgeDocumentServiceImpl(mapper, embedding, files, vectors, new TransactionTemplate(manager), new com.zdmj.common.config.TimeConfiguration().applicationClock());
+        return new KnowledgeDocumentServiceImpl(mapper, embedding, files, vectors, new TransactionTemplate(manager), new TimeConfiguration().applicationClock());
     }
 
     @Test void 无权查看文档_不读取原文件() {
@@ -51,8 +55,8 @@ class KnowledgeDocumentServiceImplTest {
         verifyNoInteractions(files);
     }
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.EnumSource(value = KnowledgeScopeEnum.class, names = {"SYSTEM", "LEARNING_PATH"})
+    @ParameterizedTest
+    @EnumSource(value = KnowledgeScopeEnum.class, names = {"SYSTEM", "LEARNING_PATH"})
     void 系统范围文档不允许通过私有下载入口访问(KnowledgeScopeEnum scope) {
         KnowledgeDocument document = document(1);
         document.setScope(scope.getCode());
@@ -77,7 +81,7 @@ class KnowledgeDocumentServiceImplTest {
         doThrow(failure).when(files).delete(actor, document.getContent());
         assertThatThrownBy(() -> service().delete(actor, 9L)).isSameAs(failure);
         verify(vectors, never()).deleteByDocumentIdAndUserId(any(), any());
-        verify(mapper, never()).delete(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class));
+        verify(mapper, never()).delete(any(Wrapper.class));
     }
 
     @Test void 删除中记录可继续删除_同时清理待写入和旧原文件() {
@@ -86,14 +90,14 @@ class KnowledgeDocumentServiceImplTest {
         document.getMetadata().put("retiredFile", "old");
         when(mapper.selectOwnedForUpdate(9L, 1L)).thenReturn(document);
         when(mapper.update(isNull(), any())).thenReturn(1);
-        when(mapper.delete(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class))).thenReturn(1);
+        when(mapper.delete(any(Wrapper.class))).thenReturn(1);
         service().delete(actor, 9L);
         var order = inOrder(files, vectors, mapper);
         order.verify(files).delete(actor, document.getContent());
         order.verify(files).delete(actor, "new");
         order.verify(files).delete(actor, "old");
         order.verify(vectors).deleteByDocumentIdAndUserId(9L, 1L);
-        order.verify(mapper).delete(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class));
+        order.verify(mapper).delete(any(Wrapper.class));
     }
 
     @Test void 正在写入的文档不能删除() {

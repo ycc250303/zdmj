@@ -1,56 +1,64 @@
 package com.zdmj.resumeService.service.impl;
 
-import com.zdmj.resumeService.api.StudentCapabilitySuggestion;
-import com.zdmj.resumeService.api.StudentCapabilityScoreDetail;
-import com.zdmj.common.context.CurrentActor;
-import java.io.IOException;
-import java.io.InputStream;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.same;
-import org.springframework.web.multipart.MultipartFile;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.zdmj.common.exception.ErrorCode;
-import com.zdmj.common.exception.BusinessException;
 import com.zdmj.aiService.api.ModelGateway;
 import com.zdmj.aiService.api.ModelRequest;
+import com.zdmj.common.context.CurrentActor;
+import com.zdmj.common.exception.BusinessException;
+import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.common.util.PdfParserUtil;
 import com.zdmj.jobService.api.JobRole;
-import com.zdmj.jobService.service.impl.JobRoleDetectionServiceImpl;
-import com.zdmj.resumeService.dto.CapabilityProfileGenerateRequest;
 import com.zdmj.jobService.api.JobRoleDetectionResult;
+import com.zdmj.jobService.service.impl.JobRoleDetectionServiceImpl;
+import com.zdmj.resumeService.api.StudentCapabilityScoreDetail;
+import com.zdmj.resumeService.api.StudentCapabilitySuggestion;
+import com.zdmj.resumeService.dto.CapabilityProfileGenerateRequest;
 import com.zdmj.resumeService.dto.StudentCapabilityProfileResponse;
 import com.zdmj.resumeService.entity.StudentCapabilityProfile;
 import com.zdmj.resumeService.mapper.StudentCapabilityProfileMapper;
+import com.zdmj.testsupport.MutableClock;
+import java.io.IOException;
+import java.io.InputStream;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
+import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
-import java.util.List;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionStatus;
+import org.springframework.transaction.TransactionSystemException;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.multipart.MultipartFile;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.Mockito.doReturn;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.lenient;
-import org.mockito.ArgumentCaptor;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.TransactionStatus;
-import org.springframework.transaction.support.TransactionTemplate;
-import com.zdmj.testsupport.MutableClock;
-import java.time.Instant;
-import java.time.LocalDateTime;
-import java.time.ZoneId;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
@@ -89,7 +97,7 @@ class StudentCapabilityProfileServiceImplTest {
 
     @Test
     void 公开画像读取_保留全部JSON字段并隔离集合修改() throws Exception {
-        var source = new com.zdmj.resumeService.dto.StudentCapabilityProfileResponse();
+        var source = new StudentCapabilityProfileResponse();
         source.setTargetRoleType("java-backend");
         source.setProfessionalSkills("Java");
         source.setHonorsAndAwards("竞赛获奖");
@@ -99,24 +107,24 @@ class StudentCapabilityProfileServiceImplTest {
         source.setCommunicationAbility("协作沟通");
         source.setPracticalAbility("实习实践");
         source.setCompetitivenessScore(80);
-        source.setScoreDetail(new com.zdmj.resumeService.api.StudentCapabilityScoreDetail(30, 20, 10, 10, 10));
-        source.setStrengths(new java.util.ArrayList<>(java.util.Arrays.asList("Java", null)));
-        source.setSuggestions(new java.util.ArrayList<>(java.util.Arrays.asList(
-                new com.zdmj.resumeService.api.StudentCapabilitySuggestion("技能", "高", "缺少证据", "完善项目"), null)));
+        source.setScoreDetail(new StudentCapabilityScoreDetail(30, 20, 10, 10, 10));
+        source.setStrengths(new ArrayList<>(Arrays.asList("Java", null)));
+        source.setSuggestions(new ArrayList<>(Arrays.asList(
+                new StudentCapabilitySuggestion("技能", "高", "缺少证据", "完善项目"), null)));
         source.setSummary("画像评价");
         doReturn(source).when(service).getCurrentUserProfileOrNull(actor);
         var snapshot = service.findCurrentProfile(actor);
         var json = new ObjectMapper();
-        org.assertj.core.api.Assertions.assertThat(json.<com.fasterxml.jackson.databind.JsonNode>valueToTree(snapshot))
-                .isEqualTo(json.<com.fasterxml.jackson.databind.JsonNode>valueToTree(source));
+        assertThat(json.<JsonNode>valueToTree(snapshot))
+                .isEqualTo(json.<JsonNode>valueToTree(source));
         source.getStrengths().clear();
         source.getSuggestions().clear();
-        org.assertj.core.api.Assertions.assertThat(snapshot.strengths()).containsExactly("Java", null);
-        org.assertj.core.api.Assertions.assertThat(snapshot.suggestions()).hasSize(2);
+        assertThat(snapshot.strengths()).containsExactly("Java", null);
+        assertThat(snapshot.suggestions()).hasSize(2);
         assertThrows(UnsupportedOperationException.class, () -> snapshot.strengths().clear());
         assertThrows(UnsupportedOperationException.class, () -> snapshot.suggestions().clear());
         doReturn(null).when(service).getCurrentUserProfileOrNull(actor);
-        org.junit.jupiter.api.Assertions.assertNull(service.findCurrentProfile(actor));
+        assertNull(service.findCurrentProfile(actor));
     }
 
     @Test
@@ -218,8 +226,8 @@ class StudentCapabilityProfileServiceImplTest {
 
     @Test
     void generateProfile_withFile_shouldExtractTextAndCloseStream() throws Exception {
-        MultipartFile file = org.mockito.Mockito.mock(MultipartFile.class);
-        InputStream input = org.mockito.Mockito.mock(InputStream.class);
+        MultipartFile file = Mockito.mock(MultipartFile.class);
+        InputStream input = Mockito.mock(InputStream.class);
         when(file.isEmpty()).thenReturn(false);
         when(file.getInputStream()).thenReturn(input);
         when(pdfParserUtil.extractText(same(input)))
@@ -245,7 +253,7 @@ class StudentCapabilityProfileServiceImplTest {
 
     @Test
     void generateProfile_emptyFile_shouldReject() {
-        MultipartFile file = org.mockito.Mockito.mock(MultipartFile.class);
+        MultipartFile file = Mockito.mock(MultipartFile.class);
         when(file.isEmpty()).thenReturn(true);
 
         BusinessException ex = assertThrows(BusinessException.class, () -> service.generateProfile(actor, file));
@@ -299,8 +307,8 @@ class StudentCapabilityProfileServiceImplTest {
         verify(modelGateway, never()).generateStructured(any(), any(), any());
     }
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.CsvSource({"false,0", "true,0", "false,2", "true,2", "false,1"})
+    @ParameterizedTest
+    @CsvSource({"false,0", "true,0", "false,2", "true,2", "false,1"})
     void 保存结果异常_竞争返回业务冲突_无效行数或缺失编号终止事务(boolean existing, int affected) {
         var ai = new StudentCapabilityProfileResponse();
         doReturn(ai).when(modelGateway).generateStructured(any(), any(), eq(StudentCapabilityProfileResponse.class));
@@ -335,10 +343,10 @@ class StudentCapabilityProfileServiceImplTest {
             call.<StudentCapabilityProfile>getArgument(0).setId(99L);
             return 1;
         }).when(studentCapabilityProfileMapper).insertIfAbsent(any());
-        var failure = new org.springframework.transaction.TransactionSystemException("提交失败");
+        var failure = new TransactionSystemException("提交失败");
         doThrow(failure).when(transactionManager).commit(transactionStatus);
 
-        assertEquals(failure, assertThrows(org.springframework.transaction.TransactionSystemException.class,
+        assertEquals(failure, assertThrows(TransactionSystemException.class,
                 () -> service.generateProfile(actor, new CapabilityProfileGenerateRequest("Java Spring Boot MySQL Redis"))));
         verify(studentCapabilityProfileMapper).insertIfAbsent(any());
     }
@@ -495,8 +503,8 @@ class StudentCapabilityProfileServiceImplTest {
 
     @Test
     void generateProfile_pdfParseFailed_shouldThrow400() throws Exception {
-        MultipartFile file = org.mockito.Mockito.mock(MultipartFile.class);
-        InputStream input = org.mockito.Mockito.mock(InputStream.class);
+        MultipartFile file = Mockito.mock(MultipartFile.class);
+        InputStream input = Mockito.mock(InputStream.class);
         when(file.isEmpty()).thenReturn(false);
         when(file.getInputStream()).thenReturn(input);
         when(pdfParserUtil.extractText(same(input)))
@@ -511,7 +519,7 @@ class StudentCapabilityProfileServiceImplTest {
 
     @Test
     void generateProfile_unreadableFile_shouldFail() throws Exception {
-        MultipartFile file = org.mockito.Mockito.mock(MultipartFile.class);
+        MultipartFile file = Mockito.mock(MultipartFile.class);
         when(file.isEmpty()).thenReturn(false);
         when(file.getInputStream()).thenThrow(new IOException("disk"));
 

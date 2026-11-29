@@ -1,13 +1,16 @@
 package com.zdmj.common.storage;
 
-import static com.zdmj.common.storage.StoredFile.MAX_SIZE;
-
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -16,6 +19,7 @@ import java.nio.file.StandardOpenOption;
 import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.Locale;
 import java.util.Objects;
@@ -23,6 +27,7 @@ import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
+import static com.zdmj.common.storage.StoredFile.MAX_SIZE;
 
 /** 用户原文件存储。路径仅由认证用户编号和服务器生成的 UUID 组成。 */
 @Service
@@ -99,7 +104,7 @@ public class FileUploadService {
                     if (size > MAX_SIZE) {
                         throw new BusinessException(ErrorCode.FILE_SIZE_EXCEEDED);
                     }
-                    var bytes = java.nio.ByteBuffer.wrap(buffer, 0, count);
+                    var bytes = ByteBuffer.wrap(buffer, 0, count);
                     while (bytes.hasRemaining()) {
                         output.write(bytes);
                     }
@@ -149,7 +154,7 @@ public class FileUploadService {
     /** 请求输入故障与磁盘写入故障分别保留对应异常语义。 */
     private InputStream uploadInput(MultipartFile file) {
         try {
-            return new java.io.FilterInputStream(file.getInputStream()) {
+            return new FilterInputStream(file.getInputStream()) {
                 @Override
                 public int read(byte[] bytes, int offset, int length) {
                     try {
@@ -176,13 +181,13 @@ public class FileUploadService {
     private void validateContent(Path path, String contentType) throws IOException {
         if (contentType.equals("application/pdf")) {
             try (InputStream input = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
-                if (!java.util.Arrays.equals(input.readNBytes(5), "%PDF-".getBytes(java.nio.charset.StandardCharsets.US_ASCII))) {
+                if (!Arrays.equals(input.readNBytes(5), "%PDF-".getBytes(StandardCharsets.US_ASCII))) {
                     throw new BusinessException(ErrorCode.VALIDATION_ERROR, "PDF 文件内容无效");
                 }
             }
         } else {
-            var decoder = java.nio.charset.StandardCharsets.UTF_8.newDecoder();
-            try (var reader = new java.io.InputStreamReader(Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS), decoder)) {
+            var decoder = StandardCharsets.UTF_8.newDecoder();
+            try (var reader = new InputStreamReader(Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS), decoder)) {
                 char[] buffer = new char[8192];
                 int count;
                 while ((count = reader.read(buffer)) != -1) {
@@ -193,7 +198,7 @@ public class FileUploadService {
                         }
                     }
                 }
-            } catch (java.nio.charset.CharacterCodingException exception) {
+            } catch (CharacterCodingException exception) {
                 throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Markdown 文件必须是 UTF-8 文本", exception);
             }
         }

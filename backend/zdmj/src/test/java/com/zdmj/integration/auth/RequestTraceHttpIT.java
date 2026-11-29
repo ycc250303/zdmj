@@ -1,14 +1,13 @@
 package com.zdmj.integration.auth;
 
-import static org.assertj.core.api.Assertions.assertThat;
-
-import java.util.List;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
-
 import com.jayway.jsonpath.JsonPath;
 import com.zdmj.testsupport.DatabaseCleaner;
 import com.zdmj.testsupport.IntegrationTestBase;
+import java.util.HashSet;
+import java.util.List;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -22,6 +21,7 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.annotation.DirtiesContext;
+import static org.assertj.core.api.Assertions.assertThat;
 
 /** 通过实际 HTTP、完整过滤器链和隔离数据库验证请求日志关联。 */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -93,11 +93,11 @@ class RequestTraceHttpIT extends IntegrationTestBase {
     @Test
     void 并发HTTP请求_每个响应使用独立编号且日志没有串用(CapturedOutput output) throws Exception {
         try (var executor = Executors.newFixedThreadPool(4)) {
-            var tasks = java.util.stream.IntStream.range(0, 8)
+            var tasks = IntStream.range(0, 8)
                     .mapToObj(index -> executor.submit(() -> http.getForEntity(
                             "/api/zdmj/jobs/" + (900000 + index), String.class)))
                     .toList();
-            var traceIds = new java.util.HashSet<String>();
+            var traceIds = new HashSet<String>();
             for (int index = 0; index < tasks.size(); index++) {
                 var response = tasks.get(index).get(20, TimeUnit.SECONDS);
                 assertProblem(response, 404);

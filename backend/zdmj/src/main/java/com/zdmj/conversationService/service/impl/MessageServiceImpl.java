@@ -1,23 +1,23 @@
 package com.zdmj.conversationService.service.impl;
 
-import com.zdmj.conversationService.dto.PreparedConversationMessages;
-import com.zdmj.conversationService.dto.ConversationGeneration;
-import com.zdmj.common.context.TraceIdAccessor;
-import com.zdmj.conversationService.dto.ConversationDeletedEvent;
-import com.zdmj.common.model.PageParameters;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.zdmj.aiService.api.ModelRequest;
 import com.zdmj.aiService.api.ModelHistoryMessage;
 import com.zdmj.aiService.api.ModelMessageRole;
+import com.zdmj.aiService.api.ModelRequest;
 import com.zdmj.common.context.CurrentActor;
+import com.zdmj.common.context.TraceIdAccessor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.common.model.PageDTO;
+import com.zdmj.common.model.PageParameters;
 import com.zdmj.common.model.PageRequests;
 import com.zdmj.conversationService.dto.ChatStreamRequest;
+import com.zdmj.conversationService.dto.ConversationDeletedEvent;
+import com.zdmj.conversationService.dto.ConversationGeneration;
 import com.zdmj.conversationService.dto.ConversationRequest;
 import com.zdmj.conversationService.dto.MessageResponse;
+import com.zdmj.conversationService.dto.PreparedConversationMessages;
 import com.zdmj.conversationService.entity.Conversation;
 import com.zdmj.conversationService.entity.Message;
 import com.zdmj.conversationService.enums.MessageGenerationStatusEnum;
@@ -30,6 +30,7 @@ import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import lombok.RequiredArgsConstructor;
@@ -38,8 +39,8 @@ import org.springframework.boot.context.event.ApplicationStartedEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.transaction.event.TransactionalEventListener;
+import org.springframework.transaction.support.TransactionTemplate;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
@@ -362,12 +363,12 @@ public class MessageServiceImpl implements MessageService {
     private String toOpenAiDeltaJson(String content) {
         try {
             return OBJECT_MAPPER.writeValueAsString(
-                    java.util.Map.of(
+                    Map.of(
                             "choices",
-                            java.util.List.of(
-                                    java.util.Map.of(
+                            List.of(
+                                    Map.of(
                                             "delta",
-                                            java.util.Map.of("content", content)))));
+                                            Map.of("content", content)))));
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("流式增量无法序列化", e);
         }

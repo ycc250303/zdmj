@@ -1,27 +1,33 @@
 package com.zdmj.integration.knowledge;
 
-import static org.assertj.core.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.*;
-import static org.mockito.Mockito.*;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
-
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zdmj.aiService.api.EmbeddingGateway;
-import com.zdmj.knowledgeService.service.impl.SystemKnowledgeImportServiceImpl;
-import org.springframework.context.annotation.Import;
+import com.zdmj.knowledgeService.config.SystemKnowledgeImportConfig;
 import com.zdmj.knowledgeService.dto.SystemKnowledgeImportRequest;
+import com.zdmj.knowledgeService.entity.KnowledgeVector;
 import com.zdmj.knowledgeService.mapper.KnowledgeVectorMapper;
 import com.zdmj.knowledgeService.service.SystemKnowledgeImportService;
+import com.zdmj.knowledgeService.service.impl.SystemKnowledgeImportServiceImpl;
 import com.zdmj.testsupport.*;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.LocalDateTime;
 import java.util.*;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mybatis.spring.SqlSessionTemplate;
+import org.springframework.ai.document.Document;
+import org.springframework.ai.transformer.splitter.TextSplitter;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -29,14 +35,19 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 /** 隔离数据库验证整批导入与用户上传的一致性，模型使用固定1024维替身。 */
 @Import({SystemKnowledgeImportServiceImpl.class, SystemKnowledgeImportIT.ImportConfig.class})
 @AutoConfigureMockMvc
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class SystemKnowledgeImportIT extends IntegrationTestBase {
-    @org.springframework.boot.test.context.TestConfiguration
-    @org.springframework.boot.context.properties.EnableConfigurationProperties(com.zdmj.knowledgeService.config.SystemKnowledgeImportConfig.class)
+    @TestConfiguration
+    @EnableConfigurationProperties(SystemKnowledgeImportConfig.class)
     static class ImportConfig { }
     private static final Path ROOT = createRoot();
     @Autowired MockMvc mvc;
@@ -48,7 +59,7 @@ class SystemKnowledgeImportIT extends IntegrationTestBase {
     @Autowired SystemKnowledgeImportService service;
     @MockitoSpyBean KnowledgeVectorMapper vectors;
     @MockitoSpyBean EmbeddingGateway gateway;
-    @MockitoSpyBean org.springframework.ai.transformer.splitter.TextSplitter splitter;
+    @MockitoSpyBean TextSplitter splitter;
 
     @Autowired SystemKnowledgeImportIT(DatabaseCleaner cleaner) { super(cleaner); }
 
@@ -67,7 +78,7 @@ class SystemKnowledgeImportIT extends IntegrationTestBase {
         var oldA = chunkIds(a);
         assertThat(oldA).hasSizeGreaterThan(1);
         var oldB = vectorSnapshot(b);
-        var embeddedAt = jdbc.queryForObject("SELECT last_embedded_at FROM knowledge_documents WHERE id=?", java.time.LocalDateTime.class, b);
+        var embeddedAt = jdbc.queryForObject("SELECT last_embedded_at FROM knowledge_documents WHERE id=?", LocalDateTime.class, b);
         clearInvocations(gateway, vectors);
         String changed = "新版Java并发机制。".repeat(650), added = "新增的数据库事务资料";
         var next = fixture(Map.of("java/a.md", changed, "java/b.md", stable, "java/c.md", added), "d".repeat(40), "");
@@ -78,11 +89,11 @@ class SystemKnowledgeImportIT extends IntegrationTestBase {
         assertThat(chunkIds(a)).isNotEmpty().doesNotContainAnyElementsOf(oldA);
         assertThat(jdbc.queryForList("SELECT id FROM knowledge_vectors", Long.class)).doesNotContainAnyElementsOf(oldA);
         assertThat(vectorSnapshot(b)).isEqualTo(oldB);
-        assertThat(jdbc.queryForObject("SELECT last_embedded_at FROM knowledge_documents WHERE id=?", java.time.LocalDateTime.class, b)).isEqualTo(embeddedAt);
+        assertThat(jdbc.queryForObject("SELECT last_embedded_at FROM knowledge_documents WHERE id=?", LocalDateTime.class, b)).isEqualTo(embeddedAt);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM knowledge_documents WHERE id=?", Integer.class, removed)).isZero();
         assertThat(chunkIds(removed)).isEmpty();
         assertThat(chunkIds(documentId("java/c.md"))).isNotEmpty();
-        var inputs = org.mockito.ArgumentCaptor.forClass(List.class);
+        var inputs = ArgumentCaptor.forClass(List.class);
         verify(gateway, atLeastOnce()).embedSystem(inputs.capture());
         assertThat(inputs.getAllValues().stream().flatMap(List::stream).toList()).contains(added).doesNotContain(stable);
         verify(vectors, never()).deleteSystemByDocumentId(b);
@@ -145,13 +156,13 @@ class SystemKnowledgeImportIT extends IntegrationTestBase {
         service.importDocuments(old);
         var before = snapshot();
         var next = fixture(Map.of("java/a.md", "# 新内容\n修改原始资料", "java/b.md", "# 新增\n新文档", "java/stable.md", "保持不变的正文"));
-        var chunks = java.util.stream.IntStream.range(0, 501)
-                .mapToObj(index -> new org.springframework.ai.document.Document("新片段" + index)).toList();
+        var chunks = IntStream.range(0, 501)
+                .mapToObj(index -> new Document("新片段" + index)).toList();
         doReturn(chunks).when(splitter).apply(anyList());
         List<Integer> sizes = new ArrayList<>();
         doAnswer(call -> {
             assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isTrue();
-            List<com.zdmj.knowledgeService.entity.KnowledgeVector> rows = call.getArgument(0);
+            List<KnowledgeVector> rows = call.getArgument(0);
             sizes.add(rows.size());
             int inserted = sessions.getMapper(KnowledgeVectorMapper.class).batchInsert(rows);
             return sizes.size() == 4 ? 0 : inserted;
@@ -304,9 +315,9 @@ class SystemKnowledgeImportIT extends IntegrationTestBase {
 
     private static Path createRoot() {
         try { return Files.createTempDirectory("zdmj-system-import-it-").toRealPath(); }
-        catch (java.io.IOException exception) { throw new IllegalStateException(exception); }
+        catch (IOException exception) { throw new IllegalStateException(exception); }
     }
-    private static String hash(byte[] bytes) throws java.security.NoSuchAlgorithmException {
-        return HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes));
+    private static String hash(byte[] bytes) throws NoSuchAlgorithmException {
+        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
     }
 }

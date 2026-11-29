@@ -1,43 +1,48 @@
 package com.zdmj.careerReportService.service.impl;
 
-import com.zdmj.common.context.CurrentActor;
-import com.zdmj.knowledgeService.api.KnowledgeRagService;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.zdmj.aiService.api.ModelGateway;
+import com.zdmj.aiService.api.ModelRequest;
 import com.zdmj.careerReportService.dto.CareerReportCheckResponse;
-import com.zdmj.careerReportService.dto.CareerReportResponse;
 import com.zdmj.careerReportService.dto.CareerReportGenerateRequest;
+import com.zdmj.careerReportService.dto.CareerReportResponse;
 import com.zdmj.careerReportService.dto.CareerReportUpdateRequest;
 import com.zdmj.careerReportService.entity.CareerDevelopmentReport;
 import com.zdmj.careerReportService.mapper.CareerDevelopmentReportMapper;
+import com.zdmj.common.config.TimeConfiguration;
+import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
-import com.zdmj.aiService.api.ModelGateway;
-import com.zdmj.aiService.api.ModelRequest;
 import com.zdmj.jobService.api.JobListItemResponse;
 import com.zdmj.jobService.api.JobReader;
-import com.zdmj.matchService.api.JobMatchSnapshot;
+import com.zdmj.knowledgeService.api.KnowledgeRagService;
 import com.zdmj.matchService.api.JobMatchAnalysis;
-import com.zdmj.resumeService.api.StudentProfileSnapshot;
+import com.zdmj.matchService.api.JobMatchSnapshot;
 import com.zdmj.resumeService.api.StudentProfileReader;
+import com.zdmj.resumeService.api.StudentProfileSnapshot;
 import java.lang.reflect.Field;
-import java.util.LinkedHashMap;
+import java.time.Clock;
+import java.time.Instant;
 import java.util.Arrays;
-import java.util.stream.Stream;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.MethodSource;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentMatchers;
 import org.mockito.Mock;
+import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -45,8 +50,8 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.TransactionTemplate;
-
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -104,8 +109,8 @@ class CareerDevelopmentReportServiceImplTest {
                 studentCapabilityProfileService,
                 knowledgeRagService,
                 executingTemplate(),
-                jdbcTemplate, java.time.Clock.fixed(java.time.Instant.parse("2024-09-01T16:30:00Z"),
-                        com.zdmj.common.config.TimeConfiguration.ZONE_ID)));
+                jdbcTemplate, Clock.fixed(Instant.parse("2024-09-01T16:30:00Z"),
+                        TimeConfiguration.ZONE_ID)));
         ReflectionTestUtils.setField(service, "baseMapper", reportMapper);
         lenient().when(knowledgeRagService.resolveReportReferences(eq(actor), any())).thenAnswer(i -> i.getArgument(1));
     }
@@ -208,7 +213,7 @@ class CareerDevelopmentReportServiceImplTest {
         entity.setUserId(1L);
         entity.setJobId(10L);
         doReturn(entity).when(service)
-                .getOne(org.mockito.ArgumentMatchers.<Wrapper<CareerDevelopmentReport>>any());
+                .getOne(ArgumentMatchers.<Wrapper<CareerDevelopmentReport>>any());
 
         CareerReportResponse dto = service.getLatestOrNull(actor, 10L);
 
@@ -225,7 +230,7 @@ class CareerDevelopmentReportServiceImplTest {
         entity.setJobId(10L);
         entity.setReportContent("{bad-json");
         doReturn(entity).when(service)
-                .getOne(org.mockito.ArgumentMatchers.<Wrapper<CareerDevelopmentReport>>any());
+                .getOne(ArgumentMatchers.<Wrapper<CareerDevelopmentReport>>any());
 
         IllegalStateException ex = assertThrows(IllegalStateException.class, () -> service.getLatestOrNull(actor, 10L));
 
@@ -242,7 +247,7 @@ class CareerDevelopmentReportServiceImplTest {
         existing.setJobId(10L);
         existing.setReportContent("{\"careerGoals\":[]}");
         doReturn(existing).when(service)
-                .getOne(org.mockito.ArgumentMatchers.<Wrapper<CareerDevelopmentReport>>any());
+                .getOne(ArgumentMatchers.<Wrapper<CareerDevelopmentReport>>any());
         when(reportMapper.selectOne(any())).thenReturn(existing);
         when(reportMapper.update(isNull(), any())).thenReturn(1);
         CareerReportCheckResponse modelCheck = new CareerReportCheckResponse(true, 80, null, List.of(), List.of(),
@@ -281,8 +286,8 @@ class CareerDevelopmentReportServiceImplTest {
         verify(jdbcTemplate, never()).execute(any(ConnectionCallback.class));
     }
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings = {"nullPayload", "nullContent", "emptyContent"})
+    @ParameterizedTest
+    @ValueSource(strings = {"nullPayload", "nullContent", "emptyContent"})
     void polish_whenModelContentMissing_shouldRejectAndSkipSave(String scenario) throws Exception {
         stubOwnedReport();
         doAnswer(invocation -> {
@@ -316,7 +321,7 @@ class CareerDevelopmentReportServiceImplTest {
         existing.setJobId(11L);
         existing.setReportContent("{\"careerExploration\":\"原正文\"}");
         existing.setPromptName("career-report/generate");
-        doReturn(existing).when(service).getOne(org.mockito.ArgumentMatchers.<Wrapper<CareerDevelopmentReport>>any());
+        doReturn(existing).when(service).getOne(ArgumentMatchers.<Wrapper<CareerDevelopmentReport>>any());
     }
 
     @Test
@@ -328,7 +333,7 @@ class CareerDevelopmentReportServiceImplTest {
         existing.setReportContent("{\"careerExploration\":\"old\"}");
         existing.setPromptName("career-report/generate");
         doReturn(existing).when(service)
-                .getOne(org.mockito.ArgumentMatchers.<Wrapper<CareerDevelopmentReport>>any());
+                .getOne(ArgumentMatchers.<Wrapper<CareerDevelopmentReport>>any());
         when(reportMapper.selectOne(any())).thenReturn(existing);
         when(reportMapper.updateById(any(CareerDevelopmentReport.class))).thenAnswer(invocation -> {
             CareerDevelopmentReport saved = invocation.getArgument(0);
@@ -351,7 +356,7 @@ class CareerDevelopmentReportServiceImplTest {
         existing.setId(31L);
         existing.setUserId(1L);
         doReturn(existing).when(service)
-                .getOne(org.mockito.ArgumentMatchers.<Wrapper<CareerDevelopmentReport>>any());
+                .getOne(ArgumentMatchers.<Wrapper<CareerDevelopmentReport>>any());
         CareerReportUpdateRequest req = new CareerReportUpdateRequest(Map.of());
 
         BusinessException ex = assertThrows(BusinessException.class, () -> service.saveManualEdit(actor, 31L, req));
@@ -368,7 +373,7 @@ class CareerDevelopmentReportServiceImplTest {
         existing.setJobId(11L);
         existing.setPromptName("career-report/generate");
         doReturn(existing).when(service)
-                .getOne(org.mockito.ArgumentMatchers.<Wrapper<CareerDevelopmentReport>>any());
+                .getOne(ArgumentMatchers.<Wrapper<CareerDevelopmentReport>>any());
         when(reportMapper.selectOne(any())).thenReturn(existing);
         when(reportMapper.updateById(any(CareerDevelopmentReport.class))).thenReturn(0);
 
@@ -395,8 +400,8 @@ class CareerDevelopmentReportServiceImplTest {
     }
 
     private static TransactionTemplate executingTemplate() {
-        PlatformTransactionManager manager = org.mockito.Mockito.mock(PlatformTransactionManager.class);
-        lenient().when(manager.getTransaction(any())).thenReturn(org.mockito.Mockito.mock(TransactionStatus.class));
+        PlatformTransactionManager manager = Mockito.mock(PlatformTransactionManager.class);
+        lenient().when(manager.getTransaction(any())).thenReturn(Mockito.mock(TransactionStatus.class));
         return new TransactionTemplate(manager);
     }
 

@@ -1,21 +1,6 @@
 package com.zdmj.integration.conversation;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.awaitility.Awaitility.await;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.doReturn;
-
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.time.Duration;
-import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
+import reactor.core.scheduler.Schedulers;
 
 import com.jayway.jsonpath.JsonPath;
 import com.zdmj.common.context.CurrentActor;
@@ -27,6 +12,16 @@ import com.zdmj.testsupport.DatabaseCleaner;
 import com.zdmj.testsupport.IntegrationTestBase;
 import com.zdmj.testsupport.TestJwt;
 import com.zdmj.testsupport.TestUsers;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -48,6 +43,12 @@ import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import reactor.core.publisher.Flux;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 
 /** 通过真实 SSE、模型替身和 PostgreSQL 验证生成全周期的日志关联。 */
 @AutoConfigureMockMvc
@@ -200,7 +201,7 @@ class ConversationTraceIT extends IntegrationTestBase {
         String token = jwt.authorize(users.createPair().userA());
         long id = createConversation(token);
         try (var executor = Executors.newSingleThreadScheduledExecutor()) {
-            var scheduler = reactor.core.scheduler.Schedulers.fromExecutorService(executor);
+            var scheduler = Schedulers.fromExecutorService(executor);
             try {
                 doReturn(Flux.just(reply()).delayElements(Duration.ofMillis(20), scheduler)
                         .doOnNext(value -> modelTraces.add(String.valueOf(MDC.get("traceId")))))
@@ -222,7 +223,7 @@ class ConversationTraceIT extends IntegrationTestBase {
         var user = users.createPair().userA();
         long id = createConversation(jwt.authorize(user));
         stubModel(true);
-        var firstDelta = new java.util.concurrent.CountDownLatch(1);
+        var firstDelta = new CountDownLatch(1);
         String traceId = "0123456789abcdef0123456789abcdef";
         doAnswer(invocation -> {
             saveTraces.add(String.valueOf(MDC.get("traceId")));

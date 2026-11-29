@@ -1,16 +1,18 @@
 package com.zdmj.architecture;
 
-import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
-import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
-import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noFields;
-import static com.tngtech.archunit.library.dependencies.SlicesRuleDefinition.slices;
-
+import com.tngtech.archunit.base.DescribedPredicate;
+import com.tngtech.archunit.core.domain.JavaClass;
+import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.junit.AnalyzeClasses;
 import com.tngtech.archunit.junit.ArchTest;
 import com.tngtech.archunit.lang.ArchRule;
-import com.tngtech.archunit.base.DescribedPredicate;
-import com.tngtech.archunit.core.domain.JavaClass;
+import java.time.Clock;
+import java.util.Set;
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noFields;
+import static com.tngtech.archunit.library.dependencies.SlicesRuleDefinition.slices;
 
 /** 严格校验模块公开接口、持久化访问和依赖方向。 */
 @AnalyzeClasses(packages = "com.zdmj", importOptions = ImportOption.DoNotIncludeTests.class)
@@ -18,14 +20,14 @@ class ModuleArchitectureTest {
 
     @ArchTest
     static final ArchRule application_clock_has_no_static_state = noFields()
-            .that().haveRawType(java.time.Clock.class).should().beStatic();
+            .that().haveRawType(Clock.class).should().beStatic();
 
     @ArchTest
     static final ArchRule system_clock_is_created_in_time_configuration = noClasses()
             .that().doNotHaveFullyQualifiedName("com.zdmj.common.config.TimeConfiguration")
             .should().callMethodWhere(DescribedPredicate.describe("在统一配置外创建系统时钟",
-                    call -> call.getTargetOwner().isEquivalentTo(java.time.Clock.class)
-                            && java.util.Set.of("system", "systemUTC", "systemDefaultZone").contains(call.getName())));
+                    call -> call.getTargetOwner().isEquivalentTo(Clock.class)
+                            && Set.of("system", "systemUTC", "systemDefaultZone").contains(call.getName())));
 
     @ArchTest
     static final ArchRule current_time_uses_injected_clock = noClasses()
@@ -34,7 +36,7 @@ class ModuleArchitectureTest {
                             && call.getTargetOwner().getPackageName().equals("java.time")
                             && !(call.getTarget().getRawParameterTypes().size() == 1
                                     && call.getTarget().getRawParameterTypes().get(0)
-                                            .isEquivalentTo(java.time.Clock.class)))
+                                            .isEquivalentTo(Clock.class)))
                             || (call.getTargetOwner().isEquivalentTo(System.class)
                                     && call.getName().equals("currentTimeMillis"))));
 
@@ -52,7 +54,7 @@ class ModuleArchitectureTest {
     @ArchTest
     static final ArchRule conversation_stream_has_no_manual_subscription = noClasses()
             .that().resideInAPackage("com.zdmj.conversationService..")
-            .should().callMethodWhere(com.tngtech.archunit.base.DescribedPredicate.describe("手工订阅 Reactor 流",
+            .should().callMethodWhere(DescribedPredicate.describe("手工订阅 Reactor 流",
                     call -> call.getTargetOwner().getPackageName().startsWith("reactor.")
                             && (call.getName().equals("subscribe") || call.getName().equals("subscribeWith"))));
 
@@ -171,7 +173,7 @@ class ModuleArchitectureTest {
             .as("模块之间不存在循环依赖");
 
     @ArchTest
-    static void public_interfaces_hide_internal_types(com.tngtech.archunit.core.domain.JavaClasses classes) {
+    static void public_interfaces_hide_internal_types(JavaClasses classes) {
         for (String module : MODULES) {
             publicInterfaceRule(module).check(classes);
         }

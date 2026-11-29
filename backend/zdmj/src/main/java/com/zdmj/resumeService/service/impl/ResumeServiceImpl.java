@@ -1,13 +1,5 @@
 package com.zdmj.resumeService.service.impl;
 
-import com.zdmj.resumeService.dto.ResumeImportSkillItem;
-import com.zdmj.resumeService.dto.ResumeImportProjectItem;
-import com.zdmj.resumeService.dto.ResumeImportEducationItem;
-import com.zdmj.resumeService.dto.ResumeImportCareerItem;
-import com.zdmj.resumeService.dto.ResumeImportAwardItem;
-import java.io.InputStream;
-import java.io.IOException;
-import org.springframework.web.multipart.MultipartFile;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zdmj.aiService.api.ModelGateway;
@@ -17,29 +9,38 @@ import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.common.util.PdfParserUtil;
 import com.zdmj.resumeService.dto.*;
+import com.zdmj.resumeService.dto.ResumeImportAwardItem;
+import com.zdmj.resumeService.dto.ResumeImportCareerItem;
+import com.zdmj.resumeService.dto.ResumeImportEducationItem;
+import com.zdmj.resumeService.dto.ResumeImportProjectItem;
+import com.zdmj.resumeService.dto.ResumeImportSkillItem;
+import com.zdmj.resumeService.mapper.ResumeContentRow;
+import com.zdmj.resumeService.mapper.ResumeMapper;
 import com.zdmj.resumeService.service.AwardService;
 import com.zdmj.resumeService.service.CareerService;
 import com.zdmj.resumeService.service.EducationService;
 import com.zdmj.resumeService.service.ProjectExperienceService;
-import com.zdmj.resumeService.mapper.ResumeContentRow;
-import com.zdmj.resumeService.mapper.ResumeMapper;
+import com.zdmj.resumeService.service.ResumeSectionValidator;
+import com.zdmj.resumeService.service.ResumeService;
 import com.zdmj.resumeService.service.SkillService;
 import com.zdmj.userAuthService.api.AccountProfileUpdate;
 import com.zdmj.userAuthService.api.AccountProfileUpdater;
-import com.zdmj.resumeService.service.ResumeService;
-import com.zdmj.resumeService.service.ResumeSectionValidator;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-import org.springframework.util.StringUtils;
+import java.io.IOException;
+import java.io.InputStream;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.regex.Pattern;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
+import org.springframework.web.multipart.MultipartFile;
 
 /**
  * 简历服务实现类
@@ -210,7 +211,7 @@ public class ResumeServiceImpl implements ResumeService {
      */
     @Override
     public ResumeImportParseResponse parseImport(CurrentActor actor, ResumeImportParseRequest request) {
-        java.util.Objects.requireNonNull(actor, "actor 不能为空");
+        Objects.requireNonNull(actor, "actor 不能为空");
         log.info("开始识别简历结构化字段");
 
         String sourceText = PdfParserUtil.normalizeExtractedText(resolveImportSourceText(request));
@@ -244,7 +245,7 @@ public class ResumeServiceImpl implements ResumeService {
      */
     @Override
     public ResumeImportParseResponse parseImport(CurrentActor actor, MultipartFile file) {
-        java.util.Objects.requireNonNull(actor, "actor 不能为空");
+        Objects.requireNonNull(actor, "actor 不能为空");
         if (file == null || file.isEmpty()) {
             throw new BusinessException(ErrorCode.FILE_EMPTY);
         }

@@ -3,12 +3,12 @@ package com.zdmj.resumeService.dto;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.zdmj.common.model.CreateGroup;
 import com.zdmj.common.model.UpdateGroup;
-
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
-
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -51,8 +51,8 @@ public record ProjectExperienceRequest(
     /** 复制集合结构，保留既有空值和元素语义。 */
     public ProjectExperienceRequest {
         techStack = techStack == null ? null
-                : java.util.Collections.unmodifiableList(new java.util.ArrayList<>(techStack));
+                : Collections.unmodifiableList(new ArrayList<>(techStack));
         highlights = highlights == null ? null
-                : java.util.Collections.unmodifiableList(new java.util.ArrayList<>(highlights));
+                : Collections.unmodifiableList(new ArrayList<>(highlights));
     }
 }

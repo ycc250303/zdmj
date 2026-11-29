@@ -1,7 +1,34 @@
 package com.zdmj.aiService.service.impl;
 
-import com.zdmj.aiService.api.ModelMessageRole;
 import com.zdmj.aiService.api.ModelHistoryMessage;
+import com.zdmj.aiService.api.ModelMessageRole;
+import com.zdmj.aiService.api.ModelRequest;
+import com.zdmj.aiService.dto.ResolvedModelConfiguration;
+import com.zdmj.aiService.enums.ModelCode;
+import com.zdmj.aiService.support.ModelClientFactory;
+import com.zdmj.aiService.support.UserModelConfigurationReader;
+import com.zdmj.common.context.CurrentActor;
+import com.zdmj.common.exception.BusinessException;
+import com.zdmj.common.exception.ErrorCode;
+import com.zdmj.common.prompt.PromptLoader;
+import java.time.Duration;
+import java.util.List;
+import java.util.Optional;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.Mockito;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.MessageType;
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.chat.prompt.Prompt;
+import reactor.core.publisher.Flux;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
@@ -9,30 +36,6 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
-import java.time.Duration;
-import java.util.List;
-import java.util.Optional;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.ArgumentCaptor;
-import org.mockito.Mock;
-import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.ai.chat.messages.AssistantMessage;
-import org.springframework.ai.chat.messages.Message;
-import org.springframework.ai.chat.model.ChatModel;
-import org.springframework.ai.chat.model.ChatResponse;
-import org.springframework.ai.chat.model.Generation;
-import org.springframework.ai.chat.prompt.Prompt;
-import com.zdmj.aiService.api.ModelRequest;
-import com.zdmj.aiService.enums.ModelCode;
-import com.zdmj.aiService.support.ModelClientFactory;
-import com.zdmj.aiService.dto.ResolvedModelConfiguration;
-import com.zdmj.aiService.support.UserModelConfigurationReader;
-import com.zdmj.common.context.CurrentActor;
-import com.zdmj.common.exception.BusinessException;
-import com.zdmj.common.exception.ErrorCode;
-import com.zdmj.common.prompt.PromptLoader;
-import reactor.core.publisher.Flux;
 
 /**
  * 用户未保存模型配置时，对话与结构化调用立即返回 2010，不构建供应商客户端。
@@ -94,7 +97,7 @@ class ModelGatewayImplTest {
                 ModelCode.QWEN_PLUS, "updated-key");
         when(configurationReader.find(actor)).thenReturn(Optional.of(first), Optional.of(updated),
                 Optional.of(updated), Optional.empty());
-        var model = org.mockito.Mockito.mock(ChatModel.class);
+        var model = Mockito.mock(ChatModel.class);
         var reply = new ChatResponse(List.of(
                 new Generation(
                         new AssistantMessage("reply"))));
@@ -113,11 +116,11 @@ class ModelGatewayImplTest {
         assertEquals("reply", gateway.stream(actor, new ModelRequest("second", null, null))
                 .collectList().block(Duration.ofSeconds(5)).getFirst());
         var streams = ArgumentCaptor.forClass(Prompt.class);
-        verify(model, org.mockito.Mockito.times(2)).stream(streams.capture());
+        verify(model, Mockito.times(2)).stream(streams.capture());
         assertEquals(List.of("previous", "partial", "first"), streams.getAllValues().getFirst().getInstructions()
-                .stream().filter(m -> m.getMessageType() != org.springframework.ai.chat.messages.MessageType.SYSTEM)
+                .stream().filter(m -> m.getMessageType() != MessageType.SYSTEM)
                 .map(Message::getText).toList());
-        org.junit.jupiter.api.Assertions.assertTrue(streams.getAllValues().getFirst().getSystemMessage()
+        Assertions.assertTrue(streams.getAllValues().getFirst().getSystemMessage()
                 .getText().contains("历史回复生成失败"));
         assertEquals(List.of("second"), streams.getAllValues().getLast().getInstructions().stream()
                 .map(Message::getText).toList());
@@ -126,7 +129,7 @@ class ModelGatewayImplTest {
         assertEquals(List.of("plain"), prompt.getValue().getInstructions().stream()
                 .map(Message::getText).toList());
         verify(clients).buildUserModel(first.model(), first.apiKey());
-        verify(clients, org.mockito.Mockito.times(2)).buildUserModel(updated.model(), updated.apiKey());
+        verify(clients, Mockito.times(2)).buildUserModel(updated.model(), updated.apiKey());
         assertEquals(ErrorCode.USER_LLM_NOT_CONFIGURED, assertThrows(BusinessException.class,
                 () -> gateway.generate(actor, new ModelRequest("deleted", null, null))).getErrorCode());
     }

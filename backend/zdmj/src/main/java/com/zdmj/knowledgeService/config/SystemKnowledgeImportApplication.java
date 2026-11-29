@@ -31,6 +31,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.FilterType;
 import org.springframework.context.annotation.Import;
+import org.springframework.core.env.MapPropertySource;
 
 /**
  * 系统知识库一次性导入主类，由同一后端JAR的PropertiesLauncher启动。
@@ -69,7 +70,7 @@ public class SystemKnowledgeImportApplication {
         application.setLogStartupInfo(false);
         application.setDefaultProperties(Map.of("spring.main.banner-mode", "off"));
         application.addInitializers(context -> context.getEnvironment().getPropertySources().addFirst(
-                new org.springframework.core.env.MapPropertySource("system-knowledge-import", Map.of(
+                new MapPropertySource("system-knowledge-import", Map.of(
                         "mybatis-plus.mapper-locations", "classpath:mapper/knowledgeService/*.xml",
                         "mybatis-plus.configuration.log-impl", "org.apache.ibatis.logging.nologging.NoLoggingImpl"))));
         return application;

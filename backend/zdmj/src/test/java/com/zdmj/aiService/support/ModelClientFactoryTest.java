@@ -1,5 +1,7 @@
 package com.zdmj.aiService.support;
 
+import io.netty.handler.timeout.ReadTimeoutException;
+
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -94,7 +96,7 @@ class ModelClientFactoryTest {
             var client = localClient(server.port(), 500);
             assertThatThrownBy(() -> client.stream(new Prompt("hi"))
                     .doOnNext(response -> received.set(true)).blockLast(Duration.ofSeconds(5)))
-                    .hasRootCauseInstanceOf(io.netty.handler.timeout.ReadTimeoutException.class);
+                    .hasRootCauseInstanceOf(ReadTimeoutException.class);
             assertEquals(sendFirstChunk, received.get());
             assertTrue(closed.await(5, TimeUnit.SECONDS));
         } finally {

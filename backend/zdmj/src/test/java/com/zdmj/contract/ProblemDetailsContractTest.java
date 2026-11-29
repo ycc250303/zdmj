@@ -1,5 +1,20 @@
 package com.zdmj.contract;
 
+import com.zdmj.common.config.WebMvcConfig;
+import com.zdmj.common.exception.ErrorCode;
+import com.zdmj.common.exception.GlobalExceptionHandler;
+import com.zdmj.common.exception.ProblemDetailSupport;
+import com.zdmj.contract.support.ContractProbeController;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.servlet.MockMvc;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -8,21 +23,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
-
-import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.context.annotation.Import;
-import org.springframework.http.MediaType;
-import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.web.servlet.MockMvc;
-
-import com.zdmj.common.config.WebMvcConfig;
-import com.zdmj.common.exception.ErrorCode;
-import com.zdmj.common.exception.GlobalExceptionHandler;
-import com.zdmj.common.exception.ProblemDetailSupport;
-import com.zdmj.contract.support.ContractProbeController;
 
 @WebMvcTest(controllers = ContractProbeController.class, useDefaultFilters = false)
 @Import({ContractProbeController.class, GlobalExceptionHandler.class, WebMvcConfig.class})
@@ -35,8 +35,8 @@ class ProblemDetailsContractTest {
     @Autowired
     private MockMvc mockMvc;
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.CsvSource({
+    @ParameterizedTest
+    @CsvSource({
             "USER_NOT_LOGIN,401,1002", "NO_PERMISSION,403,1003",
             "CONVERSATION_CONFIG_LOCKED,409,9006", "CONVERSATION_GENERATING,409,9007",
             "KNOWLEDGE_DOCUMENT_STATE_CONFLICT,409,8016", "USER_LLM_NOT_CONFIGURED,428,2010",

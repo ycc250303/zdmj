@@ -1,7 +1,6 @@
 package com.zdmj.common.security;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import io.jsonwebtoken.security.WeakKeyException;
 
 import com.zdmj.common.config.TimeConfiguration;
 import com.zdmj.testsupport.MutableClock;
@@ -12,11 +11,14 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Date;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class JwtTokenServiceTest {
 
@@ -82,7 +84,7 @@ class JwtTokenServiceTest {
         String noExpiration = Jwts.builder().claims(Map.of("userId", 7, "username", "user"))
                 .signWith(key).compact();
         assertThat(jwtTokenService.getClaimsFromToken(noExpiration)).isNull();
-        for (var fields : java.util.List.of(
+        for (var fields : List.of(
                 Map.of("username", "user"), Map.of("userId", 7),
                 Map.of("userId", "7", "username", "user"),
                 Map.of("userId", 7.5, "username", "user"), Map.of("userId", 7, "username", 123))) {
@@ -96,7 +98,7 @@ class JwtTokenServiceTest {
     void 密钥或应用时钟无效_构造立即失败() {
         assertThatThrownBy(() -> new JwtTokenService(" ", clock)).isInstanceOf(IllegalStateException.class);
         assertThatThrownBy(() -> new JwtTokenService("short", clock))
-                .isInstanceOf(io.jsonwebtoken.security.WeakKeyException.class);
+                .isInstanceOf(WeakKeyException.class);
         assertThatThrownBy(() -> new JwtTokenService(TEST_JWT_SECRET, null)).isInstanceOf(NullPointerException.class);
     }
 }

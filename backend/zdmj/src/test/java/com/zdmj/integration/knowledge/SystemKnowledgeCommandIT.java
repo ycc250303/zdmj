@@ -1,6 +1,5 @@
 package com.zdmj.integration.knowledge;
 
-import static org.assertj.core.api.Assertions.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import com.zdmj.knowledgeService.config.SystemKnowledgeImportApplication;
@@ -8,21 +7,30 @@ import com.zdmj.knowledgeService.dto.SystemKnowledgeImportRequest;
 import com.zdmj.knowledgeService.service.SystemKnowledgeImportService;
 import com.zdmj.testsupport.*;
 import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.apache.ibatis.session.SqlSessionFactory;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationContext;
+import org.springframework.data.redis.connection.RedisConnectionFactory;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.web.context.WebApplicationContext;
+import static org.assertj.core.api.Assertions.*;
 
 /** 验证独立上下文与可执行JAR，只访问隔离数据库和本地嵌入替身。 */
 class SystemKnowledgeCommandIT extends IntegrationTestBase {
     @TempDir Path root;
     @Autowired ApplicationContext web;
-    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
+    @Autowired JdbcTemplate jdbc;
     private final ObjectMapper json = new ObjectMapper();
     @Autowired SystemKnowledgeCommandIT(DatabaseCleaner cleaner) { super(cleaner); }
 
@@ -61,13 +69,13 @@ class SystemKnowledgeCommandIT extends IntegrationTestBase {
                     "--knowledge.system-import.root=" + root.toRealPath(),
                     "--mybatis-plus.configuration.log-impl=org.apache.ibatis.logging.nologging.NoLoggingImpl")) {
                 assertThat(context).isNotInstanceOf(WebApplicationContext.class);
-                assertThat(context.getBean(org.apache.ibatis.session.SqlSessionFactory.class).getConfiguration().getMapperRegistry().getMappers())
+                assertThat(context.getBean(SqlSessionFactory.class).getConfiguration().getMapperRegistry().getMappers())
                         .allMatch(type -> type.getPackageName().equals("com.zdmj.knowledgeService.mapper"));
                 assertThat(context.getBeanDefinitionNames()).noneMatch(name -> name.contains("SecurityFilter") || name.contains("redisTemplate")
                         || name.contains("mailSender") || name.contains("knowledgeDocumentServiceImpl") || name.contains("messageServiceImpl"));
-                assertThat(context.getBeansOfType(org.springframework.security.web.SecurityFilterChain.class)).isEmpty();
-                assertThat(context.getBeansOfType(org.springframework.data.redis.connection.RedisConnectionFactory.class)).isEmpty();
-                assertThat(context.getBeansOfType(org.springframework.mail.javamail.JavaMailSender.class)).isEmpty();
+                assertThat(context.getBeansOfType(SecurityFilterChain.class)).isEmpty();
+                assertThat(context.getBeansOfType(RedisConnectionFactory.class)).isEmpty();
+                assertThat(context.getBeansOfType(JavaMailSender.class)).isEmpty();
                 assertThat(context.getBean(SystemKnowledgeImportService.class)).isNotNull();
             }
             assertThat(calls).hasValue(0);
@@ -117,7 +125,7 @@ class SystemKnowledgeCommandIT extends IntegrationTestBase {
         String run = "20261127T000000Z-012345abcdef", repo = "https://github.com/Snailclimb/JavaGuide";
         String text = "# Java\n并发与数据库知识资料", commit = "a".repeat(40);
         Path version = root.resolve("versions").resolve(run); Files.createDirectories(version.resolve("docs/java"));
-        byte[] bytes = text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
         Files.write(version.resolve("docs/java/test.md"), bytes);
         byte[] manifest = json.writeValueAsBytes(Map.of("source_commit", commit, "repository", repo, "rules_hash", "b".repeat(64),
                 "cleaner_hash", "c".repeat(64), "hash_algorithm", "SHA-256", "documents", List.of(Map.of("source_path", "docs/java/test.md",
@@ -128,7 +136,7 @@ class SystemKnowledgeCommandIT extends IntegrationTestBase {
         Files.createSymbolicLink(root.resolve("current"), Path.of("versions", run));
         return new SystemKnowledgeImportRequest(run, hash(manifest));
     }
-    private static String hash(byte[] bytes) throws java.security.NoSuchAlgorithmException {
-        return HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes));
+    private static String hash(byte[] bytes) throws NoSuchAlgorithmException {
+        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
     }
 }

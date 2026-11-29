@@ -1,9 +1,63 @@
 package com.zdmj.conversationService.service.impl;
 
-import com.zdmj.conversationService.dto.ConversationDeletedEvent;
-import java.time.LocalDateTime;
-import com.zdmj.common.context.CurrentActor;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+
+import reactor.core.publisher.BaseSubscriber;
+import reactor.core.scheduler.Schedulers;
+
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.zdmj.aiService.api.ModelRequest;
+import com.zdmj.common.context.CurrentActor;
+import com.zdmj.common.exception.BusinessException;
+import com.zdmj.common.exception.ErrorCode;
+import com.zdmj.common.model.PageDTO;
+import com.zdmj.conversationService.dto.ChatStreamRequest;
+import com.zdmj.conversationService.dto.ConversationDeletedEvent;
+import com.zdmj.conversationService.dto.MessageResponse;
+import com.zdmj.conversationService.entity.Conversation;
+import com.zdmj.conversationService.entity.Message;
+import com.zdmj.conversationService.enums.MessageGenerationStatusEnum;
+import com.zdmj.conversationService.mapper.ConversationMapper;
+import com.zdmj.conversationService.mapper.MessageMapper;
+import com.zdmj.knowledgeService.api.KnowledgeRagService;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Stream;
+import org.assertj.core.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.mockito.ArgumentMatchers;
+import org.mockito.Mock;
+import org.mockito.Mockito;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.reactivestreams.Subscription;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.codec.ServerSentEvent;
+import org.springframework.transaction.support.SimpleTransactionStatus;
+import org.springframework.transaction.support.TransactionCallback;
+import org.springframework.transaction.support.TransactionTemplate;
+import reactor.core.Disposable;
+import reactor.core.publisher.Flux;
+import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -21,41 +75,6 @@ import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
-import java.util.List;
-import java.util.Map;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.stream.Stream;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.Arguments;
-import org.junit.jupiter.params.provider.MethodSource;
-import org.mockito.Mock;
-import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.http.codec.ServerSentEvent;
-import org.springframework.transaction.support.SimpleTransactionStatus;
-import org.springframework.transaction.support.TransactionCallback;
-import org.springframework.transaction.support.TransactionTemplate;
-import static org.awaitility.Awaitility.await;
-import java.time.Duration;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
-import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
-import com.zdmj.common.exception.BusinessException;
-import com.zdmj.common.exception.ErrorCode;
-import com.zdmj.common.model.PageDTO;
-import com.zdmj.conversationService.dto.ChatStreamRequest;
-import com.zdmj.conversationService.dto.MessageResponse;
-import com.zdmj.conversationService.entity.Conversation;
-import com.zdmj.conversationService.entity.Message;
-import com.zdmj.conversationService.enums.MessageGenerationStatusEnum;
-import com.zdmj.conversationService.mapper.ConversationMapper;
-import com.zdmj.conversationService.mapper.MessageMapper;
-import com.zdmj.knowledgeService.api.KnowledgeRagService;
-import reactor.core.Disposable;
-import reactor.core.publisher.Flux;
 
 @ExtendWith(MockitoExtension.class)
 class MessageServiceImplTest {
@@ -94,7 +113,7 @@ class MessageServiceImplTest {
                 conversationService,
                 conversationMapper,
                 knowledgeRagService,
-                transactionTemplate, java.time.Clock.system(java.time.ZoneId.of("Asia/Shanghai")));
+                transactionTemplate, Clock.system(ZoneId.of("Asia/Shanghai")));
         lenient().doReturn(2).when(conversationMapper).incrementMessageCountAndGet(anyLong(), anyLong(), anyInt(), any(LocalDateTime.class));
         lenient().doReturn(1).when(conversationMapper).updateTitleByIdAndUserId(anyLong(), anyLong(), anyString(), any(LocalDateTime.class));
     }
@@ -151,7 +170,7 @@ class MessageServiceImplTest {
     @Test
     void createStream_withoutSubscription_shouldNotReadWriteOrStartAnswer() {
         messageService.createStream(actor, new ChatStreamRequest(500L, "问题"));
-        org.mockito.Mockito.verifyNoInteractions(conversationService, conversationMapper, messageMapper,
+        Mockito.verifyNoInteractions(conversationService, conversationMapper, messageMapper,
                 knowledgeRagService, transactionTemplate);
     }
 
@@ -159,15 +178,15 @@ class MessageServiceImplTest {
     void createStream_downstreamDemand_shouldControlModelConsumption() throws Exception {
         var request = prepareStream(501L);
         var produced = new AtomicInteger();
-        var requested = new java.util.concurrent.atomic.AtomicLong();
+        var requested = new AtomicLong();
         var started = new CountDownLatch(1);
         var received = new CountDownLatch(1);
         doReturn(Flux.range(1, 3).map(Object::toString).doOnNext(value -> produced.incrementAndGet())
                 .doOnSubscribe(ignored -> started.countDown()).doOnRequest(requested::addAndGet))
                 .when(knowledgeRagService).streamAnswer(eq(actor), eq(501L), any(), isNull(), eq(false));
-        var subscriber = new reactor.core.publisher.BaseSubscriber<ServerSentEvent<String>>() {
+        var subscriber = new BaseSubscriber<ServerSentEvent<String>>() {
             @Override
-            protected void hookOnSubscribe(org.reactivestreams.Subscription subscription) { }
+            protected void hookOnSubscribe(Subscription subscription) { }
             @Override
             protected void hookOnNext(ServerSentEvent<String> event) { received.countDown(); }
         };
@@ -177,7 +196,7 @@ class MessageServiceImplTest {
             assertEquals(0, produced.get());
             assertEquals(0, requested.get());
             subscriber.request(1);
-            assertTrue(received.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            assertTrue(received.await(5, TimeUnit.SECONDS));
             assertEquals(1, produced.get());
             assertEquals(1, requested.get());
         } finally {
@@ -200,10 +219,10 @@ class MessageServiceImplTest {
         doReturn(Flux.defer(() -> {
             assertFalse(Thread.currentThread() == caller);
             return Flux.just("he", "llo");
-        }).subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic())).when(knowledgeRagService)
+        }).subscribeOn(Schedulers.boundedElastic())).when(knowledgeRagService)
                 .streamAnswer(same(actor), eq(302L), eq(new ModelRequest(message, null, null)), isNull(), eq(false));
         AtomicInteger insertTimes = new AtomicInteger(0);
-        org.mockito.Mockito.doAnswer(invocation -> {
+        Mockito.doAnswer(invocation -> {
             Message m = invocation.getArgument(0);
             m.setId((long) insertTimes.incrementAndGet());
             return 1;
@@ -238,7 +257,7 @@ class MessageServiceImplTest {
         conversation.setMessageCount(2);
         doReturn(conversation).when(conversationService).requireOwned(actor, 303L);
         AtomicInteger insertTimes = new AtomicInteger(0);
-        org.mockito.Mockito.doAnswer(invocation -> {
+        Mockito.doAnswer(invocation -> {
             Message m = invocation.getArgument(0);
             m.setId(1L);
             return insertTimes.incrementAndGet() == 1 ? 1 : 0;
@@ -260,7 +279,7 @@ class MessageServiceImplTest {
         conversation.setId(304L);
         conversation.setMessageCount(1);
         doReturn(conversation).when(conversationService).requireOwned(actor, 304L);
-        org.mockito.Mockito.doAnswer(invocation -> {
+        Mockito.doAnswer(invocation -> {
             Message m = invocation.getArgument(0);
             m.setId(m.getRole() == 2 ? 901L : 1L);
             return 1;
@@ -281,7 +300,7 @@ class MessageServiceImplTest {
         conversation.setId(305L);
         conversation.setMessageCount(1);
         doReturn(conversation).when(conversationService).requireOwned(actor, 305L);
-        org.mockito.Mockito.doAnswer(invocation -> {
+        Mockito.doAnswer(invocation -> {
             Message m = invocation.getArgument(0);
             m.setId(m.getRole() == 2 ? 902L : 1L);
             return 1;
@@ -319,7 +338,7 @@ class MessageServiceImplTest {
         doReturn(conversation).when(conversationService).requireOwned(actor, 306L);
         doReturn(conversation).when(conversationMapper).selectOwnedForUpdate(306L, 1L);
         doReturn(4).when(conversationMapper).incrementMessageCountAndGet(eq(306L), anyLong(), eq(2), any(LocalDateTime.class));
-        org.mockito.Mockito.doAnswer(invocation -> {
+        Mockito.doAnswer(invocation -> {
             Message m = invocation.getArgument(0);
             m.setId(m.getRole() == 2 ? 903L : 1L);
             return 1;
@@ -340,13 +359,13 @@ class MessageServiceImplTest {
         conversation.setId(307L);
         conversation.setMessageCount(1);
         doReturn(conversation).when(conversationService).requireOwned(actor, 307L);
-        org.mockito.Mockito.doAnswer(invocation -> {
+        Mockito.doAnswer(invocation -> {
             Message message = invocation.getArgument(0);
             message.setId(message.getRole() == 2 ? 904L : 1L);
             return 1;
         }).when(messageMapper).insert(any(Message.class));
         doReturn(1).when(messageMapper).finishAssistant(anyLong(), anyLong(), anyLong(), anyString(), anyInt());
-        java.util.concurrent.atomic.AtomicBoolean upstreamCancelled = new java.util.concurrent.atomic.AtomicBoolean(false);
+        AtomicBoolean upstreamCancelled = new AtomicBoolean(false);
         doReturn(Flux.concat(Flux.just("部分"), Flux.never()).doOnCancel(() -> upstreamCancelled.set(true)))
                 .when(knowledgeRagService)
                 .streamAnswer(eq(new CurrentActor(1L)), eq(307L), eq(new ModelRequest("wait", null, null)), isNull(), eq(false));
@@ -381,7 +400,7 @@ class MessageServiceImplTest {
         var error = assertThrows(IllegalStateException.class,
                 () -> messageService.createStream(actor, request).collectList().block());
         assertEquals("数据库异常", error.getMessage());
-        assertTrue(java.util.Arrays.stream(error.getSuppressed()).anyMatch(e -> "模型异常".equals(e.getMessage())));
+        assertTrue(Arrays.stream(error.getSuppressed()).anyMatch(e -> "模型异常".equals(e.getMessage())));
     }
 
     @Test
@@ -389,7 +408,7 @@ class MessageServiceImplTest {
         var request = prepareStream(403L);
         doReturn(1).when(messageMapper).insert(any(Message.class));
         assertThrows(IllegalStateException.class, () -> messageService.createStream(actor, request).collectList().block(Duration.ofSeconds(5)));
-        verify(knowledgeRagService, never()).streamAnswer(any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean());
+        verify(knowledgeRagService, never()).streamAnswer(any(), any(), any(), any(), ArgumentMatchers.anyBoolean());
     }
 
     @ParameterizedTest
@@ -398,7 +417,7 @@ class MessageServiceImplTest {
             MessageGenerationStatusEnum state, String failureStage) throws Exception {
         var request = prepareStream(404L);
         var answer = new AtomicReference<Message>();
-        org.mockito.Mockito.doAnswer(invocation -> {
+        Mockito.doAnswer(invocation -> {
             Message message = invocation.getArgument(0);
             message.setId(message.getRole() == 2 ? 905L : 1L);
             if (message.getRole() == 2) answer.set(message);
@@ -417,7 +436,7 @@ class MessageServiceImplTest {
                     .finishAssistant(905L, 1L, 404L, "部分内容", state.getCode());
         }
         AtomicInteger transactions = new AtomicInteger();
-        org.mockito.Mockito.doAnswer(invocation -> {
+        Mockito.doAnswer(invocation -> {
             TransactionCallback<?> callback = invocation.getArgument(0);
             if (transactions.incrementAndGet() == 1) {
                 return callback.doInTransaction(new SimpleTransactionStatus());
@@ -435,9 +454,9 @@ class MessageServiceImplTest {
         };
         doReturn(Flux.just("部分内容").concatWith(tail)).when(knowledgeRagService)
                 .streamAnswer(eq(actor), eq(404L), any(), isNull(), eq(false));
-        var logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(MessageServiceImpl.class);
-        var appender = new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>();
-        appender.list = new java.util.concurrent.CopyOnWriteArrayList<>();
+        var logger = (Logger) LoggerFactory.getLogger(MessageServiceImpl.class);
+        var appender = new ListAppender<ILoggingEvent>();
+        appender.list = new CopyOnWriteArrayList<>();
         appender.start();
         logger.addAppender(appender);
         try {
@@ -470,18 +489,18 @@ class MessageServiceImplTest {
     }
 
     @ParameterizedTest
-    @org.junit.jupiter.params.provider.EnumSource(value = MessageGenerationStatusEnum.class,
+    @EnumSource(value = MessageGenerationStatusEnum.class,
             names = {"COMPLETED", "FAILED", "CANCELLED"})
     void createStream_terminalSave_shouldUpdateMemoryOnlyAfterCommit(MessageGenerationStatusEnum state) throws Exception {
         var request = prepareStream(405L);
         var answer = new AtomicReference<Message>();
-        org.mockito.Mockito.doAnswer(invocation -> {
+        Mockito.doAnswer(invocation -> {
             Message message = invocation.getArgument(0);
             message.setId(message.getRole() == 2 ? 906L : 1L);
             if (message.getRole() == 2) answer.set(message);
             return 1;
         }).when(messageMapper).insert(any(Message.class));
-        org.mockito.Mockito.doAnswer(invocation -> {
+        Mockito.doAnswer(invocation -> {
             TransactionCallback<?> callback = invocation.getArgument(0);
             Object result = callback.doInTransaction(new SimpleTransactionStatus());
             assertEquals(1, answer.get().getGenerationStatus());
@@ -507,7 +526,7 @@ class MessageServiceImplTest {
     }
 
     @ParameterizedTest
-    @org.junit.jupiter.params.provider.EnumSource(value = MessageGenerationStatusEnum.class,
+    @EnumSource(value = MessageGenerationStatusEnum.class,
             names = {"COMPLETED", "FAILED"})
     void createStream_cancelDuringTerminalSave_shouldFinishChosenStateWithoutInterruptingTransaction(
             MessageGenerationStatusEnum state) throws Exception {
@@ -515,14 +534,14 @@ class MessageServiceImplTest {
         var saving = new CountDownLatch(1);
         var release = new CountDownLatch(1);
         var saved = new AtomicReference<Message>();
-        org.mockito.Mockito.doAnswer(invocation -> {
+        Mockito.doAnswer(invocation -> {
             Message message = invocation.getArgument(0);
             message.setId(message.getRole() == 2 ? 907L : 1L);
             if (message.getRole() == 2) saved.set(message);
             return 1;
         }).when(messageMapper).insert(any(Message.class));
         var transactions = new AtomicInteger();
-        org.mockito.Mockito.doAnswer(invocation -> {
+        Mockito.doAnswer(invocation -> {
             TransactionCallback<?> callback = invocation.getArgument(0);
             Object result = callback.doInTransaction(new SimpleTransactionStatus());
             if (transactions.incrementAndGet() == 2) {
@@ -556,7 +575,7 @@ class MessageServiceImplTest {
         doThrow(new BusinessException(ErrorCode.NO_PERMISSION))
                 .when(conversationService).requireOwned(otherActor, 502L);
         var received = new CountDownLatch(1);
-        var cancelled = new java.util.concurrent.atomic.AtomicBoolean();
+        var cancelled = new AtomicBoolean();
         doReturn(Flux.just("内容").concatWith(Flux.never()).doOnCancel(() -> cancelled.set(true)))
                 .when(knowledgeRagService).streamAnswer(eq(actor), eq(502L), any(), isNull(), eq(false));
         var completed = messageService.createStream(actor, request).doOnNext(event -> received.countDown())
@@ -588,7 +607,7 @@ class MessageServiceImplTest {
         var release = new CountDownLatch(1);
         var received = new CountDownLatch(1);
         var transactions = new AtomicInteger();
-        org.mockito.Mockito.doAnswer(invocation -> {
+        Mockito.doAnswer(invocation -> {
             TransactionCallback<?> callback = invocation.getArgument(0);
             Object result = callback.doInTransaction(new SimpleTransactionStatus());
             if (transactions.incrementAndGet() == 2) {
@@ -627,15 +646,15 @@ class MessageServiceImplTest {
         doReturn(conversation, (Object) null).when(conversationMapper).selectOwnedForUpdate(504L, 1L);
         doReturn(Flux.just("回复")).when(knowledgeRagService)
                 .streamAnswer(eq(actor), eq(504L), any(), isNull(), eq(false));
-        var logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(MessageServiceImpl.class);
-        var appender = new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>();
-        appender.list = new java.util.concurrent.CopyOnWriteArrayList<>();
+        var logger = (Logger) LoggerFactory.getLogger(MessageServiceImpl.class);
+        var appender = new ListAppender<ILoggingEvent>();
+        appender.list = new CopyOnWriteArrayList<>();
         appender.start();
         logger.addAppender(appender);
         try {
             assertEquals(1, messageService.createStream(actor, request).collectList().block(Duration.ofSeconds(5)).size());
             verify(messageMapper, never()).finishAssistant(anyLong(), anyLong(), anyLong(), anyString(), anyInt());
-            org.assertj.core.api.Assertions.assertThat(appender.list)
+            Assertions.assertThat(appender.list)
                     .anyMatch(event -> event.getFormattedMessage().contains("conversationId=504 reason=DELETED"))
                     .noneMatch(event -> event.getFormattedMessage().contains("会话生成保存完成"));
         } finally {

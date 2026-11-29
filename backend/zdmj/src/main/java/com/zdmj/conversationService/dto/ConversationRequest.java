@@ -2,6 +2,8 @@ package com.zdmj.conversationService.dto;
 
 import java.math.BigInteger;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -16,7 +18,7 @@ public record ConversationRequest(
     /** 复制集合结构，保留既有空值和元素语义。 */
     public ConversationRequest {
         config = config == null ? null
-                : java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(config));
+                : Collections.unmodifiableMap(new LinkedHashMap<>(config));
     }
 
     /**

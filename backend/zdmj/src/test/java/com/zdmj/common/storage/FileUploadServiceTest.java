@@ -1,31 +1,34 @@
 package com.zdmj.common.storage;
 
-import static org.assertj.core.api.Assertions.*;
-import static org.mockito.Mockito.*;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.web.multipart.MultipartFile;
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.Mockito.*;
 
 class FileUploadServiceTest {
     @TempDir Path root;
-    @org.junit.jupiter.api.BeforeEach
+    @BeforeEach
     void canonicalRoot() throws IOException { root = root.toRealPath(); }
     private final CurrentActor actor = new CurrentActor(8L);
 
     @Test
     void 保存原文件并保留下载名称_重复上传生成独立标识_删除幂等() throws Exception {
         var service = new FileUploadService(root.toString());
-        var file = new MockMultipartFile("file", "项目说明.md", "text/markdown", "Java项目".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        var file = new MockMultipartFile("file", "项目说明.md", "text/markdown", "Java项目".getBytes(StandardCharsets.UTF_8));
         var target = service.prepare(actor, file);
         assertThat(target.key()).matches("user-8/[a-f0-9]{32}\\.md");
         assertThat(target.fileName()).isEqualTo("项目说明.md");
@@ -113,7 +116,7 @@ class FileUploadServiceTest {
     @Test
     void 扩展名和内容不符_拒绝发布正式文件() {
         var service = new FileUploadService(root.toString());
-        for (var file : java.util.List.of(
+        for (var file : List.of(
                 new MockMultipartFile("file", "fake.pdf", "application/pdf", "not a pdf".getBytes()),
                 new MockMultipartFile("file", "binary.md", "text/markdown", new byte[]{0, 1, 2}),
                 new MockMultipartFile("file", "invalid.md", "text/markdown", new byte[]{(byte) 0xff}))) {

@@ -1,38 +1,41 @@
 package com.zdmj.userAuthService.service.impl;
 
-import com.zdmj.common.context.CurrentActor;
-import java.time.LocalDateTime;
-import java.util.Arrays;
-import java.util.List;
-
-import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.zdmj.common.config.TimeConfiguration;
+import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.common.security.JwtSessionStore;
 import com.zdmj.common.security.JwtTokenService;
-import com.zdmj.userAuthService.dto.UserResponse;
 import com.zdmj.userAuthService.dto.UserLoginRequest;
 import com.zdmj.userAuthService.dto.UserLoginResponse;
 import com.zdmj.userAuthService.dto.UserRegisterRequest;
 import com.zdmj.userAuthService.dto.UserResetPasswordRequest;
+import com.zdmj.userAuthService.dto.UserResponse;
 import com.zdmj.userAuthService.dto.UserUpdateRequest;
 import com.zdmj.userAuthService.entity.User;
 import com.zdmj.userAuthService.enums.VerificationCodeScene;
+import com.zdmj.userAuthService.mapper.UserMapper;
 import com.zdmj.userAuthService.service.VerificationCodeService;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.util.Arrays;
+import java.util.List;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
+import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -47,9 +50,9 @@ import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
-import static org.mockito.Mockito.times;
 
 @ExtendWith(MockitoExtension.class)
 class UserServiceImplTest {
@@ -57,7 +60,7 @@ class UserServiceImplTest {
     private CurrentActor actor = new CurrentActor(1L);
 
     @Mock
-    private com.zdmj.userAuthService.mapper.UserMapper userMapper;
+    private UserMapper userMapper;
 
     @Mock
     private VerificationCodeService verificationCodeService;
@@ -69,8 +72,8 @@ class UserServiceImplTest {
             "test-jwt-secret-key-for-jwt-token-generation-2024-very-long-secret-key";
     private static final PasswordEncoder PASSWORD_ENCODER = new BCryptPasswordEncoder();
 
-    private final java.time.Clock clock = java.time.Clock.fixed(
-            java.time.Instant.parse("2024-09-01T00:30:00Z"), com.zdmj.common.config.TimeConfiguration.ZONE_ID);
+    private final Clock clock = Clock.fixed(
+            Instant.parse("2024-09-01T00:30:00Z"), TimeConfiguration.ZONE_ID);
     private UserLoginServiceImpl userService;
     private static boolean tableInfoInitialized = false;
 
@@ -134,7 +137,7 @@ class UserServiceImplTest {
         BusinessException ex = assertThrows(BusinessException.class, () -> userService.register(dto));
 
         assertEquals(ErrorCode.USER_REGISTER_FAILED.getCode(), ex.getCode());
-        var order = org.mockito.Mockito.inOrder(verificationCodeService, userMapper);
+        var order = Mockito.inOrder(verificationCodeService, userMapper);
         order.verify(verificationCodeService).verifyAndConsume(dto.email(), dto.verificationCode(),
                 VerificationCodeScene.REGISTER);
         order.verify(userMapper).insert(any(User.class));
@@ -334,7 +337,7 @@ class UserServiceImplTest {
         BusinessException ex = assertThrows(BusinessException.class, () -> userService.resetPassword(dto));
 
         assertEquals(ErrorCode.PASSWORD_CHANGE_FAILED.getCode(), ex.getCode());
-        var order = org.mockito.Mockito.inOrder(verificationCodeService, userMapper);
+        var order = Mockito.inOrder(verificationCodeService, userMapper);
         order.verify(verificationCodeService).verifyAndConsume(dto.email(), dto.verificationCode(),
                 VerificationCodeScene.RESET_PASSWORD);
         order.verify(userMapper).update(any(LambdaUpdateWrapper.class));

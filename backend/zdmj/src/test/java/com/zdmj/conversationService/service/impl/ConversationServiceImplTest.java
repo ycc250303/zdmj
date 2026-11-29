@@ -1,36 +1,41 @@
 package com.zdmj.conversationService.service.impl;
 
-import com.zdmj.conversationService.dto.ConversationDeletedEvent;
-import java.time.LocalDateTime;
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
+import com.zdmj.conversationService.dto.ConversationDeletedEvent;
 import com.zdmj.conversationService.dto.ConversationRequest;
 import com.zdmj.conversationService.dto.ConversationResponse;
 import com.zdmj.conversationService.entity.Conversation;
 import com.zdmj.conversationService.mapper.ConversationMapper;
 import com.zdmj.conversationService.mapper.MessageMapper;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.ArgumentCaptor;
-import org.mockito.Mock;
-import org.mockito.junit.jupiter.MockitoExtension;
-import java.math.BigInteger;
 import java.math.BigDecimal;
+import java.math.BigInteger;
+import java.time.Clock;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.Arrays;
-import java.util.stream.Stream;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.Arguments;
-import org.junit.jupiter.params.provider.MethodSource;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.Mockito;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -51,13 +56,13 @@ class ConversationServiceImplTest {
     private MessageMapper messageMapper;
 
     @Mock
-    private org.springframework.context.ApplicationEventPublisher events;
+    private ApplicationEventPublisher events;
 
     private ConversationServiceImpl conversationService;
 
     @BeforeEach
     void setUp() {
-        conversationService = new ConversationServiceImpl(conversationMapper, messageMapper, events, java.time.Clock.system(java.time.ZoneId.of("Asia/Shanghai")));
+        conversationService = new ConversationServiceImpl(conversationMapper, messageMapper, events, Clock.system(ZoneId.of("Asia/Shanghai")));
     }
 
     @Test
@@ -156,13 +161,13 @@ class ConversationServiceImplTest {
         verify(conversationMapper).selectById(13L);
     }
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings = {"标", "😀"})
+    @ParameterizedTest
+    @ValueSource(strings = {"标", "😀"})
     void 手工标题超过容量_返回参数错误并且不访问数据库(String unit) {
         BusinessException failure = assertThrows(BusinessException.class,
                 () -> conversationService.updateTitle(actor, 1L, unit.repeat(256)));
         assertEquals(1001, failure.getCode());
-        org.mockito.Mockito.verifyNoInteractions(conversationMapper);
+        Mockito.verifyNoInteractions(conversationMapper);
     }
 
     @Test
@@ -305,7 +310,7 @@ class ConversationServiceImplTest {
         verify(conversationMapper).updateConfigByIdAndUserId(eq(23L), eq(1L), configCaptor.capture(), any(LocalDateTime.class));
         assertEquals(Map.of("useSystemKnowledge", true, "ragDocumentIds", List.of(1L, 2L)), configCaptor.getValue());
         assertEquals(Map.of("useSystemKnowledge", false), owned.getConfig());
-        var order = org.mockito.Mockito.inOrder(conversationMapper);
+        var order = Mockito.inOrder(conversationMapper);
         order.verify(conversationMapper).selectById(23L);
         order.verify(conversationMapper).selectOwnedForUpdate(23L, 1L);
         order.verify(conversationMapper).updateConfigByIdAndUserId(eq(23L), eq(1L), any(), any(LocalDateTime.class));
@@ -345,7 +350,7 @@ class ConversationServiceImplTest {
     }
 
     @ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(ints = {0, 2})
+    @ValueSource(ints = {0, 2})
     void updateConfig_unexpectedRowsAfterLock_shouldFailImmediately(int rows) {
         Conversation owned = new Conversation();
         owned.setUserId(actor.userId());
@@ -381,8 +386,8 @@ class ConversationServiceImplTest {
         assertEquals(Map.of("useSystemKnowledge", true, "ragDocumentIds", List.of(2L)), owned.getConfig());
     }
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings = {"useSystemKnowledge", "ragDocumentIds"})
+    @ParameterizedTest
+    @ValueSource(strings = {"useSystemKnowledge", "ragDocumentIds"})
     void updateConfig_invalidStoredConfig_shouldFailEvenWhenRequestReplacesValue(String key) {
         Conversation owned = new Conversation();
         owned.setId(23L);

@@ -1,5 +1,7 @@
 package com.zdmj.aiService.dto;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -21,6 +23,6 @@ public record UserLlmConfigResponse(
     /** 复制集合结构，保留既有空值和元素语义。 */
     public UserLlmConfigResponse {
         models = models == null ? null
-                : java.util.Collections.unmodifiableList(new java.util.ArrayList<>(models));
+                : Collections.unmodifiableList(new ArrayList<>(models));
     }
 }

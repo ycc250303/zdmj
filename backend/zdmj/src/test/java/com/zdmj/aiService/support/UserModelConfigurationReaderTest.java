@@ -1,5 +1,19 @@
 package com.zdmj.aiService.support;
 
+import com.zdmj.aiService.dto.ResolvedModelConfiguration;
+import com.zdmj.aiService.entity.UserLlmConfig;
+import com.zdmj.aiService.enums.ModelCode;
+import com.zdmj.aiService.mapper.UserLlmConfigMapper;
+import com.zdmj.common.context.CurrentActor;
+import com.zdmj.common.exception.BusinessException;
+import com.zdmj.common.exception.ErrorCode;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentMatchers;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -8,18 +22,6 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.Mock;
-import org.mockito.junit.jupiter.MockitoExtension;
-import com.zdmj.aiService.dto.ResolvedModelConfiguration;
-import com.zdmj.aiService.entity.UserLlmConfig;
-import com.zdmj.aiService.enums.ModelCode;
-import com.zdmj.aiService.mapper.UserLlmConfigMapper;
-import com.zdmj.common.context.CurrentActor;
-import com.zdmj.common.exception.BusinessException;
-import com.zdmj.common.exception.ErrorCode;
 
 @ExtendWith(MockitoExtension.class)
 class UserModelConfigurationReaderTest {
@@ -51,7 +53,7 @@ class UserModelConfigurationReaderTest {
         when(userLlmConfigMapper.selectById(7L)).thenReturn(null);
 
         assertTrue(reader.find(new CurrentActor(7L)).isEmpty());
-        verify(userApiKeyCipher, never()).decrypt(org.mockito.ArgumentMatchers.any());
+        verify(userApiKeyCipher, never()).decrypt(ArgumentMatchers.any());
     }
 
     @Test
@@ -82,7 +84,7 @@ class UserModelConfigurationReaderTest {
     void find_whenStorageFails_shouldPropagateFailure() {
         IllegalStateException storageFailure = new IllegalStateException("storage unavailable");
         when(userLlmConfigMapper.selectById(7L)).thenThrow(storageFailure);
-        org.junit.jupiter.api.Assertions.assertSame(storageFailure,
+        Assertions.assertSame(storageFailure,
                 assertThrows(IllegalStateException.class, () -> reader.find(new CurrentActor(7L))));
         verifyNoInteractions(userApiKeyCipher);
     }

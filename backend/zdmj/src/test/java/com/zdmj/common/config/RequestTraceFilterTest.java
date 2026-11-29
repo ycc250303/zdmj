@@ -1,19 +1,18 @@
 package com.zdmj.common.config;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
-
+import jakarta.servlet.DispatcherType;
+import jakarta.servlet.RequestDispatcher;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
-
-import jakarta.servlet.DispatcherType;
-import jakarta.servlet.RequestDispatcher;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.slf4j.MDC;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class RequestTraceFilterTest {
 
@@ -111,7 +110,7 @@ class RequestTraceFilterTest {
     void 并发请求_执行期间编号相互隔离_工作线程结束后没有残留() throws Exception {
         var barrier = new CyclicBarrier(2);
         try (var executor = Executors.newFixedThreadPool(2)) {
-            var tasks = java.util.stream.IntStream.range(0, 2)
+            var tasks = IntStream.range(0, 2)
                     .mapToObj(index -> executor.submit(() -> {
                         var response = new MockHttpServletResponse();
                         filter.doFilter(new MockHttpServletRequest("GET", "/concurrent/" + index), response,
