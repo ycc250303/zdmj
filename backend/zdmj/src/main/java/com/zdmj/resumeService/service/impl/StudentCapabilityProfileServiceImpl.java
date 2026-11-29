@@ -29,7 +29,12 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import java.util.List;
 import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.LocalDateTime;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 
 @Slf4j
@@ -55,6 +60,8 @@ public class StudentCapabilityProfileServiceImpl implements StudentCapabilityPro
     private final ObjectMapper objectMapper;
     private final PdfParserUtil pdfParserUtil;
     private final JobRoleDetectionService roleDetectionService;
+    private final TransactionTemplate transactionTemplate;
+    private final Clock clock;
 
     @Override
     public StudentProfileSnapshot findCurrentProfile(CurrentActor actor) {
@@ -99,12 +106,14 @@ public class StudentCapabilityProfileServiceImpl implements StudentCapabilityPro
     }
 
     /**
-     * 生成能力画像
+     * 在首次模型调用前读取预期版本，生成后通过短事务执行 CAS 保存。
      * @param actor 已认证操作者，包含用户编号
      * @param reqDTO 简历生成请求DTO
      * @return 能力画像DTO
+     * @throws BusinessException 画像在分析期间已被其他请求保存，或模型生成失败
      */
     @Override
+    @Transactional(propagation = Propagation.NEVER)
     public StudentCapabilityProfileResponse generateProfile(CurrentActor actor, CapabilityProfileGenerateRequest reqDTO) {
         return generateFromText(actor, resolveSourceText(reqDTO));
     }
@@ -115,9 +124,10 @@ public class StudentCapabilityProfileServiceImpl implements StudentCapabilityPro
      * @param actor 已认证操作者，包含用户编号
      * @param file 非空简历文件
      * @return 生成后的画像
-     * @throws BusinessException 文件为空、无法读取、提取文本为空或生成失败
+     * @throws BusinessException 文件为空、无法读取、提取文本为空、生成失败或画像版本冲突
      */
     @Override
+    @Transactional(propagation = Propagation.NEVER)
     public StudentCapabilityProfileResponse generateProfile(CurrentActor actor, MultipartFile file) {
         if (file == null || file.isEmpty()) {
             throw new BusinessException(ErrorCode.FILE_EMPTY);
@@ -137,13 +147,27 @@ public class StudentCapabilityProfileServiceImpl implements StudentCapabilityPro
         return generateProfile(actor, request);
     }
 
+    /**
+     * 根据纯文本生成学生就业能力画像
+     * @param actor 已认证操作者，包含用户编号
+     * @param sourceText 简历文本
+     * @return 生成后的画像
+     * @throws BusinessException 生成失败
+     */
     private StudentCapabilityProfileResponse generateFromText(CurrentActor actor, String sourceText) {
+        // 1. 获取用户ID
         Long userId = actor.userId();
+        // 2. 查询用户是否已有画像
+        StudentCapabilityProfile existingProfile = profileMapper.selectOne(
+                new LambdaQueryWrapper<StudentCapabilityProfile>()
+                        .eq(StudentCapabilityProfile::getUserId, userId));
 
+        // 3. 识别岗位方向
         JobRoleDetectionResult resumeRole = detect(actor, sourceText);
         JobRole jobRole = resumeRole.role();
         log.info("岗位识别: role={}, confidence={}", jobRole, resumeRole.confidence());
 
+        // 4. 调用大模型生成能力画像
         log.info("开始调用大模型生成能力画像...");
         StudentCapabilityProfileResponse aiResult;
         try {
@@ -164,11 +188,7 @@ public class StudentCapabilityProfileServiceImpl implements StudentCapabilityPro
                     "大模型生成能力画像失败，请稍后重试");
         }
 
-        // 3. 落库保存或更新
-        StudentCapabilityProfile existingProfile = profileMapper.selectOne(
-                new LambdaQueryWrapper<StudentCapabilityProfile>()
-                        .eq(StudentCapabilityProfile::getUserId, userId));
-
+        // 5. 插入数据
         StudentCapabilityProfile newProfile = toEntity(aiResult);
         newProfile.setUserId(userId);
         newProfile.setRoleConfidence(BigDecimal.valueOf(resumeRole.confidence()));
@@ -178,17 +198,37 @@ public class StudentCapabilityProfileServiceImpl implements StudentCapabilityPro
         newProfile.setScoreDetail(toJson(aiResult.getScoreDetail()));
         newProfile.setSuggestions(toJson(aiResult.getSuggestions()));
 
-        if (existingProfile != null) {
-            newProfile.setId(existingProfile.getId());
-            profileMapper.updateById(newProfile);
-        } else {
-            profileMapper.insert(newProfile);
-        }
-
         StudentCapabilityProfileResponse responseDto = toDto(newProfile);
         hydrateDtoFromEntity(newProfile, responseDto);
-        mergeAiTransientFields(aiResult, responseDto);
+        saveProfile(newProfile, existingProfile);
         return responseDto;
+    }
+
+    /**
+     * 完整保存本次结果，包括将可空字段写为 NULL。竞争失败立即终止，写入异常由短事务回滚。
+     *
+     * @param profile 已完成转换的模型结果
+     * @param expected 首次模型调用前读取的画像；为空表示预期尚不存在
+     * @throws BusinessException 预期版本或不存在状态已经变化
+     */
+    private void saveProfile(StudentCapabilityProfile profile, StudentCapabilityProfile expected) {
+        LocalDateTime now = LocalDateTime.now(clock);
+        profile.setUpdatedAt(now);
+        profile.setCreatedAt(expected == null ? now : expected.getCreatedAt());
+        profile.setRevision(expected == null ? 1L : Math.addExact(expected.getRevision(), 1L));
+        if (expected != null) {
+            profile.setId(expected.getId());
+        }
+        transactionTemplate.executeWithoutResult(status -> {
+            int affected = expected == null ? profileMapper.insertIfAbsent(profile)
+                    : profileMapper.replaceIfRevision(profile, expected.getRevision());
+            if (affected == 0) {
+                throw new BusinessException(ErrorCode.CAPABILITY_PROFILE_GENERATION_CONFLICT);
+            }
+            if (affected != 1 || profile.getId() == null) {
+                throw new IllegalStateException("能力画像保存结果异常");
+            }
+        });
     }
 
     private static StudentCapabilityProfileResponse toDto(StudentCapabilityProfile entity) {
@@ -206,6 +246,8 @@ public class StudentCapabilityProfileServiceImpl implements StudentCapabilityPro
         dto.setCommunicationAbility(entity.getCommunicationAbility());
         dto.setPracticalAbility(entity.getPracticalAbility());
         dto.setCompetitivenessScore(entity.getCompetitivenessScore());
+        dto.setStrengths(entity.getStrengths());
+        dto.setSummary(entity.getSummary());
         return dto;
     }
 
@@ -222,6 +264,8 @@ public class StudentCapabilityProfileServiceImpl implements StudentCapabilityPro
         entity.setCommunicationAbility(dto.getCommunicationAbility());
         entity.setPracticalAbility(dto.getPracticalAbility());
         entity.setCompetitivenessScore(dto.getCompetitivenessScore());
+        entity.setStrengths(dto.getStrengths());
+        entity.setSummary(dto.getSummary());
         return entity;
     }
 
@@ -242,17 +286,6 @@ public class StudentCapabilityProfileServiceImpl implements StudentCapabilityPro
             dto.setSuggestions(readJson(entity.getSuggestions(),
                     new TypeReference<List<StudentCapabilitySuggestion>>() {}));
         }
-    }
-
-    /**
-     * strengths/summary 无独立库列时，用本次 LLM 输出补全返回 DTO（仅生成接口保证完整）。
-     */
-    private static void mergeAiTransientFields(StudentCapabilityProfileResponse aiResult, StudentCapabilityProfileResponse out) {
-        if (aiResult == null || out == null) {
-            return;
-        }
-        out.setStrengths(aiResult.getStrengths());
-        out.setSummary(aiResult.getSummary());
     }
 
     /**

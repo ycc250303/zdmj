@@ -211,6 +211,9 @@ CREATE TABLE IF NOT EXISTS student_capability_profiles (
     -- 画像ID
     user_id BIGINT UNIQUE NOT NULL,
     -- 关联用户ID（逻辑外键：users.id）
+    revision BIGINT NOT NULL DEFAULT 1
+        CONSTRAINT ck_student_capability_profiles_revision CHECK (revision > 0),
+    -- 当前记录修改版本，CAS 更新成功后递增
     professional_skills TEXT,
     -- 专业技能
     honors_and_awards TEXT,
@@ -238,6 +241,10 @@ CREATE TABLE IF NOT EXISTS student_capability_profiles (
     -- 分项评分明细（结构化输出）
     suggestions JSONB DEFAULT '[]'::jsonb,
     -- 改进建议（结构化）
+    strengths JSONB,
+    -- 优势亮点字符串数组；NULL表示未记录，空数组表示没有提取到优势
+    summary TEXT,
+    -- 整体能力评价，允许为空
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     -- 创建时间
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -245,6 +252,9 @@ CREATE TABLE IF NOT EXISTS student_capability_profiles (
 );
 CREATE INDEX IF NOT EXISTS idx_student_capability_profiles_target_role
     ON student_capability_profiles(target_role_type);
+COMMENT ON COLUMN student_capability_profiles.revision IS '当前画像修改版本，初始为1，CAS更新成功后递增';
+COMMENT ON COLUMN student_capability_profiles.strengths IS '优势亮点字符串数组，NULL表示未记录，空数组表示没有提取到优势';
+COMMENT ON COLUMN student_capability_profiles.summary IS '整体能力评价，与画像其他生成结果共同保存，允许为空';
 --
 -- ==========================3 岗位模块==========================
 --
@@ -323,6 +333,13 @@ CREATE TABLE IF NOT EXISTS job_student_matches (
     -- 学生用户ID（逻辑外键：users.id）
     job_id BIGINT NOT NULL,
     -- 岗位ID（逻辑外键：jobs.id）
+    revision BIGINT NOT NULL DEFAULT 1
+        CONSTRAINT ck_job_student_matches_revision CHECK (revision > 0),
+    -- 当前记录修改版本，CAS 更新成功后递增
+    input_fingerprint VARCHAR(64)
+        CONSTRAINT ck_job_student_matches_input_fingerprint
+        CHECK (input_fingerprint IS NULL OR input_fingerprint ~ '^[0-9a-f]{64}$'),
+    -- 实际生成输入的 SHA-256 指纹；NULL 表示来源尚未记录
     overall_score INTEGER NOT NULL DEFAULT 0,
     -- 综合匹配度（0~100，按权重加权后）
     basic_score INTEGER NOT NULL DEFAULT 0,
@@ -372,6 +389,8 @@ CREATE INDEX IF NOT EXISTS idx_job_student_matches_job_id
     ON job_student_matches(job_id);
 CREATE INDEX IF NOT EXISTS idx_job_student_matches_role_type
     ON job_student_matches(target_role_type);
+COMMENT ON COLUMN job_student_matches.revision IS '当前匹配修改版本，初始为1，CAS更新成功后递增';
+COMMENT ON COLUMN job_student_matches.input_fingerprint IS '岗位、公司、画像及匹配权重生成输入的SHA-256指纹，64位小写十六进制，NULL表示来源尚未记录';
 
 -- 3.4 职业发展报告表（单表 + JSONB 主存）
 CREATE TABLE IF NOT EXISTS career_development_reports (
@@ -381,6 +400,9 @@ CREATE TABLE IF NOT EXISTS career_development_reports (
     -- 用户ID（逻辑外键：users.id）
     job_id BIGINT NOT NULL,
     -- 岗位ID（逻辑外键：jobs.id）
+    revision BIGINT NOT NULL DEFAULT 1
+        CONSTRAINT ck_career_development_reports_revision CHECK (revision > 0),
+    -- 当前记录修改版本，正文或检查结果 CAS 更新成功后递增
     match_id BIGINT,
     -- 人岗匹配ID（逻辑外键：job_student_matches.id）
     student_profile_snapshot JSONB DEFAULT '{}'::jsonb,
@@ -411,6 +433,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_career_reports_user_job
     ON career_development_reports(user_id, job_id);
 CREATE INDEX IF NOT EXISTS idx_career_reports_status_updated
     ON career_development_reports(status, updated_at DESC);
+COMMENT ON COLUMN career_development_reports.revision IS '当前报告修改版本，初始为1，正文或检查结果CAS更新成功后递增';
 --
 -- ==========================4 知识库模块==========================
 --

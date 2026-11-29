@@ -123,6 +123,7 @@
 | ------------------------- | ---------------- | -------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `id`                    | `BIGSERIAL`    | 画像ID         | `PK`                                              | -                                                                                                                                                |
 | `user_id`               | `BIGINT`       | 关联用户ID     | `UNIQUE, NOT NULL`，逻辑外键 `users.id`         | -                                                                                                                                                |
+| `revision` | `BIGINT` | 当前画像修改版本 | `NOT NULL DEFAULT 1, CHECK (revision > 0)` | CAS 更新成功后递增 |
 | `professional_skills`   | `TEXT`         | 专业技能       | 可空                                                | -                                                                                                                                                |
 | `honors_and_awards`     | `TEXT`         | 获奖经历       | 可空                                                | -                                                                                                                                                |
 | `innovation_ability`    | `TEXT`         | 创新能力       | 可空                                                | -                                                                                                                                                |
@@ -136,6 +137,8 @@
 | `target_role_type`      | `VARCHAR(64)`  | 岗位类型展示值 | `NOT NULL, DEFAULT 'default'`                     | 如 `software-test`                                                                                                                             |
 | `score_detail`          | `JSONB`        | 分项评分明细   | `DEFAULT '{}'::jsonb`                             | 键：`projectExperienceScore`、`skillMatchScore`、`contentCompletenessScore`、`structureClarityScore`、`expressionProfessionalismScore` |
 | `suggestions`           | `JSONB`        | 改进建议       | `DEFAULT '[]'::jsonb`                             | 结构化数组                                                                                                                                       |
+| `strengths`             | `JSONB`        | 优势亮点       | 可空，无默认值 | 字符串数组；`NULL` 表示未记录，`[]` 表示没有提取到优势 |
+| `summary`               | `TEXT`         | 整体能力评价   | 可空，无默认值 | 与评分和建议共同通过同一次 CAS 保存 |
 | `created_at`            | `TIMESTAMP`    | 创建时间       | `DEFAULT CURRENT_TIMESTAMP`                       | -                                                                                                                                                |
 | `updated_at`            | `TIMESTAMP`    | 更新时间       | `DEFAULT CURRENT_TIMESTAMP`                       | -                                                                                                                                                |
 
@@ -196,6 +199,8 @@
 | `id` | `BIGSERIAL` | 匹配ID | `PK` | - |
 | `user_id` | `BIGINT` | 学生用户ID | `NOT NULL`，逻辑外键 `users.id` | - |
 | `job_id` | `BIGINT` | 岗位ID | `NOT NULL`，逻辑外键 `jobs.id` | - |
+| `revision` | `BIGINT` | 当前匹配修改版本 | `NOT NULL DEFAULT 1, CHECK (revision > 0)` | CAS 更新成功后递增 |
+| `input_fingerprint` | `VARCHAR(64)` | 实际生成输入的 SHA-256 指纹 | 可空；非空时为64位小写十六进制 | 岗位、公司、画像及匹配权重的确定性序列化摘要；`NULL` 表示来源尚未记录 |
 | `overall_score` | `INTEGER` | 综合匹配度 | `NOT NULL DEFAULT 0` | 0~100 |
 | `basic_score` / `professional_skill_score` / `professional_quality_score` / `development_potential_score` | `INTEGER` | 四维评分 | `NOT NULL DEFAULT 0` | 0~100 |
 | `weights` | `JSONB` | 权重快照 | `NOT NULL DEFAULT '{}'` | `basic` / `professionalSkill` / … |
@@ -210,6 +215,31 @@
 **索引**：`uk_job_student_matches_user_job` UNIQUE `(user_id, job_id)`；`idx_job_student_matches_user_id`；`idx_job_student_matches_job_id`；`idx_job_student_matches_role_type`。
 
 **列表 API**：`GET /matches?page=&limit=`（当前用户，INNER JOIN `jobs`，岗位已删不返回）。
+
+### 3.4 表 `career_development_reports`
+
+每名用户针对一个岗位保存一份报告，`(user_id, job_id)` 唯一，覆盖时保留原编号。
+
+| 字段名称 | 字段类型 | 字段含义 | 约束 | 枚举/JSON字段含义 |
+| --- | --- | --- | --- | --- |
+| `id` | `BIGSERIAL` | 报告ID | `PK` | - |
+| `user_id` | `BIGINT` | 用户ID | `NOT NULL`，逻辑外键 `users.id` | - |
+| `job_id` | `BIGINT` | 岗位ID | `NOT NULL`，逻辑外键 `jobs.id` | - |
+| `revision` | `BIGINT` | 当前报告修改版本 | `NOT NULL DEFAULT 1, CHECK (revision > 0)` | 正文或检查结果 CAS 更新成功后递增 |
+| `match_id` | `BIGINT` | 匹配记录ID | 可空，逻辑外键 `job_student_matches.id` | - |
+| `student_profile_snapshot` | `JSONB` | 生成时的画像快照 | `DEFAULT '{}'::jsonb` | 画像输入 |
+| `match_snapshot` | `JSONB` | 生成时的匹配快照 | `DEFAULT '{}'::jsonb` | 匹配输入 |
+| `knowledge_sources` | `JSONB` | 知识来源快照 | `DEFAULT '[]'::jsonb` | 已授权检索命中的引用数组 |
+| `report_content` | `JSONB` | 结构化报告正文 | `NOT NULL DEFAULT '{}'::jsonb` | 职业探索、目标、路径、行动与评估计划等章节 |
+| `quality_flags` | `JSONB` | 质量与完整性标记 | `DEFAULT '{}'::jsonb` | 缺失章节、行动问题、证据问题及风险等级 |
+| `status` | `SMALLINT` | 报告状态 | `NOT NULL DEFAULT 1` | `1=草稿, 2=检查通过, 3=已发布, 4=检查未通过` |
+| `completeness_score` | `INTEGER` | 完整度评分 | `NOT NULL DEFAULT 0` | 0～100 |
+| `export_url` | `VARCHAR(1000)` | 导出文件地址 | 可空 | - |
+| `export_type` | `VARCHAR(32)` | 导出文件类型 | 可空 | 如 `pdf`、`md` |
+| `prompt_name` | `VARCHAR(128)` | 使用的提示词名 | `NOT NULL DEFAULT 'career-report/generate'` | - |
+| `created_at` / `updated_at` | `TIMESTAMP` | 创建/更新时间 | `DEFAULT CURRENT_TIMESTAMP` | - |
+
+**索引**：`uk_career_reports_user_job` UNIQUE `(user_id, job_id)`；`idx_career_reports_status_updated` `(status, updated_at DESC)`。
 
 ## 4 知识库模块
 

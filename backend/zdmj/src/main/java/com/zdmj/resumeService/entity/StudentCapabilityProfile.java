@@ -6,7 +6,9 @@ import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.zdmj.common.model.BaseEntity;
 import com.zdmj.common.typehandler.JsonbStringTypeHandler;
+import com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler;
 import java.math.BigDecimal;
+import java.util.List;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 
@@ -28,6 +30,9 @@ public class StudentCapabilityProfile extends BaseEntity {
      * 用户ID
      */
     private Long userId;
+
+    /** 当前画像修改版本，对应 revision；初始为1，CAS 更新成功后递增，必须为正数。 */
+    private Long revision;
 
     /**
      * 专业技能
@@ -95,4 +100,11 @@ public class StudentCapabilityProfile extends BaseEntity {
      */
     @TableField(typeHandler = JsonbStringTypeHandler.class)
     private String suggestions;
+
+    /** 优势亮点，对应 strengths JSONB 字符串数组；null 表示未提供，空列表表示没有提取到优势。 */
+    @TableField(typeHandler = JacksonTypeHandler.class)
+    private List<String> strengths;
+
+    /** 整体能力评价，对应 summary TEXT；允许为空，与本次画像其他结果共同保存。 */
+    private String summary;
 }

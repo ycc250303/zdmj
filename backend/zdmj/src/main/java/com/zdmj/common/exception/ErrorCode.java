@@ -60,6 +60,7 @@ public enum ErrorCode {
     CAPABILITY_PROFILE_GENERATION_FAILED(3012, "能力画像生成失败，请稍后重试", HttpStatus.BAD_REQUEST),
     RESUME_IMPORT_PARSE_FAILED(3013, "简历识别失败，请稍后重试", HttpStatus.BAD_REQUEST),
     RESUME_IMPORT_TEXT_EMPTY(3014, "提取到的简历文本为空，无法识别", HttpStatus.BAD_REQUEST),
+    CAPABILITY_PROFILE_GENERATION_CONFLICT(3015, "能力画像已更新，请重新分析", HttpStatus.CONFLICT),
 
     // ========== 项目经历 4xxx ==========
     PROJECT_EXPERIENCE_ADD_FAILED(4001, "添加项目经历失败", HttpStatus.BAD_REQUEST),

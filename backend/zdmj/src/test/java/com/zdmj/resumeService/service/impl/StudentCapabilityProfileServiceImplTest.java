@@ -38,7 +38,18 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.lenient;
+import org.mockito.ArgumentCaptor;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionStatus;
+import org.springframework.transaction.support.TransactionTemplate;
+import com.zdmj.testsupport.MutableClock;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
@@ -58,14 +69,22 @@ class StudentCapabilityProfileServiceImplTest {
     @Mock
     private StudentCapabilityProfileMapper studentCapabilityProfileMapper;
 
+    @Mock
+    private PlatformTransactionManager transactionManager;
+    @Mock
+    private TransactionStatus transactionStatus;
+    private final MutableClock clock = new MutableClock(ZoneId.of("Asia/Shanghai"));
+
     private StudentCapabilityProfileServiceImpl service;
     private static boolean tableInfoInitialized;
 
     @BeforeEach
     void setUp() {
         initMybatisPlusLambdaCache();
+        clock.setInstant(Instant.parse("2026-11-29T02:00:00Z"));
+        lenient().when(transactionManager.getTransaction(any())).thenReturn(transactionStatus);
         service = spy(new StudentCapabilityProfileServiceImpl(studentCapabilityProfileMapper, modelGateway, new ObjectMapper(),
-                pdfParserUtil, new JobRoleDetectionServiceImpl(modelGateway)));
+                pdfParserUtil, new JobRoleDetectionServiceImpl(modelGateway), new TransactionTemplate(transactionManager), clock));
     }
 
     @Test
@@ -179,7 +198,10 @@ class StudentCapabilityProfileServiceImplTest {
         ai.setSuggestions(List.of(suggestion));
         doReturn(ai).when(modelGateway).generateStructured(any(), any(ModelRequest.class), eq(StudentCapabilityProfileResponse.class));
         doReturn(null).when(studentCapabilityProfileMapper).selectOne(any());
-        doReturn(1).when(studentCapabilityProfileMapper).insert(any(StudentCapabilityProfile.class));
+        doAnswer(call -> {
+            call.<StudentCapabilityProfile>getArgument(0).setId(99L);
+            return 1;
+        }).when(studentCapabilityProfileMapper).insertIfAbsent(any(StudentCapabilityProfile.class));
 
         StudentCapabilityProfileResponse out = service.generateProfile(actor, req);
 
@@ -187,8 +209,11 @@ class StudentCapabilityProfileServiceImplTest {
         assertEquals(7, out.getCompetitivenessScore());
         assertEquals("可投递初级 Java 岗位", out.getSummary());
         assertEquals(1, out.getStrengths().size());
-        verify(studentCapabilityProfileMapper).insert(any(StudentCapabilityProfile.class));
-        verify(studentCapabilityProfileMapper, never()).updateById(any(StudentCapabilityProfile.class));
+        var saved = ArgumentCaptor.forClass(StudentCapabilityProfile.class);
+        verify(studentCapabilityProfileMapper).insertIfAbsent(saved.capture());
+        assertEquals(ai.getStrengths(), saved.getValue().getStrengths());
+        assertEquals(ai.getSummary(), saved.getValue().getSummary());
+        verify(studentCapabilityProfileMapper, never()).replaceIfRevision(any(StudentCapabilityProfile.class), anyLong());
     }
 
     @Test
@@ -207,7 +232,10 @@ class StudentCapabilityProfileServiceImplTest {
         ai.setScoreDetail(detail);
         doReturn(ai).when(modelGateway).generateStructured(any(), any(ModelRequest.class), eq(StudentCapabilityProfileResponse.class));
         doReturn(null).when(studentCapabilityProfileMapper).selectOne(any());
-        doReturn(1).when(studentCapabilityProfileMapper).insert(any(StudentCapabilityProfile.class));
+        doAnswer(call -> {
+            call.<StudentCapabilityProfile>getArgument(0).setId(99L);
+            return 1;
+        }).when(studentCapabilityProfileMapper).insertIfAbsent(any(StudentCapabilityProfile.class));
 
         StudentCapabilityProfileResponse out = service.generateProfile(actor, file);
 
@@ -227,7 +255,7 @@ class StudentCapabilityProfileServiceImplTest {
     }
 
     @Test
-    void generateProfile_existingProfile_shouldUpdateById() {
+    void generateProfile_existingProfile_shouldReplaceExpectedRevision() {
         CapabilityProfileGenerateRequest req = new CapabilityProfileGenerateRequest("java spring boot redis mysql");
 
         StudentCapabilityProfileResponse ai = new StudentCapabilityProfileResponse();
@@ -241,15 +269,24 @@ class StudentCapabilityProfileServiceImplTest {
         StudentCapabilityProfile existing = new StudentCapabilityProfile();
         existing.setId(88L);
         existing.setUserId(1L);
+        existing.setRevision(7L);
+        existing.setCreatedAt(LocalDateTime.of(2026, 11, 1, 10, 0));
         doReturn(existing).when(studentCapabilityProfileMapper).selectOne(any());
-        doReturn(1).when(studentCapabilityProfileMapper).updateById(any(StudentCapabilityProfile.class));
+        doReturn(1).when(studentCapabilityProfileMapper).replaceIfRevision(any(StudentCapabilityProfile.class), eq(7L));
 
         StudentCapabilityProfileResponse out = service.generateProfile(actor, req);
 
         assertNotNull(out);
         assertEquals(66, out.getCompetitivenessScore());
-        verify(studentCapabilityProfileMapper).updateById(any(StudentCapabilityProfile.class));
-        verify(studentCapabilityProfileMapper, never()).insert(any(StudentCapabilityProfile.class));
+        var saved = ArgumentCaptor.forClass(StudentCapabilityProfile.class);
+        verify(studentCapabilityProfileMapper).replaceIfRevision(saved.capture(), eq(7L));
+        assertEquals(88L, saved.getValue().getId());
+        assertEquals(1L, saved.getValue().getUserId());
+        assertEquals(8L, saved.getValue().getRevision());
+        assertEquals(existing.getCreatedAt(), saved.getValue().getCreatedAt());
+        assertEquals(LocalDateTime.now(clock), saved.getValue().getUpdatedAt());
+        verify(transactionManager).commit(transactionStatus);
+        verify(studentCapabilityProfileMapper, never()).insertIfAbsent(any(StudentCapabilityProfile.class));
     }
 
     @Test
@@ -260,6 +297,50 @@ class StudentCapabilityProfileServiceImplTest {
         assertEquals(JobRole.UNKNOWN, out.role());
         assertEquals("简历文本为空", out.reason());
         verify(modelGateway, never()).generateStructured(any(), any(), any());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"false,0", "true,0", "false,2", "true,2", "false,1"})
+    void 保存结果异常_竞争返回业务冲突_无效行数或缺失编号终止事务(boolean existing, int affected) {
+        var ai = new StudentCapabilityProfileResponse();
+        doReturn(ai).when(modelGateway).generateStructured(any(), any(), eq(StudentCapabilityProfileResponse.class));
+        if (existing) {
+            var expected = new StudentCapabilityProfile();
+            expected.setId(88L);
+            expected.setRevision(7L);
+            doReturn(expected).when(studentCapabilityProfileMapper).selectOne(any());
+            doReturn(affected).when(studentCapabilityProfileMapper).replaceIfRevision(any(), eq(7L));
+        } else {
+            doReturn(affected).when(studentCapabilityProfileMapper).insertIfAbsent(any());
+        }
+
+        RuntimeException exception = assertThrows(RuntimeException.class, () -> service.generateProfile(actor,
+                new CapabilityProfileGenerateRequest("Java Spring Boot MySQL Redis")));
+
+        if (affected == 0) {
+            assertEquals(ErrorCode.CAPABILITY_PROFILE_GENERATION_CONFLICT.getCode(),
+                    assertInstanceOf(BusinessException.class, exception).getCode());
+        } else {
+            assertInstanceOf(IllegalStateException.class, exception);
+        }
+        verify(transactionManager).rollback(transactionStatus);
+        verify(transactionManager, never()).commit(any());
+    }
+
+    @Test
+    void 提交失败_传播原异常并终止返回成功结果() {
+        doReturn(new StudentCapabilityProfileResponse()).when(modelGateway)
+                .generateStructured(any(), any(), eq(StudentCapabilityProfileResponse.class));
+        doAnswer(call -> {
+            call.<StudentCapabilityProfile>getArgument(0).setId(99L);
+            return 1;
+        }).when(studentCapabilityProfileMapper).insertIfAbsent(any());
+        var failure = new org.springframework.transaction.TransactionSystemException("提交失败");
+        doThrow(failure).when(transactionManager).commit(transactionStatus);
+
+        assertEquals(failure, assertThrows(org.springframework.transaction.TransactionSystemException.class,
+                () -> service.generateProfile(actor, new CapabilityProfileGenerateRequest("Java Spring Boot MySQL Redis"))));
+        verify(studentCapabilityProfileMapper).insertIfAbsent(any());
     }
 
     @Test
@@ -280,6 +361,8 @@ class StudentCapabilityProfileServiceImplTest {
         profile.setCompetitivenessScore(72);
         profile.setScoreDetail("{\"contentCompletenessScore\":8}");
         profile.setSuggestions("[{\"category\":\"项目\",\"issue\":\"缺量化\",\"recommendation\":\"补充结果\"}]");
+        profile.setStrengths(List.of("项目交付经验"));
+        profile.setSummary("具备岗位基础能力");
         doReturn(profile).when(studentCapabilityProfileMapper).selectOne(any());
 
         StudentCapabilityProfileResponse out = service.getCurrentUserProfileOrNull(actor);
@@ -289,6 +372,8 @@ class StudentCapabilityProfileServiceImplTest {
         assertEquals(8, out.getScoreDetail().contentCompletenessScore());
         assertEquals(1, out.getSuggestions().size());
         assertEquals("项目", out.getSuggestions().get(0).category());
+        assertEquals(profile.getStrengths(), out.getStrengths());
+        assertEquals(profile.getSummary(), out.getSummary());
         verify(studentCapabilityProfileMapper).selectOne(any());
     }
 
@@ -305,8 +390,8 @@ class StudentCapabilityProfileServiceImplTest {
                 () -> service.getCurrentUserProfileOrNull(actor));
 
         assertInstanceOf(JsonProcessingException.class, ex.getCause());
-        verify(studentCapabilityProfileMapper, never()).insert(any(StudentCapabilityProfile.class));
-        verify(studentCapabilityProfileMapper, never()).updateById(any(StudentCapabilityProfile.class));
+        verify(studentCapabilityProfileMapper, never()).insertIfAbsent(any(StudentCapabilityProfile.class));
+        verify(studentCapabilityProfileMapper, never()).replaceIfRevision(any(StudentCapabilityProfile.class), anyLong());
     }
 
     @Test
@@ -404,8 +489,8 @@ class StudentCapabilityProfileServiceImplTest {
         IllegalStateException ex = assertThrows(IllegalStateException.class, () -> service.generateProfile(actor, req));
 
         assertInstanceOf(JsonProcessingException.class, ex.getCause());
-        verify(studentCapabilityProfileMapper, never()).insert(any(StudentCapabilityProfile.class));
-        verify(studentCapabilityProfileMapper, never()).updateById(any(StudentCapabilityProfile.class));
+        verify(studentCapabilityProfileMapper, never()).insertIfAbsent(any(StudentCapabilityProfile.class));
+        verify(studentCapabilityProfileMapper, never()).replaceIfRevision(any(StudentCapabilityProfile.class), anyLong());
     }
 
     @Test

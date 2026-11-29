@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.zdmj.resumeService.mapper.StudentCapabilityProfileMapper">
+    <insert id="insertIfAbsent" useGeneratedKeys="true" keyProperty="profile.id" keyColumn="id">
+        INSERT INTO student_capability_profiles
+            (user_id, revision, professional_skills, honors_and_awards, innovation_ability,
+             learning_ability, pressure_resistance, communication_ability, practical_ability,
+             competitiveness_score, role_confidence, prompt_name, target_role_type,
+             score_detail, suggestions, strengths, summary, created_at, updated_at)
+        VALUES
+            (#{profile.userId}, 1, #{profile.professionalSkills,jdbcType=VARCHAR},
+             #{profile.honorsAndAwards,jdbcType=VARCHAR}, #{profile.innovationAbility,jdbcType=VARCHAR},
+             #{profile.learningAbility,jdbcType=VARCHAR}, #{profile.pressureResistance,jdbcType=VARCHAR},
+             #{profile.communicationAbility,jdbcType=VARCHAR}, #{profile.practicalAbility,jdbcType=VARCHAR},
+             #{profile.competitivenessScore}, #{profile.roleConfidence}, #{profile.promptName},
+             #{profile.targetRoleType}, CAST(#{profile.scoreDetail,jdbcType=VARCHAR} AS jsonb),
+             CAST(#{profile.suggestions,jdbcType=VARCHAR} AS jsonb),
+             CAST(#{profile.strengths,jdbcType=VARCHAR,typeHandler=com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler} AS jsonb),
+             #{profile.summary,jdbcType=VARCHAR}, #{profile.createdAt}, #{profile.updatedAt})
+        ON CONFLICT (user_id) DO NOTHING
+    </insert>
+
+    <update id="replaceIfRevision">
+        UPDATE student_capability_profiles
+        SET professional_skills = #{profile.professionalSkills,jdbcType=VARCHAR},
+            honors_and_awards = #{profile.honorsAndAwards,jdbcType=VARCHAR},
+            innovation_ability = #{profile.innovationAbility,jdbcType=VARCHAR},
+            learning_ability = #{profile.learningAbility,jdbcType=VARCHAR},
+            pressure_resistance = #{profile.pressureResistance,jdbcType=VARCHAR},
+            communication_ability = #{profile.communicationAbility,jdbcType=VARCHAR},
+            practical_ability = #{profile.practicalAbility,jdbcType=VARCHAR},
+            competitiveness_score = #{profile.competitivenessScore},
+            role_confidence = #{profile.roleConfidence},
+            prompt_name = #{profile.promptName},
+            target_role_type = #{profile.targetRoleType},
+            score_detail = CAST(#{profile.scoreDetail,jdbcType=VARCHAR} AS jsonb),
+            suggestions = CAST(#{profile.suggestions,jdbcType=VARCHAR} AS jsonb),
+            strengths = CAST(#{profile.strengths,jdbcType=VARCHAR,typeHandler=com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler} AS jsonb),
+            summary = #{profile.summary,jdbcType=VARCHAR},
+            revision = revision + 1,
+            updated_at = #{profile.updatedAt}
+        WHERE id = #{profile.id} AND user_id = #{profile.userId} AND revision = #{expectedRevision}
+    </update>
+</mapper>
