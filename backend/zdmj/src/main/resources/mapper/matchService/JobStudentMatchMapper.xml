@@ -31,4 +31,33 @@
         ORDER BY m.updated_at DESC
     </select>
 
+    <insert id="insertIfAbsent" useGeneratedKeys="true" keyProperty="match.id" keyColumn="id">
+        INSERT INTO job_student_matches (user_id, job_id, student_capability_profile_id, input_fingerprint, overall_score, basic_score, professional_skill_score, professional_quality_score, development_potential_score, weights, dimension_detail, matched_highlights, critical_gaps, matched_keywords, missing_keywords, key_skill_match_rate, summary, target_role_type, prompt_name, revision, created_at, updated_at)
+        VALUES (#{match.userId}, #{match.jobId}, #{match.studentCapabilityProfileId,jdbcType=NUMERIC}, #{match.inputFingerprint,jdbcType=VARCHAR}, #{match.overallScore,jdbcType=NUMERIC}, #{match.basicScore,jdbcType=NUMERIC}, #{match.professionalSkillScore,jdbcType=NUMERIC}, #{match.professionalQualityScore,jdbcType=NUMERIC}, #{match.developmentPotentialScore,jdbcType=NUMERIC}, CAST(#{match.weights,jdbcType=VARCHAR} AS jsonb), CAST(#{match.dimensionDetail,jdbcType=VARCHAR} AS jsonb), CAST(#{match.matchedHighlights,jdbcType=VARCHAR,typeHandler=com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler} AS jsonb), CAST(#{match.criticalGaps,jdbcType=VARCHAR,typeHandler=com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler} AS jsonb), CAST(#{match.matchedKeywords,jdbcType=VARCHAR,typeHandler=com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler} AS jsonb), CAST(#{match.missingKeywords,jdbcType=VARCHAR,typeHandler=com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler} AS jsonb), #{match.keySkillMatchRate,jdbcType=NUMERIC}, #{match.summary,jdbcType=VARCHAR}, #{match.targetRoleType,jdbcType=VARCHAR}, #{match.promptName,jdbcType=VARCHAR}, 1, #{match.createdAt}, #{match.updatedAt})
+        ON CONFLICT (user_id, job_id) DO NOTHING
+    </insert>
+
+    <update id="replaceIfRevision">
+        UPDATE job_student_matches SET
+            student_capability_profile_id = #{match.studentCapabilityProfileId,jdbcType=NUMERIC},
+            input_fingerprint = #{match.inputFingerprint,jdbcType=VARCHAR},
+            overall_score = #{match.overallScore,jdbcType=NUMERIC},
+            basic_score = #{match.basicScore,jdbcType=NUMERIC},
+            professional_skill_score = #{match.professionalSkillScore,jdbcType=NUMERIC},
+            professional_quality_score = #{match.professionalQualityScore,jdbcType=NUMERIC},
+            development_potential_score = #{match.developmentPotentialScore,jdbcType=NUMERIC},
+            weights = CAST(#{match.weights,jdbcType=VARCHAR} AS jsonb),
+            dimension_detail = CAST(#{match.dimensionDetail,jdbcType=VARCHAR} AS jsonb),
+            matched_highlights = CAST(#{match.matchedHighlights,jdbcType=VARCHAR,typeHandler=com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler} AS jsonb),
+            critical_gaps = CAST(#{match.criticalGaps,jdbcType=VARCHAR,typeHandler=com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler} AS jsonb),
+            matched_keywords = CAST(#{match.matchedKeywords,jdbcType=VARCHAR,typeHandler=com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler} AS jsonb),
+            missing_keywords = CAST(#{match.missingKeywords,jdbcType=VARCHAR,typeHandler=com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler} AS jsonb),
+            key_skill_match_rate = #{match.keySkillMatchRate,jdbcType=NUMERIC},
+            summary = #{match.summary,jdbcType=VARCHAR},
+            target_role_type = #{match.targetRoleType,jdbcType=VARCHAR},
+            prompt_name = #{match.promptName,jdbcType=VARCHAR},
+            revision = revision + 1, updated_at = #{match.updatedAt}
+        WHERE id = #{match.id} AND user_id = #{match.userId} AND job_id = #{match.jobId}
+            AND revision = #{expectedRevision}
+    </update>
 </mapper>

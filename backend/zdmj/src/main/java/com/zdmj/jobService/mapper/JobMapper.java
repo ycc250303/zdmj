@@ -18,6 +18,9 @@ public interface JobMapper extends BaseMapper<Job> {
      */
     JobListItemResponse selectDetailById(@Param("id") Long id);
 
+    /** 共享锁定岗位与公司，保护分析输入直到当前事务结束。 */
+    JobListItemResponse selectAnalysisInputForShare(@Param("id") Long id);
+
     /**
      * 分页查询岗位列表（分页由 MyBatis-Plus 插件处理，勿在 SQL 中手写 LIMIT）。
      */

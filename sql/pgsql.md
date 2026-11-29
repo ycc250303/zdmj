@@ -199,6 +199,7 @@
 | `id` | `BIGSERIAL` | 匹配ID | `PK` | - |
 | `user_id` | `BIGINT` | 学生用户ID | `NOT NULL`，逻辑外键 `users.id` | - |
 | `job_id` | `BIGINT` | 岗位ID | `NOT NULL`，逻辑外键 `jobs.id` | - |
+| `student_capability_profile_id` | `BIGINT` | 生成所用画像编号 | 可空，逻辑引用 `student_capability_profiles.id` | 历史来源未知时为 NULL |
 | `revision` | `BIGINT` | 当前匹配修改版本 | `NOT NULL DEFAULT 1, CHECK (revision > 0)` | CAS 更新成功后递增 |
 | `input_fingerprint` | `VARCHAR(64)` | 实际生成输入的 SHA-256 指纹 | 可空；非空时为64位小写十六进制 | 岗位、公司、画像及匹配权重的确定性序列化摘要；`NULL` 表示来源尚未记录 |
 | `overall_score` | `INTEGER` | 综合匹配度 | `NOT NULL DEFAULT 0` | 0~100 |

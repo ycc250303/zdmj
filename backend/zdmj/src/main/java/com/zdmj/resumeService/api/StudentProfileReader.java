@@ -10,4 +10,10 @@ public interface StudentProfileReader {
      * @return 不可变画像快照或 null
      */
     StudentProfileSnapshot findCurrentProfile(CurrentActor actor);
+
+    /** 查询当前用户的画像及版本；不存在时返回 null。 */
+    VersionedStudentProfile findVersionedProfile(CurrentActor actor);
+
+    /** 在调用方事务中共享锁定当前画像并读取版本；不存在时返回 null，锁保持到事务结束。 */
+    VersionedStudentProfile lockCurrentProfile(CurrentActor actor);
 }

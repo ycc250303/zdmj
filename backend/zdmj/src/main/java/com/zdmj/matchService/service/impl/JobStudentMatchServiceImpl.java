@@ -1,42 +1,49 @@
 package com.zdmj.matchService.service.impl;
 
-import com.zdmj.matchService.api.MatchWeightsSnapshot;
-import com.zdmj.matchService.api.MatchDimensionSnapshot;
-import com.zdmj.matchService.api.JobMatchSnapshot;
-import com.zdmj.matchService.api.JobMatchAnalysis;
-import com.zdmj.matchService.dto.KeywordMatchResult;
-import com.zdmj.common.model.PageParameters;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.zdmj.common.exception.BusinessException;
-import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.aiService.api.ModelGateway;
 import com.zdmj.aiService.api.ModelRequest;
 import com.zdmj.common.context.CurrentActor;
-import com.zdmj.jobService.api.JobRole;
-import com.zdmj.jobService.api.JobRoleDetectionResult;
-import com.zdmj.jobService.api.JobRoleDetectionService;
+import com.zdmj.common.exception.BusinessException;
+import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.common.model.PageDTO;
+import com.zdmj.common.model.PageParameters;
 import com.zdmj.common.model.PageRequests;
 import com.zdmj.jobService.api.JobListItemResponse;
 import com.zdmj.jobService.api.JobReader;
+import com.zdmj.jobService.api.JobRole;
+import com.zdmj.jobService.api.JobRoleDetectionResult;
+import com.zdmj.jobService.api.JobRoleDetectionService;
+import com.zdmj.matchService.api.JobMatchAnalysis;
+import com.zdmj.matchService.api.JobMatchSnapshot;
+import com.zdmj.matchService.api.MatchDimensionSnapshot;
+import com.zdmj.matchService.api.MatchWeightsSnapshot;
 import com.zdmj.matchService.dto.DimensionMatchResponse;
-import com.zdmj.matchService.dto.JobStudentMatchResponse;
 import com.zdmj.matchService.dto.JobStudentMatchGenerateRequest;
 import com.zdmj.matchService.dto.JobStudentMatchListItemResponse;
+import com.zdmj.matchService.dto.JobStudentMatchResponse;
+import com.zdmj.matchService.dto.KeywordMatchResult;
 import com.zdmj.matchService.dto.MatchWeightConfigResponse;
 import com.zdmj.matchService.entity.JobStudentMatch;
 import com.zdmj.matchService.enums.MatchDimension;
 import com.zdmj.matchService.mapper.JobStudentMatchMapper;
 import com.zdmj.matchService.service.JobStudentMatchService;
-import com.zdmj.resumeService.api.StudentProfileSnapshot;
 import com.zdmj.resumeService.api.StudentProfileReader;
+import com.zdmj.resumeService.api.StudentProfileSnapshot;
+import com.zdmj.resumeService.api.VersionedStudentProfile;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.Clock;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -46,8 +53,9 @@ import java.util.Objects;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 
@@ -72,8 +80,10 @@ public class JobStudentMatchServiceImpl implements JobStudentMatchService, JobMa
     private final ModelGateway modelGateway;
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transactionTemplate;
+    private final Clock clock;
 
     @Override
+    @Transactional(propagation = Propagation.NEVER)
     public JobMatchSnapshot getOrGenerate(CurrentActor actor, Long jobId) {
         JobStudentMatchResponse result = getOrNull(actor, jobId);
         if (result == null) {
@@ -121,7 +131,7 @@ public class JobStudentMatchServiceImpl implements JobStudentMatchService, JobMa
     }
 
     /**
-     * 生成人岗匹配。读取与模型调用在事务外完成，结果在短事务中按用户与岗位覆盖保存。
+     * 生成人岗匹配。读取与模型调用在事务外完成，结果在短事务中复核输入并按预期版本保存。
      *
      * @param actor 已认证操作者，包含用户编号
      * @param jobId 岗位编号
@@ -129,6 +139,7 @@ public class JobStudentMatchServiceImpl implements JobStudentMatchService, JobMa
      * @return 匹配结果
      */
     @Override
+    @Transactional(propagation = Propagation.NEVER)
     public JobStudentMatchResponse generate(CurrentActor actor, Long jobId, JobStudentMatchGenerateRequest req) {
         Long userId = actor.userId();
         if (jobId == null) {
@@ -136,14 +147,17 @@ public class JobStudentMatchServiceImpl implements JobStudentMatchService, JobMa
         }
 
         // 1. 校验岗位和学生画像，前置条件满足后才调用模型。
-        JobListItemResponse jobDetail = jobService.getDetail(jobId);
+        JobStudentMatch expected = findOwned(userId, jobId);
+        JobListItemResponse jobDetail = jobService.findAnalysisInput(jobId);
         if (jobDetail == null) {
             throw new BusinessException(ErrorCode.JOB_NOT_FOUND);
         }
-        StudentProfileSnapshot studentProfile = studentCapabilityProfileService.findCurrentProfile(actor);
-        if (studentProfile == null) {
+        VersionedStudentProfile profileInput = studentCapabilityProfileService.findVersionedProfile(actor);
+        if (profileInput == null) {
             throw new BusinessException(ErrorCode.MATCH_PRECONDITION_MISSING);
         }
+
+        StudentProfileSnapshot studentProfile = profileInput.profile();
 
         // 2. 按当前岗位描述识别方向，并解析权重。
         JobRoleDetectionResult detected = roleDetectionService.detect(
@@ -189,11 +203,17 @@ public class JobStudentMatchServiceImpl implements JobStudentMatchService, JobMa
                 basicScore, skillScore, qualityScore, potentialScore, overall,
                 dims, aiResult.matchedHighlights(), aiResult.criticalGaps(),
                 kw.matched(), kw.missing(), kw.rate(), aiResult.summary());
-        if (jobService.getDetail(jobId) == null) {
-            throw new BusinessException(ErrorCode.JOB_NOT_FOUND);
-        }
-        // 6. 写入匹配结果
-        JobStudentMatch saved = transactionTemplate.execute(status -> saveMatch(entity));
+        entity.setStudentCapabilityProfileId(profileInput.id());
+        entity.setInputFingerprint(fingerprint(jobDetail, profileInput, weights));
+        // 6. 统一按画像、岗位及公司、匹配的顺序复核并保存。
+        JobStudentMatch saved = transactionTemplate.execute(status -> {
+            VersionedStudentProfile currentProfile = studentCapabilityProfileService.lockCurrentProfile(actor);
+            JobListItemResponse currentJob = jobService.lockAnalysisInput(jobId);
+            if (!profileInput.equals(currentProfile) || !jobDetail.equals(currentJob)) {
+                throw new BusinessException(ErrorCode.MATCH_GENERATION_CONFLICT);
+            }
+            return saveMatch(entity, expected);
+        });
         if (saved == null) {
             throw new IllegalStateException("人岗匹配结果未写入");
         }
@@ -383,8 +403,8 @@ public class JobStudentMatchServiceImpl implements JobStudentMatchService, JobMa
                 ? Set.of()
                 : new LinkedHashSet<>(aiMatchedKeywords);
 
-        List<String> matched = new java.util.ArrayList<>();
-        List<String> missing = new java.util.ArrayList<>();
+        List<String> matched = new ArrayList<>();
+        List<String> missing = new ArrayList<>();
         for (String kw : jobSet) {
             if (!StringUtils.hasText(kw)) {
                 continue;
@@ -462,43 +482,35 @@ public class JobStudentMatchServiceImpl implements JobStudentMatchService, JobMa
     }
 
     /**
-     * 在当前事务中按用户与岗位保存匹配结果。
-     * 重新读取已有记录：不存在则插入，已存在则覆盖；并发插入撞上唯一约束时改为更新该行。
-     *
-     * @param draft 已算好分数和说明的匹配结果，须带用户编号与岗位编号
-     * @return 已写入的匹配结果
+     * 在短事务中按调用前读取的版本完整保存；首次创建冲突或版本变化立即拒绝。
+     * @param draft 已完成转换并记录画像来源的结果
+     * @param expected 模型调用前的匹配记录，null 表示预期不存在
+     * @return 已保存记录
+     * @throws BusinessException 匹配记录发生并发变化
      */
-    JobStudentMatch saveMatch(JobStudentMatch draft) {
+    JobStudentMatch saveMatch(JobStudentMatch draft, JobStudentMatch expected) {
         if (draft.getUserId() == null || draft.getJobId() == null) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "匹配结果缺少用户或岗位");
         }
-        JobStudentMatch existing = findOwned(draft.getUserId(), draft.getJobId());
-        if (existing != null) {
-            return updateOwned(draft, existing);
-        }
-        try {
-            if (matchMapper.insert(draft) != 1) {
-                throw new BusinessException(ErrorCode.MATCH_GENERATION_FAILED);
-            }
-            return draft;
-        } catch (DuplicateKeyException exception) {
-            JobStudentMatch raced = findOwned(draft.getUserId(), draft.getJobId());
-            if (raced == null) {
-                throw exception;
-            }
-            return updateOwned(draft, raced);
-        }
+        LocalDateTime now = LocalDateTime.now(clock);
+        draft.setCreatedAt(expected == null ? now : expected.getCreatedAt());
+        draft.setUpdatedAt(now);
+        draft.setRevision(expected == null ? 1L : Math.addExact(expected.getRevision(), 1L));
+        if (expected != null) draft.setId(expected.getId());
+        int affected = expected == null ? matchMapper.insertIfAbsent(draft)
+                : matchMapper.replaceIfRevision(draft, expected.getRevision());
+        if (affected == 0) throw new BusinessException(ErrorCode.MATCH_GENERATION_CONFLICT);
+        if (affected != 1 || draft.getId() == null) throw new IllegalStateException("人岗匹配保存结果异常");
+        return draft;
     }
 
-    private JobStudentMatch updateOwned(JobStudentMatch draft, JobStudentMatch existing) {
-        if (!draft.getUserId().equals(existing.getUserId())) {
-            throw new BusinessException(ErrorCode.NO_PERMISSION);
+    private String fingerprint(JobListItemResponse job, VersionedStudentProfile profile, MatchWeightConfigResponse weights) {
+        try {
+            byte[] input = objectMapper.writeValueAsBytes(List.of(job, profile, weights));
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(input));
+        } catch (NoSuchAlgorithmException | JsonProcessingException exception) {
+            throw new IllegalStateException("人岗匹配输入摘要无法生成", exception);
         }
-        draft.setId(existing.getId());
-        if (matchMapper.updateById(draft) != 1) {
-            throw new BusinessException(ErrorCode.MATCH_GENERATION_FAILED);
-        }
-        return draft;
     }
 
     private JobStudentMatch findOwned(Long userId, Long jobId) {

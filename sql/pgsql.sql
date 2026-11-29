@@ -336,6 +336,8 @@ CREATE TABLE IF NOT EXISTS job_student_matches (
     revision BIGINT NOT NULL DEFAULT 1
         CONSTRAINT ck_job_student_matches_revision CHECK (revision > 0),
     -- 当前记录修改版本，CAS 更新成功后递增
+    student_capability_profile_id BIGINT,
+    -- 生成所用画像编号，逻辑引用 student_capability_profiles.id；历史来源未知时为 NULL
     input_fingerprint VARCHAR(64)
         CONSTRAINT ck_job_student_matches_input_fingerprint
         CHECK (input_fingerprint IS NULL OR input_fingerprint ~ '^[0-9a-f]{64}$'),
@@ -389,6 +391,7 @@ CREATE INDEX IF NOT EXISTS idx_job_student_matches_job_id
     ON job_student_matches(job_id);
 CREATE INDEX IF NOT EXISTS idx_job_student_matches_role_type
     ON job_student_matches(target_role_type);
+COMMENT ON COLUMN job_student_matches.student_capability_profile_id IS '生成所用画像编号，逻辑引用student_capability_profiles.id，NULL表示历史来源未知';
 COMMENT ON COLUMN job_student_matches.revision IS '当前匹配修改版本，初始为1，CAS更新成功后递增';
 COMMENT ON COLUMN job_student_matches.input_fingerprint IS '岗位、公司、画像及匹配权重生成输入的SHA-256指纹，64位小写十六进制，NULL表示来源尚未记录';
 

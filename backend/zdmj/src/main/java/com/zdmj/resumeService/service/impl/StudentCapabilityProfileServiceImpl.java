@@ -1,41 +1,42 @@
 package com.zdmj.resumeService.service.impl;
 
-import com.zdmj.resumeService.api.StudentProfileSnapshot;
-import com.zdmj.resumeService.api.StudentProfileReader;
-import com.zdmj.resumeService.api.StudentCapabilitySuggestion;
-import com.zdmj.resumeService.api.StudentCapabilityScoreDetail;
-import java.io.InputStream;
-import java.io.IOException;
-import org.springframework.web.multipart.MultipartFile;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.zdmj.common.exception.BusinessException;
-import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.aiService.api.ModelGateway;
 import com.zdmj.aiService.api.ModelRequest;
 import com.zdmj.common.context.CurrentActor;
+import com.zdmj.common.exception.BusinessException;
+import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.common.util.PdfParserUtil;
 import com.zdmj.jobService.api.JobRole;
-import com.zdmj.jobService.api.JobRoleDetectionService;
 import com.zdmj.jobService.api.JobRoleDetectionResult;
+import com.zdmj.jobService.api.JobRoleDetectionService;
+import com.zdmj.resumeService.api.StudentCapabilityScoreDetail;
+import com.zdmj.resumeService.api.StudentCapabilitySuggestion;
+import com.zdmj.resumeService.api.StudentProfileReader;
+import com.zdmj.resumeService.api.StudentProfileSnapshot;
+import com.zdmj.resumeService.api.VersionedStudentProfile;
 import com.zdmj.resumeService.dto.CapabilityProfileGenerateRequest;
 import com.zdmj.resumeService.dto.StudentCapabilityProfileResponse;
 import com.zdmj.resumeService.entity.StudentCapabilityProfile;
 import com.zdmj.resumeService.mapper.StudentCapabilityProfileMapper;
 import com.zdmj.resumeService.service.StudentCapabilityProfileService;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
-import java.util.List;
+import java.io.IOException;
+import java.io.InputStream;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDateTime;
+import java.util.List;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
+import org.springframework.web.multipart.MultipartFile;
 
 @Slf4j
 @Service
@@ -64,9 +65,33 @@ public class StudentCapabilityProfileServiceImpl implements StudentCapabilityPro
     private final Clock clock;
 
     @Override
+    public VersionedStudentProfile findVersionedProfile(CurrentActor actor) {
+        return versioned(profileMapper.selectOne(new LambdaQueryWrapper<StudentCapabilityProfile>()
+                .eq(StudentCapabilityProfile::getUserId, actor.userId())));
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public VersionedStudentProfile lockCurrentProfile(CurrentActor actor) {
+        return versioned(profileMapper.selectOne(new LambdaQueryWrapper<StudentCapabilityProfile>()
+                .eq(StudentCapabilityProfile::getUserId, actor.userId()).last("FOR SHARE")));
+    }
+
+    private VersionedStudentProfile versioned(StudentCapabilityProfile entity) {
+        if (entity == null) return null;
+        StudentCapabilityProfileResponse profile = toDto(entity);
+        hydrateDtoFromEntity(entity, profile);
+        return new VersionedStudentProfile(entity.getId(), entity.getRevision(), snapshot(profile));
+    }
+
+    @Override
     public StudentProfileSnapshot findCurrentProfile(CurrentActor actor) {
         StudentCapabilityProfileResponse profile = getCurrentUserProfileOrNull(actor);
-        return profile == null ? null : new StudentProfileSnapshot(
+        return profile == null ? null : snapshot(profile);
+    }
+
+    private StudentProfileSnapshot snapshot(StudentCapabilityProfileResponse profile) {
+        return new StudentProfileSnapshot(
                 profile.getTargetRoleType(),
                 profile.getProfessionalSkills(),
                 profile.getHonorsAndAwards(),

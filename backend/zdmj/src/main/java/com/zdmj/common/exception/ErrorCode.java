@@ -119,6 +119,7 @@ public enum ErrorCode {
     JOB_NOT_FOUND(10001, "岗位不存在", HttpStatus.NOT_FOUND),
     // ========== 人岗匹配 matchService 110xx ==========
     MATCH_GENERATION_FAILED(11001, "生成人岗匹配分析失败，请稍后重试", HttpStatus.BAD_REQUEST),
+    MATCH_GENERATION_CONFLICT(11003, "匹配结果或分析输入已更新，请重新分析", HttpStatus.CONFLICT),
     MATCH_PRECONDITION_MISSING(11002, "学生能力画像缺失，请先到能力画像页生成画像", HttpStatus.BAD_REQUEST),
 
     // ========== 职业发展报告 careerReportService 120xx ==========

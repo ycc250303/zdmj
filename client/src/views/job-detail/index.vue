@@ -136,7 +136,7 @@ async function loadCareerReport() {
 }
 
 async function handleGenerateMatch() {
-  if (!jobId.value) return;
+  if (!jobId.value || generatingMatch.value) return;
   generatingMatch.value = true;
   window.$message?.info($t('page.jobs.matchAnalyzing') as string, { duration: 5000 });
   try {
@@ -569,7 +569,7 @@ onMounted(() => {
           <h1 class="text-2xl text-slate-800 font-bold dark:text-gray-200">{{ $t('page.jobs.viewDetail') }}</h1>
         </div>
         <div class="flex gap-3">
-          <NButton :loading="generatingMatch" @click="handleGenerateMatch">
+          <NButton :loading="generatingMatch" :disabled="generatingMatch" @click="handleGenerateMatch">
             <template #icon><span>🎯</span></template>
             {{ matchResult ? $t('page.jobs.reanalyzeMatch') : $t('page.jobs.analyzeMatch') }}
           </NButton>

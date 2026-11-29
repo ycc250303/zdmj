@@ -1,12 +1,15 @@
 package com.zdmj.jobService.service.impl;
 
-import com.zdmj.jobService.api.JobReader;
-import com.zdmj.common.model.PageParameters;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
+import com.zdmj.common.model.PageDTO;
+import com.zdmj.common.model.PageParameters;
+import com.zdmj.common.model.PageRequests;
 import com.zdmj.jobService.api.JobListItemResponse;
+import com.zdmj.jobService.api.JobReader;
 import com.zdmj.jobService.dto.JobPageQueryDTO;
 import com.zdmj.jobService.dto.JobRequest;
 import com.zdmj.jobService.dto.JobResponse;
@@ -16,18 +19,16 @@ import com.zdmj.jobService.enums.JobEmploymentEnum;
 import com.zdmj.jobService.mapper.CompanyMapper;
 import com.zdmj.jobService.mapper.JobMapper;
 import com.zdmj.jobService.service.JobService;
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.zdmj.common.model.PageDTO;
-import com.zdmj.common.model.PageRequests;
-import lombok.RequiredArgsConstructor;
-import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-import org.springframework.util.StringUtils;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
+import lombok.RequiredArgsConstructor;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 
 @Service
 @RequiredArgsConstructor
@@ -59,6 +60,17 @@ public class JobServiceImpl implements JobService, JobReader {
      * @param id 岗位编号
      * @return 岗位详情
      */
+    @Override
+    public JobListItemResponse findAnalysisInput(Long id) {
+        return jobMapper.selectDetailById(id);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public JobListItemResponse lockAnalysisInput(Long id) {
+        return jobMapper.selectAnalysisInputForShare(id);
+    }
+
     @Override
     public JobListItemResponse getDetail(Long id) {
         String detailKey = DETAIL_KEY_PREFIX + id;

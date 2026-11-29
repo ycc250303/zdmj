@@ -9,4 +9,10 @@ public interface JobReader {
      * @throws com.zdmj.common.exception.BusinessException 岗位不存在
      */
     JobListItemResponse getDetail(Long id);
+
+    /** 直接读取数据库中的分析输入，绕过缓存；不存在时返回 null。 */
+    JobListItemResponse findAnalysisInput(Long id);
+
+    /** 在调用方事务中共享锁定岗位及公司，读取分析输入；不存在时返回 null，锁保持到事务结束。 */
+    JobListItemResponse lockAnalysisInput(Long id);
 }
