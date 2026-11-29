@@ -5,12 +5,7 @@ export {
   fetchGetKnowledgeDocumentDetail,
   fetchCreateKnowledgeDocument,
   fetchUpdateKnowledgeDocument,
-  fetchDeleteKnowledgeDocument,
-  fetchCreateKnowledge,
-  fetchGetKnowledgeList,
-  fetchGetKnowledgeDetail,
-  fetchUpdateKnowledge,
-  fetchDeleteKnowledge
+  fetchDeleteKnowledgeDocument
 } from './knowledge';
 export type { KnowledgeApi } from './knowledge';
 export * from './resume';

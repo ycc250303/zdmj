@@ -83,30 +83,3 @@ export function fetchRetryKnowledgeEmbedding(id: number) {
     timeout: 300000
   });
 }
-
-// ========== 兼容性函数 (保持向后兼容) ==========
-
-/** @deprecated 使用 fetchCreateKnowledgeDocument 代替 */
-export function fetchCreateKnowledge(data: KnowledgeApi.KnowledgeDocumentCreate, file: File) {
-  return fetchCreateKnowledgeDocument(data, file);
-}
-
-/** @deprecated 使用 fetchGetKnowledgeDocumentList 代替 */
-export function fetchGetKnowledgeList(params?: KnowledgeApi.KnowledgeQueryParams) {
-  return fetchGetKnowledgeDocumentList(params);
-}
-
-/** @deprecated 使用 fetchGetKnowledgeDocumentDetail 代替 */
-export function fetchGetKnowledgeDetail(id: number) {
-  return fetchGetKnowledgeDocumentDetail(id);
-}
-
-/** @deprecated 使用 fetchUpdateKnowledgeDocument 代替 */
-export function fetchUpdateKnowledge(data: KnowledgeApi.KnowledgeDocumentUpdate) {
-  return fetchUpdateKnowledgeDocument(data);
-}
-
-/** @deprecated 使用 fetchDeleteKnowledgeDocument 代替 */
-export function fetchDeleteKnowledge(id: number) {
-  return fetchDeleteKnowledgeDocument(id);
-}
