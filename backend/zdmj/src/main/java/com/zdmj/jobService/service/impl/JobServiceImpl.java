@@ -1,11 +1,15 @@
 package com.zdmj.jobService.service.impl;
 
-import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
-import com.zdmj.jobService.dto.JobListItemResponse;
+import com.zdmj.common.model.PageDTO;
+import com.zdmj.common.model.PageParameters;
+import com.zdmj.common.model.PageRequests;
+import com.zdmj.jobService.api.JobListItemResponse;
+import com.zdmj.jobService.api.JobReader;
 import com.zdmj.jobService.dto.JobPageQueryDTO;
 import com.zdmj.jobService.dto.JobRequest;
 import com.zdmj.jobService.dto.JobResponse;
@@ -15,28 +19,29 @@ import com.zdmj.jobService.enums.JobEmploymentEnum;
 import com.zdmj.jobService.mapper.CompanyMapper;
 import com.zdmj.jobService.mapper.JobMapper;
 import com.zdmj.jobService.service.JobService;
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.zdmj.common.model.PageDTO;
-import com.zdmj.common.model.PageRequests;
-import lombok.RequiredArgsConstructor;
-import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-import org.springframework.util.StringUtils;
-
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
-import java.util.concurrent.TimeUnit;
+import lombok.RequiredArgsConstructor;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.dao.DataAccessException;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.data.redis.core.script.RedisScript;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.util.StringUtils;
 
 @Service
 @RequiredArgsConstructor
-public class JobServiceImpl extends ServiceImpl<JobMapper, Job> implements JobService {
+public class JobServiceImpl implements JobService, JobReader {
 
-    /** 详情缓存键前缀，完整键为 {@code job:detail:v2:{id}}。 */
-    private static final String DETAIL_KEY_PREFIX = "job:detail:v2:";
+    /** 详情缓存键前缀，完整键为 {@code job:detail:{id}}。 */
+    private static final String DETAIL_KEY_PREFIX = "job:detail:";
 
-    /** 空值标记前缀。与详情键拼接后为 {@code null:value:job:detail:v2:{id}}。 */
+    /** 空值标记前缀。与详情键拼接后为 {@code null:value:job:detail:{id}}。 */
     private static final String NULL_VALUE_KEY_PREFIX = "null:value:";
 
     /** 详情缓存有效期，单位秒。 */
@@ -45,21 +50,61 @@ public class JobServiceImpl extends ServiceImpl<JobMapper, Job> implements JobSe
     /** 岗位不存在时的空值标记有效期，单位秒。 */
     private static final long NULL_TTL_SECONDS = 60L;
 
+    /** 岗位详情缓存的失效版本；不设置过期时间，避免旧查询误认为版本未变化。 */
+    private static final String CACHE_VERSION_KEY = "job:detail:version";
+
+    /** 只有数据库读取期间没有发生岗位缓存失效，才允许回填详情或空值标记。 */
+    private static final RedisScript<Long> CACHE_IF_UNCHANGED = loadScript("lua/cache_job_if_unchanged.lua");
+
+    /** 原子推进版本并清除两类缓存，阻止失效之前启动的查询回填旧内容。 */
+    private static final RedisScript<Long> INVALIDATE_CACHE = loadScript("lua/invalidate_job_cache.lua");
+
+    private final JobMapper jobMapper;
     private final CompanyMapper companyMapper;
     private final StringRedisTemplate redisTemplate;
     private final ObjectMapper objectMapper;
+    private final TransactionTemplate transactionTemplate;
+
+    private static RedisScript<Long> loadScript(String path) {
+        DefaultRedisScript<Long> script = new DefaultRedisScript<>();
+        script.setLocation(new ClassPathResource(path));
+        script.setResultType(Long.class);
+        return script;
+    }
 
     /**
-     * 查询岗位详情。
-     * 先读取空值标记，命中则抛出岗位不存在；再读取详情缓存，命中则反序列化后返回。
-     * 缓存未命中时查询数据库。数据库没有记录时写入 60 秒空值标记并抛出岗位不存在。
-     * 查到记录时写入 10 分钟详情缓存并返回。Redis 读写失败或缓存无法解析时异常向上抛出。
-     *
-     * @param id 岗位编号
+     * 获取岗位分析输入
+     * 
+     * @param id 岗位ID
+     * @return 岗位分析输入
+     */
+    @Override
+    public JobListItemResponse findAnalysisInput(Long id) {
+        return jobMapper.selectDetailById(id);
+    }
+
+    /**
+     * 锁定岗位分析输入
+     * 
+     * @param id 岗位ID
+     * @return 岗位分析输入
+     */
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public JobListItemResponse lockAnalysisInput(Long id) {
+        return jobMapper.selectAnalysisInputForShare(id);
+    }
+
+    /**
+     * 获取岗位详情
+     * 
+     * @param id 岗位ID
      * @return 岗位详情
      */
     @Override
+    @Transactional(propagation = Propagation.NEVER)
     public JobListItemResponse getDetail(Long id) {
+        // 1. 检查岗位是否存在
         String detailKey = DETAIL_KEY_PREFIX + id;
         String nullMarkerKey = NULL_VALUE_KEY_PREFIX + detailKey;
         if (Boolean.TRUE.equals(redisTemplate.hasKey(nullMarkerKey))) {
@@ -73,27 +118,32 @@ public class JobServiceImpl extends ServiceImpl<JobMapper, Job> implements JobSe
                 throw new IllegalStateException("岗位详情缓存无法解析: " + detailKey, exception);
             }
         }
-        JobListItemResponse dto = baseMapper.selectDetailById(id);
+        // 2. 获取岗位详情
+        String version = Objects.requireNonNullElse(redisTemplate.opsForValue().get(CACHE_VERSION_KEY), "0");
+        JobListItemResponse dto = jobMapper.selectDetailById(id);
         if (dto == null) {
-            redisTemplate.opsForValue().set(nullMarkerKey, "1", NULL_TTL_SECONDS, TimeUnit.SECONDS);
+            cacheIfUnchanged(version, nullMarkerKey, "1", NULL_TTL_SECONDS);
             throw new BusinessException(ErrorCode.JOB_NOT_FOUND);
         }
         try {
-            redisTemplate.opsForValue().set(
-                    detailKey,
-                    objectMapper.writeValueAsString(dto),
-                    DETAIL_TTL_SECONDS,
-                    TimeUnit.SECONDS);
+            cacheIfUnchanged(version, detailKey, objectMapper.writeValueAsString(dto), DETAIL_TTL_SECONDS);
         } catch (JsonProcessingException exception) {
             throw new IllegalStateException("岗位详情无法写入缓存: " + detailKey, exception);
         }
         return dto;
     }
 
+    /**
+     * 获取岗位列表
+     * 
+     * @param query 查询条件
+     * @return 岗位列表
+     */
     @Override
     public PageDTO<JobListItemResponse> getPage(JobPageQueryDTO query) {
+        // 1. 读取查询条件
         JobPageQueryDTO q = query != null ? query : new JobPageQueryDTO();
-        PageRequests.Normalized paging = PageRequests.normalize(q.getPage(), q.getLimit());
+        PageParameters paging = PageRequests.normalize(q.getPage(), q.getLimit());
 
         q.setCompanySizes(emptyToNull(q.getCompanySizes()));
         q.setFundingTypes(emptyToNull(q.getFundingTypes()));
@@ -102,11 +152,13 @@ public class JobServiceImpl extends ServiceImpl<JobMapper, Job> implements JobSe
         q.setJobName(StringUtils.hasText(q.getJobName()) ? q.getJobName().trim() : null);
         resolveSalaryQuery(q);
 
-        return PageDTO.from(baseMapper.selectJobPage(PageRequests.toPage(paging), q));
+        return PageDTO.from(jobMapper.selectJobPage(PageRequests.toPage(paging), q));
     }
 
     /**
-     * 用工类型与 salaryType 互斥；薪资区间仅在已明确薪资单位时生效。
+     * 解析薪资查询条件，设置薪资范围和用工类型
+     * 
+     * @param q 查询条件
      */
     private static void resolveSalaryQuery(JobPageQueryDTO q) {
         q.setFullTimeEmployment(null);
@@ -126,59 +178,85 @@ public class JobServiceImpl extends ServiceImpl<JobMapper, Job> implements JobSe
         } else {
             q.setResolvedSalaryType(null);
         }
-        if (q.getEmployment() == null && q.getResolvedSalaryType() == null && !Boolean.TRUE.equals(q.getFullTimeEmployment())) {
+        if (q.getEmployment() == null && q.getResolvedSalaryType() == null
+                && !Boolean.TRUE.equals(q.getFullTimeEmployment())) {
             q.setFilterSalaryMin(null);
             q.setFilterSalaryMax(null);
         } else {
-            validateSalaryFilterRange(q);
-        }
-    }
-
-    private static void validateSalaryFilterRange(JobPageQueryDTO q) {
-        Integer min = q.getFilterSalaryMin();
-        Integer max = q.getFilterSalaryMax();
-        if (min != null && max != null && min > max) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "最低薪资不能大于最高薪资");
+            Integer min = q.getFilterSalaryMin();
+            Integer max = q.getFilterSalaryMax();
+            if (min != null && max != null && min > max) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "最低薪资不能大于最高薪资");
+            }
         }
     }
 
     private static <T> List<T> emptyToNull(List<T> list) {
-        if (list == null || list.isEmpty()) {
-            return null;
-        }
-        return list;
+        return list == null || list.isEmpty() ? null : list;
     }
 
+    /**
+     * 创建岗位
+     * 
+     * @param dto 岗位请求
+     * @return 岗位响应
+     */
     @Override
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(propagation = Propagation.NEVER)
     public JobResponse create(JobRequest dto) {
-        Company company = resolveCompanyByName(dto);
-        Job job = new Job();
-        fillJobFromDto(job, dto, company);
-        save(job);
-        return convertToResponse(job);
+        JobResponse response = Objects.requireNonNull(transactionTemplate.execute(status -> {
+            Company company = resolveCompanyByName(dto);
+            Job job = new Job();
+            fillJobFromDto(job, dto, company);
+            if (jobMapper.insert(job) != 1 || job.getId() == null) {
+                throw new IllegalStateException("新增岗位必须写入一条记录并回填编号");
+            }
+            return convertToResponse(job);
+        }));
+        deleteDetailCache(response.id());
+        return response;
     }
 
+    /**
+     * 更新岗位
+     * @param dto 岗位请求
+     * @return 岗位响应
+     */
     @Override
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(propagation = Propagation.NEVER)
     public JobResponse update(JobRequest dto) {
-        Job existing = baseMapper.selectById(dto.id());
-        if (existing == null) {
-            throw new BusinessException(ErrorCode.JOB_NOT_FOUND);
-        }
-        Company company = resolveCompanyByName(dto);
-        fillJobFromDto(existing, dto, company);
-        updateById(existing);
+        JobResponse response = Objects.requireNonNull(transactionTemplate.execute(status -> {
+            Job existing = jobMapper.selectById(dto.id());
+            if (existing == null) {
+                throw new BusinessException(ErrorCode.JOB_NOT_FOUND);
+            }
+            Company company = resolveCompanyByName(dto);
+            fillJobFromDto(existing, dto, company);
+            int rows = jobMapper.updateById(existing);
+            if (rows == 0) {
+                throw new BusinessException(ErrorCode.JOB_NOT_FOUND);
+            }
+            if (rows != 1) {
+                throw new IllegalStateException("更新岗位必须影响一条记录");
+            }
+            return convertToResponse(existing);
+        }));
         deleteDetailCache(dto.id());
-        return convertToResponse(existing);
+        return response;
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(propagation = Propagation.NEVER)
     public void delete(Long id) {
-        if (!removeById(id)) {
-            throw new BusinessException(ErrorCode.JOB_NOT_FOUND);
-        }
+        transactionTemplate.executeWithoutResult(status -> {
+            int rows = jobMapper.deleteById(id);
+            if (rows == 0) {
+                throw new BusinessException(ErrorCode.JOB_NOT_FOUND);
+            }
+            if (rows != 1) {
+                throw new IllegalStateException("删除岗位必须影响一条记录");
+            }
+        });
         deleteDetailCache(id);
     }
 
@@ -195,22 +273,40 @@ public class JobServiceImpl extends ServiceImpl<JobMapper, Job> implements JobSe
     }
 
     /**
-     * 按公司名精确匹配，若不存在则自动创建
+     * 按名称复用公司；未命中时原子插入，并发冲突后读取已提交的同名公司。
+     *
+     * @param dto 岗位请求，其中公司名称作为唯一键
+     * @return 已有或新建的公司，不覆盖已有公司资料
+     * @throws IllegalStateException 插入结果异常或无法读取冲突公司时抛出
      */
     private Company resolveCompanyByName(JobRequest dto) {
+        // 1. 按唯一名称查找已有公司
         Company company = companyMapper.selectOne(
                 new LambdaQueryWrapper<Company>().eq(Company::getName, dto.companyName()));
         if (company != null) {
             return company;
         }
+        // 2. 原子插入新公司，同名冲突时保留已有记录
         Company created = new Company();
         created.setName(dto.companyName());
         created.setSize(Objects.requireNonNullElse(dto.companySize(), 1));
         created.setType(dto.companyFundingType());
         created.setIndustries(dto.companyIndustries() == null ? new ArrayList<>() : dto.companyIndustries());
         created.setIntroduction(dto.companyIntroduction());
-        companyMapper.insert(created);
-        return created;
+        int inserted = companyMapper.insertIfAbsent(created);
+        if (inserted == 1 && created.getId() != null) {
+            return created;
+        }
+        if (inserted != 0) {
+            throw new IllegalStateException("新增公司必须写入一条记录并回填编号，或命中同名冲突");
+        }
+        // 3. READ COMMITTED 下以新语句读取并发事务已提交的公司
+        Company existing = companyMapper.selectOne(
+                new LambdaQueryWrapper<Company>().eq(Company::getName, dto.companyName()));
+        if (existing == null) {
+            throw new IllegalStateException("同名冲突后必须能够读取已有公司");
+        }
+        return existing;
     }
 
     private void patchJobFromDto(JobRequest dto, Job job) {
@@ -240,10 +336,38 @@ public class JobServiceImpl extends ServiceImpl<JobMapper, Job> implements JobSe
         }
     }
 
+    /**
+     * 删除岗位详情缓存
+     * 
+     * @param id 岗位ID
+     */
     private void deleteDetailCache(Long id) {
         String detailKey = DETAIL_KEY_PREFIX + id;
-        redisTemplate.delete(detailKey);
-        redisTemplate.delete(NULL_VALUE_KEY_PREFIX + detailKey);
+        try {
+            Long result = redisTemplate.execute(INVALIDATE_CACHE,
+                    List.of(CACHE_VERSION_KEY, detailKey, NULL_VALUE_KEY_PREFIX + detailKey));
+            if (!Long.valueOf(1).equals(result)) {
+                throw new IllegalStateException("岗位缓存失效脚本返回异常结果: " + id);
+            }
+        } catch (DataAccessException exception) {
+            throw new BusinessException(ErrorCode.JOB_CACHE_INVALIDATION_FAILED, exception);
+        }
+    }
+
+    /**
+     * 按读取前的版本回填缓存；版本变化时保留本次数据库读取结果，仅放弃缓存回填。
+     *
+     * @param version    数据库读取前的缓存失效版本
+     * @param key        详情或空值标记的缓存键
+     * @param value      缓存内容
+     * @param ttlSeconds 缓存有效秒数
+     */
+    private void cacheIfUnchanged(String version, String key, String value, long ttlSeconds) {
+        Long result = redisTemplate.execute(CACHE_IF_UNCHANGED, List.of(CACHE_VERSION_KEY, key),
+                version, value, Long.toString(ttlSeconds));
+        if (!Long.valueOf(0).equals(result) && !Long.valueOf(1).equals(result)) {
+            throw new IllegalStateException("岗位缓存回填脚本返回异常结果: " + key);
+        }
     }
 
     private JobResponse convertToResponse(Job job) {

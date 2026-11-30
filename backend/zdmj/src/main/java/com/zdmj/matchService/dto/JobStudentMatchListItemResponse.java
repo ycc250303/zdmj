@@ -10,8 +10,8 @@ import java.time.LocalDateTime;
  *
  * @param id 匹配记录 ID
  * @param jobId 岗位 ID
- * @param jobName 岗位名称（来自 jobs）
- * @param companyName 公司名称（来自 jobs.company_name）
+ * @param jobName 岗位名称（来自 jobs）；岗位已删除时为 null，前端显示岗位信息已失效
+ * @param companyName 公司名称（来自 jobs.company_name）；岗位已删除时为 null
  * @param overallScore 综合匹配度 0~100
  * @param keySkillMatchRate 关键技能匹配率 0~1
  * @param summary 一句话总结

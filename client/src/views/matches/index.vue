@@ -86,7 +86,7 @@ onMounted(() => {
             <div class="min-w-0 flex-1">
               <div class="mb-2 flex flex-wrap items-center gap-3">
                 <h3 class="text-xl text-slate-800 font-bold dark:text-gray-200">
-                  {{ item.jobName || '-' }}
+                  {{ item.jobName || $t('page.jobs.infoExpired') }}
                 </h3>
                 <NTag type="success" size="small">
                   {{ $t('page.matches.overallScore') }} {{ formatScore(item.overallScore) }}

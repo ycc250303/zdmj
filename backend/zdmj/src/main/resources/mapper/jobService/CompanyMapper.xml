@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.zdmj.jobService.mapper.CompanyMapper">
+    <insert id="insertIfAbsent" useGeneratedKeys="true" keyProperty="id" keyColumn="id">
+        INSERT INTO companies (name, industries, size, type, introduction, created_at, updated_at)
+        VALUES (#{name}, #{industries,typeHandler=com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler},
+                #{size}, #{type}, #{introduction}, #{createdAt}, #{updatedAt})
+        ON CONFLICT (name) DO NOTHING
+    </insert>
+</mapper>

@@ -1,5 +1,20 @@
 package com.zdmj.contract;
 
+import com.zdmj.common.config.WebMvcConfig;
+import com.zdmj.common.exception.ErrorCode;
+import com.zdmj.common.exception.GlobalExceptionHandler;
+import com.zdmj.common.exception.ProblemDetailSupport;
+import com.zdmj.contract.support.ContractProbeController;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.servlet.MockMvc;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -8,21 +23,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
-
-import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.context.annotation.Import;
-import org.springframework.http.MediaType;
-import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.web.servlet.MockMvc;
-
-import com.zdmj.common.config.WebMvcConfig;
-import com.zdmj.common.exception.ErrorCode;
-import com.zdmj.common.exception.GlobalExceptionHandler;
-import com.zdmj.common.exception.ProblemDetailSupport;
-import com.zdmj.contract.support.ContractProbeController;
 
 @WebMvcTest(controllers = ContractProbeController.class, useDefaultFilters = false)
 @Import({ContractProbeController.class, GlobalExceptionHandler.class, WebMvcConfig.class})
@@ -34,6 +34,30 @@ class ProblemDetailsContractTest {
 
     @Autowired
     private MockMvc mockMvc;
+
+    @ParameterizedTest
+    @CsvSource({
+            "USER_NOT_LOGIN,401,1002", "NO_PERMISSION,403,1003",
+            "CONVERSATION_CONFIG_LOCKED,409,9006", "CONVERSATION_GENERATING,409,9007",
+            "KNOWLEDGE_DOCUMENT_STATE_CONFLICT,409,8016", "USER_LLM_NOT_CONFIGURED,428,2010",
+            "AUTH_STORE_UNAVAILABLE,503,1012", "FILE_STORAGE_UNAVAILABLE,503,1013",
+            "CAPTCHA_STORE_UNAVAILABLE,503,2015", "CAPTCHA_MAIL_UNAVAILABLE,503,2016",
+            "JOB_CACHE_INVALIDATION_FAILED,503,10002"
+    })
+    void 关键业务拒绝与运维故障_保留明确HTTP映射(ErrorCode error, int httpStatus, int code) throws Exception {
+        String path = BASE + "/business/" + error.name();
+        mockMvc.perform(get(path))
+                .andExpect(status().is(httpStatus))
+                .andExpect(content().contentType(ProblemDetailSupport.PROBLEM_JSON))
+                .andExpect(jsonPath("$.status").value(httpStatus))
+                .andExpect(jsonPath("$.code").value(code))
+                .andExpect(jsonPath("$.title").value(error.getMessage()))
+                .andExpect(jsonPath("$.detail").value(error.getMessage()))
+                .andExpect(jsonPath("$.instance").value(path))
+                .andExpect(jsonPath("$.trace").doesNotExist())
+                .andExpect(jsonPath("$.cause").doesNotExist())
+                .andExpect(jsonPath("$.data").doesNotExist());
+    }
 
     @Test
     void 业务异常_简历不存在_返回404与业务码且不含堆栈() throws Exception {

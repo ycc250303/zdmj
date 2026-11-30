@@ -1,19 +1,17 @@
 package com.zdmj.integration.persistence;
 
-import static org.assertj.core.api.Assertions.assertThat;
-
+import com.jayway.jsonpath.JsonPath;
+import com.zdmj.testsupport.ApiClient;
+import com.zdmj.testsupport.DatabaseCleaner;
+import com.zdmj.testsupport.IntegrationTestBase;
+import com.zdmj.testsupport.TestJwt;
+import com.zdmj.testsupport.TestUsers;
 import java.util.List;
-
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.test.web.servlet.MockMvc;
-
-import com.jayway.jsonpath.JsonPath;
-import com.zdmj.testsupport.ApiClient;
-import com.zdmj.testsupport.IntegrationTestBase;
-import com.zdmj.testsupport.TestJwt;
-import com.zdmj.testsupport.TestUsers;
+import static org.assertj.core.api.Assertions.assertThat;
 
 @AutoConfigureMockMvc
 class PaginationQueryIT extends IntegrationTestBase {
@@ -23,7 +21,7 @@ class PaginationQueryIT extends IntegrationTestBase {
     private final TestJwt testJwt;
 
     @Autowired
-    PaginationQueryIT(com.zdmj.testsupport.DatabaseCleaner databaseCleaner, MockMvc mockMvc, TestUsers testUsers,
+    PaginationQueryIT(DatabaseCleaner databaseCleaner, MockMvc mockMvc, TestUsers testUsers,
             TestJwt testJwt) {
         super(databaseCleaner);
         this.api = new ApiClient(mockMvc);

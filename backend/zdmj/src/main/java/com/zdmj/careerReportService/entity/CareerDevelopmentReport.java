@@ -24,6 +24,9 @@ public class CareerDevelopmentReport extends BaseEntity {
     @TableId(type = IdType.AUTO)
     private Long id;
 
+    /** 当前修改版本，对应 revision；初始为 1，正文或检查结果 CAS 成功后递增。 */
+    private Long revision;
+
     /**
      * 用户ID（逻辑外键：users.id）
      */

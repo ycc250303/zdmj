@@ -1,59 +1,58 @@
 package com.zdmj.resumeService.service.impl;
 
+import com.zdmj.aiService.api.ModelGateway;
+import com.zdmj.aiService.api.ModelRequest;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
-import com.zdmj.aiService.api.ModelGateway;
-import com.zdmj.aiService.api.ModelRequest;
-import com.zdmj.common.util.PdfParserUtil;
+import com.zdmj.common.document.DocumentTextExtractor;
 import com.zdmj.resumeService.dto.ResumeContentResponse;
 import com.zdmj.resumeService.dto.ResumeContentSaveRequest;
-import com.zdmj.resumeService.dto.ResumePersonalInfoDTO;
+import com.zdmj.resumeService.dto.ResumeImportAwardItem;
+import com.zdmj.resumeService.dto.ResumeImportCareerItem;
+import com.zdmj.resumeService.dto.ResumeImportEducationItem;
 import com.zdmj.resumeService.dto.ResumeImportParseRequest;
 import com.zdmj.resumeService.dto.ResumeImportParseResponse;
+import com.zdmj.resumeService.dto.ResumeImportProjectItem;
+import com.zdmj.resumeService.dto.ResumePersonalInfoDTO;
 import com.zdmj.resumeService.dto.SkillRequest;
-import com.zdmj.resumeService.entity.Skill;
-import com.zdmj.resumeService.mapper.AwardMapper;
-import com.zdmj.resumeService.mapper.CareerMapper;
-import com.zdmj.resumeService.mapper.EducationMapper;
-import com.zdmj.resumeService.mapper.ProjectExperienceMapper;
 import com.zdmj.resumeService.mapper.ResumeContentRow;
 import com.zdmj.resumeService.mapper.ResumeMapper;
-import com.zdmj.resumeService.mapper.SkillMapper;
 import com.zdmj.resumeService.service.AwardService;
-import com.zdmj.userAuthService.dto.UserUpdateRequest;
-import com.zdmj.userAuthService.service.UserLoginService;
 import com.zdmj.resumeService.service.CareerService;
 import com.zdmj.resumeService.service.EducationService;
 import com.zdmj.resumeService.service.ProjectExperienceService;
+import com.zdmj.resumeService.service.ResumeSectionValidator;
 import com.zdmj.resumeService.service.SkillService;
+import com.zdmj.userAuthService.api.AccountProfileUpdate;
+import com.zdmj.userAuthService.api.AccountProfileUpdater;
 import jakarta.validation.Validator;
-import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
+import java.io.IOException;
+import java.io.InputStream;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Set;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
+import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
-
-import java.time.LocalDate;
-import java.io.IOException;
-import java.io.InputStream;
-import java.util.List;
-
+import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
 import org.springframework.web.multipart.MultipartFile;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.mock;
-import static org.mockito.ArgumentMatchers.same;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
@@ -65,42 +64,48 @@ class ResumeServiceImplTest {
     @Mock
     private ResumeMapper resumeMapper;
     @Mock
-    private EducationMapper educationMapper;
-    @Mock
-    private ProjectExperienceMapper projectExperienceMapper;
-    @Mock
-    private CareerMapper careerMapper;
-    @Mock
-    private AwardMapper awardMapper;
-    @Mock
-    private SkillMapper skillMapper;
-    @Mock
-    private UserLoginService userService;
-    @Mock
-    private ModelGateway modelGateway;
-    @Mock
     private EducationService educationService;
+    @Mock
+    private ProjectExperienceService projectExperienceService;
     @Mock
     private CareerService careerService;
     @Mock
     private AwardService awardService;
     @Mock
-    private ProjectExperienceService projectExperienceService;
-    @Mock
     private SkillService skillService;
+    @Mock
+    private AccountProfileUpdater userService;
+    @Mock
+    private ModelGateway modelGateway;
     @Mock
     private Validator validator;
     @Mock
-    private PdfParserUtil pdfParserUtil;
+    private DocumentTextExtractor textExtractor;
 
     private ResumeServiceImpl resumeService;
 
     @BeforeEach
     void setUp() {
         resumeService = new ResumeServiceImpl(
-                educationMapper, projectExperienceMapper, careerMapper, awardMapper, skillMapper, resumeMapper,
-                userService, modelGateway, educationService, careerService, awardService, projectExperienceService,
-                skillService, validator, pdfParserUtil, Jackson2ObjectMapperBuilder.json().build());
+                educationService, projectExperienceService, careerService, awardService, skillService, resumeMapper,
+                userService, modelGateway, new ResumeSectionValidator(validator), textExtractor, Jackson2ObjectMapperBuilder.json().build());
+    }
+
+    @Test
+    void 上传文件解析读取失败保留原因并关闭输入流() throws Exception {
+        MultipartFile file = Mockito.mock(MultipartFile.class);
+        InputStream input = Mockito.mock(InputStream.class);
+        doReturn(false).when(file).isEmpty();
+        doReturn(input).when(file).getInputStream();
+        IOException cause = new IOException("request read failed");
+        doThrow(cause).when(textExtractor).extractText(same(input), eq(100_000));
+
+        BusinessException failure = assertThrows(BusinessException.class, () -> resumeService.parseImport(actor, file));
+
+        assertEquals(ErrorCode.FILE_READ_FAILED.getCode(), failure.getCode());
+        assertEquals(cause, failure.getCause());
+        verify(input).close();
+        verify(modelGateway, never()).generateStructured(any(), any(), any());
     }
 
     @Test
@@ -114,7 +119,7 @@ class ResumeServiceImplTest {
         assertEquals(1, out.size());
         assertEquals(9L, out.get(0).skills().get(0).id());
         assertEquals("Java", out.get(0).skills().get(0).name());
-        verify(educationMapper, never()).selectByUserId(any());
+        Mockito.verifyNoInteractions(educationService);
     }
 
     @Test
@@ -156,7 +161,7 @@ class ResumeServiceImplTest {
         assertEquals("张三", out.personalInfo().name());
         assertEquals("https://example.com", out.personalInfo().homepageUrl());
         assertEquals("上海", out.personalInfo().preferredWorkCity());
-        verify(educationMapper, never()).selectByUserId(any());
+        Mockito.verifyNoInteractions(educationService);
     }
 
     @Test
@@ -190,11 +195,11 @@ class ResumeServiceImplTest {
     }
 
     @Test
-    void parseImport_success_shouldNormalizeAndUseDeepSeekFlash() {
+    void parseImport_success_shouldNormalizeAndUseImportPrompt() {
         ResumeImportParseRequest request = new ResumeImportParseRequest("resume body");
 
         ResumeImportParseResponse llmResult = new ResumeImportParseResponse();
-        ResumeImportParseResponse.EducationItem edu = new ResumeImportParseResponse.EducationItem();
+        ResumeImportEducationItem edu = new ResumeImportEducationItem();
         edu.setSchool("SCU");
         edu.setMajor("SE");
         edu.setDegree(99);
@@ -202,7 +207,7 @@ class ResumeServiceImplTest {
         edu.setEndDate("至今");
         llmResult.setEducations(List.of(edu));
 
-        ResumeImportParseResponse.CareerItem blankCareer = new ResumeImportParseResponse.CareerItem();
+        ResumeImportCareerItem blankCareer = new ResumeImportCareerItem();
         llmResult.setCareers(List.of(blankCareer));
 
         doReturn(llmResult).when(modelGateway).generateStructured(any(), argThat(ResumeServiceImplTest::resumeImportRequest), eq(ResumeImportParseResponse.class));
@@ -215,6 +220,8 @@ class ResumeServiceImplTest {
         assertEquals("2020-09-01", out.getEducations().get(0).getStartDate());
         assertEquals(null, out.getEducations().get(0).getEndDate());
         assertEquals(0, out.getCareers().size());
+        assertEquals(0, out.getAwards().size());
+        verify(modelGateway).generateStructured(any(), argThat(ResumeServiceImplTest::resumeImportRequest), eq(ResumeImportParseResponse.class));
     }
 
     @Test
@@ -222,7 +229,7 @@ class ResumeServiceImplTest {
         ResumeImportParseRequest request = new ResumeImportParseRequest("resume");
 
         ResumeImportParseResponse llmResult = new ResumeImportParseResponse();
-        ResumeImportParseResponse.EducationItem edu = new ResumeImportParseResponse.EducationItem();
+        ResumeImportEducationItem edu = new ResumeImportEducationItem();
         edu.setSchool("SCU");
         edu.setStartDate("2020");
         edu.setEndDate("2022年");
@@ -241,7 +248,7 @@ class ResumeServiceImplTest {
         ResumeImportParseRequest request = new ResumeImportParseRequest("resume");
 
         ResumeImportParseResponse llmResult = new ResumeImportParseResponse();
-        ResumeImportParseResponse.CareerItem career = new ResumeImportParseResponse.CareerItem();
+        ResumeImportCareerItem career = new ResumeImportCareerItem();
         career.setCompany("ACME");
         career.setStartDate("2021年3月");
         llmResult.setCareers(List.of(career));
@@ -258,7 +265,7 @@ class ResumeServiceImplTest {
         ResumeImportParseRequest request = new ResumeImportParseRequest("2024年同济大学本科生奖学金");
 
         ResumeImportParseResponse llmResult = new ResumeImportParseResponse();
-        ResumeImportParseResponse.AwardItem award = new ResumeImportParseResponse.AwardItem();
+        ResumeImportAwardItem award = new ResumeImportAwardItem();
         award.setName("2024年同济大学本科生奖学金");
         llmResult.setAwards(List.of(award));
 
@@ -281,13 +288,13 @@ class ResumeServiceImplTest {
     """);
 
         ResumeImportParseResponse llmResult = new ResumeImportParseResponse();
-        ResumeImportParseResponse.AwardItem scholarship = new ResumeImportParseResponse.AwardItem();
+        ResumeImportAwardItem scholarship = new ResumeImportAwardItem();
         scholarship.setName("同济大学本科优秀学生奖学金二等奖");
         scholarship.setAwardDate("2025-01-01");
-        ResumeImportParseResponse.AwardItem first = new ResumeImportParseResponse.AwardItem();
+        ResumeImportAwardItem first = new ResumeImportAwardItem();
         first.setName("2025年中国高校计算机大赛智能交互创新赛全国一等奖");
         first.setAwardDate("2025-01-01");
-        ResumeImportParseResponse.AwardItem second = new ResumeImportParseResponse.AwardItem();
+        ResumeImportAwardItem second = new ResumeImportAwardItem();
         second.setName("AIGC创新赛全国三等奖");
         second.setAwardDate("2025-01-01");
         llmResult.setAwards(List.of(scholarship, first, second));
@@ -315,7 +322,7 @@ class ResumeServiceImplTest {
     """);
 
         ResumeImportParseResponse llmResult = new ResumeImportParseResponse();
-        ResumeImportParseResponse.AwardItem competition = new ResumeImportParseResponse.AwardItem();
+        ResumeImportAwardItem competition = new ResumeImportAwardItem();
         competition.setName("全国大学生数学建模竞赛省一等奖");
         competition.setAwardDate("2023-11-01");
         llmResult.setAwards(List.of(competition));
@@ -330,23 +337,11 @@ class ResumeServiceImplTest {
     }
 
     @Test
-    void parseImport_emptyAwardsFromLlm_shouldKeepEmptyList() {
-        ResumeImportParseRequest request = new ResumeImportParseRequest("resume body");
-
-        doReturn(new ResumeImportParseResponse()).when(modelGateway).generateStructured(any(), argThat(ResumeServiceImplTest::resumeImportRequest), eq(ResumeImportParseResponse.class));
-
-        ResumeImportParseResponse out = resumeService.parseImport(actor, request);
-
-        assertEquals(0, out.getAwards().size());
-        verify(modelGateway, times(1)).generateStructured(any(), argThat(ResumeServiceImplTest::resumeImportRequest), eq(ResumeImportParseResponse.class));
-    }
-
-    @Test
     void parseImport_projectDescriptionMentioningAward_shouldNotInventAward() {
         ResumeImportParseRequest request = new ResumeImportParseRequest("resume");
 
         ResumeImportParseResponse llmResult = new ResumeImportParseResponse();
-        ResumeImportParseResponse.ProjectItem project = new ResumeImportParseResponse.ProjectItem();
+        ResumeImportProjectItem project = new ResumeImportProjectItem();
         project.setName("CoEdit");
         project.setRole("负责人");
         project.setStartDate("2025-05-01");
@@ -385,13 +380,13 @@ class ResumeServiceImplTest {
         InputStream input = mock(InputStream.class);
         doReturn(false).when(file).isEmpty();
         doReturn(input).when(file).getInputStream();
-        doReturn("简历文本").when(pdfParserUtil).extractText(same(input));
+        doReturn("简历文本").when(textExtractor).extractText(same(input), eq(100_000));
         doReturn(new ResumeImportParseResponse()).when(modelGateway)
                 .generateStructured(same(actor), any(), eq(ResumeImportParseResponse.class));
 
         resumeService.parseImport(actor, file);
 
-        var order = org.mockito.Mockito.inOrder(input, modelGateway);
+        var order = Mockito.inOrder(input, modelGateway);
         order.verify(input).close();
         order.verify(modelGateway).generateStructured(same(actor),
                 argThat(value -> value.message().equals("简历文本")), eq(ResumeImportParseResponse.class));
@@ -404,9 +399,9 @@ class ResumeServiceImplTest {
         doReturn(false).when(file).isEmpty();
         doReturn(input).when(file).getInputStream();
         BusinessException failure = new BusinessException(ErrorCode.VALIDATION_ERROR, "文件文本提取失败");
-        doThrow(failure).when(pdfParserUtil).extractText(same(input));
+        doThrow(failure).when(textExtractor).extractText(same(input), eq(100_000));
 
-        org.junit.jupiter.api.Assertions.assertSame(failure,
+        Assertions.assertSame(failure,
                 assertThrows(BusinessException.class, () -> resumeService.parseImport(actor, file)));
         verify(input).close();
         verify(modelGateway, never()).generateStructured(any(), any(), any());
@@ -436,171 +431,47 @@ class ResumeServiceImplTest {
     }
 
     @Test
-    void saveMyResumeContent_shouldSyncSkill() {
-        doReturn(List.of()).when(educationMapper).selectByUserId(1L);
-        doReturn(List.of()).when(careerMapper).selectByUserId(1L);
-        doReturn(List.of()).when(projectExperienceMapper).selectByUserId(1L);
-        doReturn(List.of()).when(awardMapper).selectByUserId(1L);
-        Skill existingSkill = new Skill();
-        existingSkill.setId(9L);
-        existingSkill.setUserId(1L);
-        doReturn(List.of(existingSkill)).when(skillMapper).selectByUserId(1L);
-        doReturn(java.util.Set.of()).when(validator).validate(any(), any(Class[].class));
+    void saveImportedContent_shouldUpdatePersonalInfoThroughPublicInterface() {
+        doReturn(Set.of()).when(validator).validate(any(), any(Class[].class));
         doReturn(emptyContent()).when(resumeMapper).selectContentByUserId(1L);
-
-        var request = new com.zdmj.resumeService.dto.ResumeContentSaveRequest();
-        var skill = new com.zdmj.resumeService.dto.SkillRequest(9L, "Java", null);
-
-        request.setSkills(List.of(skill));
-        request.setEducations(List.of());
-        request.setCareers(List.of());
-        request.setProjects(List.of());
-        request.setAwards(List.of());
-
-        resumeService.saveMyResumeContent(actor, request);
-
-        verify(skillService).updateOwned(eq(existingSkill), any());
-        verify(skillMapper, never()).selectById(any());
-        verify(userService, never()).updateProfile(eq(actor), any(), any());
-    }
-
-    @Test
-    void saveMyResumeContent_duplicateSkillId_shouldUpdateEachSubmission() {
-        doReturn(List.of()).when(educationMapper).selectByUserId(1L);
-        doReturn(List.of()).when(careerMapper).selectByUserId(1L);
-        doReturn(List.of()).when(projectExperienceMapper).selectByUserId(1L);
-        doReturn(List.of()).when(awardMapper).selectByUserId(1L);
-        Skill existingSkill = new Skill();
-        existingSkill.setId(9L);
-        existingSkill.setUserId(1L);
-        doReturn(List.of(existingSkill)).when(skillMapper).selectByUserId(1L);
-        doReturn(java.util.Set.of()).when(validator).validate(any(), any(Class[].class));
-        doReturn(emptyContent()).when(resumeMapper).selectContentByUserId(1L);
-
-        SkillRequest first = new SkillRequest(9L, "Java", null);
-
-        SkillRequest second = new SkillRequest(9L, "Python", null);
-
-        ResumeContentSaveRequest request = new ResumeContentSaveRequest();
-        request.setSkills(List.of(first, second));
-        request.setEducations(List.of());
-        request.setCareers(List.of());
-        request.setProjects(List.of());
-        request.setAwards(List.of());
-
-        resumeService.saveMyResumeContent(actor, request);
-
-        verify(skillService, times(2)).updateOwned(eq(existingSkill), any());
-        verify(skillMapper, never()).selectById(any());
-        verify(skillService, never()).deleteOwned(any());
-    }
-
-    @Test
-    void saveMyResumeContent_emptySkills_shouldDeleteExisting() {
-        doReturn(List.of()).when(educationMapper).selectByUserId(1L);
-        doReturn(List.of()).when(careerMapper).selectByUserId(1L);
-        doReturn(List.of()).when(projectExperienceMapper).selectByUserId(1L);
-        doReturn(List.of()).when(awardMapper).selectByUserId(1L);
-        Skill existingSkill = new Skill();
-        existingSkill.setId(9L);
-        existingSkill.setUserId(1L);
-        doReturn(List.of(existingSkill)).when(skillMapper).selectByUserId(1L);
-        doReturn(emptyContent()).when(resumeMapper).selectContentByUserId(1L);
-
         ResumeContentSaveRequest request = new ResumeContentSaveRequest();
         request.setSkills(List.of());
         request.setEducations(List.of());
         request.setCareers(List.of());
         request.setProjects(List.of());
         request.setAwards(List.of());
-
-        resumeService.saveMyResumeContent(actor, request);
-
-        verify(skillService).deleteOwned(9L);
-        verify(skillMapper, never()).selectById(any());
-        verify(skillService, never()).create(eq(actor), any());
-        verify(skillService, never()).updateOwned(any(), any());
-    }
-
-    @Test
-    void saveMyResumeContent_shouldUpdatePersonalInfoThroughUserService() {
-        doReturn(List.of()).when(educationMapper).selectByUserId(1L);
-        doReturn(List.of()).when(careerMapper).selectByUserId(1L);
-        doReturn(List.of()).when(projectExperienceMapper).selectByUserId(1L);
-        doReturn(List.of()).when(awardMapper).selectByUserId(1L);
-        Skill existingSkill = new Skill();
-        existingSkill.setId(9L);
-        existingSkill.setUserId(1L);
-        doReturn(List.of(existingSkill)).when(skillMapper).selectByUserId(1L);
-        doReturn(java.util.Set.of()).when(validator).validate(any(), any(Class[].class));
-        doReturn(emptyContent()).when(resumeMapper).selectContentByUserId(1L);
-
-        ResumePersonalInfoDTO personalInfo = new ResumePersonalInfoDTO("  张三  ", "", " https://example.com ", " 上海 ");
-
-        ResumeContentSaveRequest request = new ResumeContentSaveRequest();
-        SkillRequest skill = new SkillRequest(9L, "Java", null);
-
-        request.setSkills(List.of(skill));
-        request.setEducations(List.of());
-        request.setCareers(List.of());
-        request.setProjects(List.of());
-        request.setAwards(List.of());
-        request.setPersonalInfo(personalInfo);
-
-        resumeService.saveMyResumeContent(actor, request);
-
-        ArgumentCaptor<UserUpdateRequest> update = ArgumentCaptor.forClass(UserUpdateRequest.class);
-        verify(userService).updateProfile(eq(actor), eq(1L), update.capture());
+        request.setPersonalInfo(new ResumePersonalInfoDTO("  张三  ", "", " https://example.com ", " 上海 "));
+        resumeService.saveImportedContent(actor, request);
+        verify(skillService).replaceAll(actor, request.getSkills());
+        verify(educationService).replaceAll(actor, request.getEducations());
+        verify(careerService).replaceAll(actor, request.getCareers());
+        verify(projectExperienceService).replaceAll(actor, request.getProjects());
+        verify(awardService).replaceAll(actor, request.getAwards());
+        ArgumentCaptor<AccountProfileUpdate> update = ArgumentCaptor.forClass(AccountProfileUpdate.class);
+        verify(userService).synchronizeProfile(eq(actor), update.capture());
         assertEquals("  张三  ", update.getValue().name());
         assertEquals("", update.getValue().phone());
         assertEquals(" https://example.com ", update.getValue().website());
         assertEquals(" 上海 ", update.getValue().preferredWorkCity());
-        verify(skillMapper, never()).selectById(any());
     }
 
     @Test
-    void saveMyResumeContent_foreignSkillId_shouldRejectWithoutWrite() {
-        doReturn(List.of()).when(skillMapper).selectByUserId(1L);
-        Skill foreign = new Skill();
-        foreign.setId(9L);
-        foreign.setUserId(2L);
-        doReturn(foreign).when(skillMapper).selectById(9L);
-        doReturn(java.util.Set.of()).when(validator).validate(any(), any(Class[].class));
-
-        SkillRequest skill = new SkillRequest(9L, "Java", null);
-
-        ResumeContentSaveRequest request = new ResumeContentSaveRequest();
-        request.setSkills(List.of(skill));
-        request.setEducations(List.of());
-        request.setCareers(List.of());
-        request.setProjects(List.of());
-        request.setAwards(List.of());
-
-        BusinessException ex = assertThrows(BusinessException.class, () -> resumeService.saveMyResumeContent(actor, request));
-
-        assertEquals(ErrorCode.NO_PERMISSION.getCode(), ex.getCode());
-        verify(skillService, never()).updateOwned(any(), any());
-    }
-
-    @Test
-    void saveMyResumeContent_missingSkillId_shouldRejectWithoutWrite() {
-        doReturn(List.of()).when(skillMapper).selectByUserId(1L);
-        doReturn(null).when(skillMapper).selectById(9L);
-        doReturn(java.util.Set.of()).when(validator).validate(any(), any(Class[].class));
-
-        SkillRequest skill = new SkillRequest(9L, "Java", null);
-
-        ResumeContentSaveRequest request = new ResumeContentSaveRequest();
-        request.setSkills(List.of(skill));
-        request.setEducations(List.of());
-        request.setCareers(List.of());
-        request.setProjects(List.of());
-        request.setAwards(List.of());
-
-        BusinessException ex = assertThrows(BusinessException.class, () -> resumeService.saveMyResumeContent(actor, request));
-
-        assertEquals(ErrorCode.SKILL_NOT_FOUND.getCode(), ex.getCode());
-        verify(skillService, never()).updateOwned(any(), any());
+    void 栏目保存_委托对应业务服务并返回聚合查询结果() {
+        ResumeContentRow row = emptyContent();
+        row.setSkills("[{\"id\":9,\"name\":\"Java\"}]");
+        doReturn(row).when(resumeMapper).selectContentByUserId(1L);
+        List<SkillRequest> skills = List.of(new SkillRequest(null, "Java", null));
+        assertEquals("Java", resumeService.saveSkills(actor, skills).skills().get(0).name());
+        resumeService.saveEducations(actor, List.of());
+        resumeService.saveCareers(actor, List.of());
+        resumeService.saveProjects(actor, List.of());
+        resumeService.saveAwards(actor, List.of());
+        verify(skillService).replaceAll(same(actor), same(skills));
+        verify(educationService).replaceAll(actor, List.of());
+        verify(careerService).replaceAll(actor, List.of());
+        verify(projectExperienceService).replaceAll(actor, List.of());
+        verify(awardService).replaceAll(actor, List.of());
+        verify(resumeMapper, times(5)).selectContentByUserId(1L);
     }
 
     private static ResumeContentRow emptyContent() {

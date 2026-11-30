@@ -1,25 +1,27 @@
 package com.zdmj.aiService.service.impl;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
-import static org.mockito.Mockito.when;
-
+import com.zdmj.aiService.dto.ResolvedModelConfiguration;
+import com.zdmj.aiService.dto.UserLlmConfigRequest;
+import com.zdmj.aiService.enums.ModelCode;
+import com.zdmj.aiService.mapper.UserLlmConfigMapper;
+import com.zdmj.aiService.support.ModelClientFactory;
+import com.zdmj.aiService.support.UserApiKeyCipher;
+import com.zdmj.aiService.support.UserModelConfigurationReader;
+import com.zdmj.common.context.CurrentActor;
+import com.zdmj.common.exception.BusinessException;
+import com.zdmj.common.exception.ErrorCode;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
-
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentMatchers;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -29,17 +31,16 @@ import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
-
-import com.zdmj.aiService.support.ModelClientFactory;
-import com.zdmj.aiService.dto.UserLlmConfigRequest;
-import com.zdmj.aiService.enums.ModelCode;
-import com.zdmj.aiService.mapper.UserLlmConfigMapper;
-import com.zdmj.aiService.support.UserModelConfigurationReader.ResolvedConfiguration;
-import com.zdmj.aiService.support.UserApiKeyCipher;
-import com.zdmj.aiService.support.UserModelConfigurationReader;
-import com.zdmj.common.context.CurrentActor;
-import com.zdmj.common.exception.BusinessException;
-import com.zdmj.common.exception.ErrorCode;
+import org.springframework.web.client.ResourceAccessException;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class UserLlmConfigServiceImplTest {
@@ -68,7 +69,7 @@ class UserLlmConfigServiceImplTest {
     void getMyConfig_shouldUseSharedReaderAndOnlyExposeMaskedKey() {
         CurrentActor actor = new CurrentActor(7L);
         when(reader.find(actor)).thenReturn(Optional.of(
-                new ResolvedConfiguration(ModelCode.DEEPSEEK_FLASH, "sk-secret-key")));
+                new ResolvedModelConfiguration(ModelCode.DEEPSEEK_FLASH, "sk-secret-key")));
 
         var response = service.getMyConfig(actor);
 
@@ -76,7 +77,7 @@ class UserLlmConfigServiceImplTest {
         assertEquals("deepseek-flash", response.modelCode());
         assertEquals(ModelCode.DEEPSEEK_FLASH.displayName(), response.modelDisplayName());
         assertEquals(UserApiKeyCipher.mask("sk-secret-key"), response.apiKeyMasked());
-        assertEquals(java.util.Arrays.stream(ModelCode.values()).map(ModelCode::code).toList(),
+        assertEquals(Arrays.stream(ModelCode.values()).map(ModelCode::code).toList(),
                 response.models().stream().map(option -> option.code()).toList());
         verifyNoInteractions(mapper, cipher);
     }
@@ -89,8 +90,8 @@ class UserLlmConfigServiceImplTest {
 
         assertEquals(false, response.configured());
         assertEquals(ModelCode.values().length, response.models().size());
-        org.junit.jupiter.api.Assertions.assertNull(response.apiKeyMasked());
-        org.junit.jupiter.api.Assertions.assertNull(response.modelCode());
+        Assertions.assertNull(response.apiKeyMasked());
+        Assertions.assertNull(response.modelCode());
         verifyNoInteractions(mapper, cipher);
     }
 
@@ -114,7 +115,7 @@ class UserLlmConfigServiceImplTest {
         assertThrows(IllegalStateException.class,
                 () -> service.saveMyConfig(new CurrentActor(7L), request(" DEEPSEEK-V4-FLASH ", " secret ")));
 
-        verify(mapper).upsert(org.mockito.ArgumentMatchers.argThat(config ->
+        verify(mapper).upsert(ArgumentMatchers.argThat(config ->
                 config.getUserId().equals(7L) && config.getModelCode().equals("deepseek-flash")
                         && config.getApiKeyCiphertext().equals("ciphertext")
                         && config.getCreatedAt().equals(LocalDateTime.of(2026, 11, 9, 0, 0))
@@ -133,8 +134,8 @@ class UserLlmConfigServiceImplTest {
 
     @Test
     void save_whenProbeFails_shouldPreserveCauseAndReturnExistingError() {
-        org.springframework.web.client.ResourceAccessException failure =
-                new org.springframework.web.client.ResourceAccessException("probe unavailable");
+        ResourceAccessException failure =
+                new ResourceAccessException("probe unavailable");
         when(clients.buildProbe(ModelCode.DEEPSEEK_FLASH, "key")).thenReturn(probe);
         when(probe.call(any(Prompt.class))).thenThrow(failure);
 

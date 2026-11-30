@@ -18,23 +18,6 @@ export type { KnowledgeApi };
  * =====================================================================
  */
 
-// ========== 知识库管理 ==========
-
-/** 创建知识库 */
-export function fetchCreateKnowledgeBases() {
-  return request<KnowledgeApi.KnowledgeBasesDTO>({ url: '/knowledge', method: 'post' });
-}
-
-/** 查询当前用户的知识库 */
-export function fetchGetKnowledgeBases() {
-  return request<KnowledgeApi.KnowledgeBasesDTO>({ url: '/knowledge', method: 'get' });
-}
-
-/** 清空知识库 */
-export function fetchClearKnowledgeBases() {
-  return request<undefined>({ url: '/knowledge', method: 'delete' });
-}
-
 // ========== 知识文档管理 ==========
 
 /** 分页查询知识文档列表 */
@@ -99,31 +82,4 @@ export function fetchRetryKnowledgeEmbedding(id: number) {
     method: 'post',
     timeout: 300000
   });
-}
-
-// ========== 兼容性函数 (保持向后兼容) ==========
-
-/** @deprecated 使用 fetchCreateKnowledgeDocument 代替 */
-export function fetchCreateKnowledge(data: KnowledgeApi.KnowledgeDocumentCreate, file: File) {
-  return fetchCreateKnowledgeDocument(data, file);
-}
-
-/** @deprecated 使用 fetchGetKnowledgeDocumentList 代替 */
-export function fetchGetKnowledgeList(params?: KnowledgeApi.KnowledgeQueryParams) {
-  return fetchGetKnowledgeDocumentList(params);
-}
-
-/** @deprecated 使用 fetchGetKnowledgeDocumentDetail 代替 */
-export function fetchGetKnowledgeDetail(id: number) {
-  return fetchGetKnowledgeDocumentDetail(id);
-}
-
-/** @deprecated 使用 fetchUpdateKnowledgeDocument 代替 */
-export function fetchUpdateKnowledge(data: KnowledgeApi.KnowledgeDocumentUpdate) {
-  return fetchUpdateKnowledgeDocument(data);
-}
-
-/** @deprecated 使用 fetchDeleteKnowledgeDocument 代替 */
-export function fetchDeleteKnowledge(id: number) {
-  return fetchDeleteKnowledgeDocument(id);
 }

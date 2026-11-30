@@ -1,19 +1,11 @@
 export * from './auth';
 export * from './route';
 export {
-  fetchCreateKnowledgeBases,
-  fetchGetKnowledgeBases,
-  fetchClearKnowledgeBases,
   fetchGetKnowledgeDocumentList,
   fetchGetKnowledgeDocumentDetail,
   fetchCreateKnowledgeDocument,
   fetchUpdateKnowledgeDocument,
-  fetchDeleteKnowledgeDocument,
-  fetchCreateKnowledge,
-  fetchGetKnowledgeList,
-  fetchGetKnowledgeDetail,
-  fetchUpdateKnowledge,
-  fetchDeleteKnowledge
+  fetchDeleteKnowledgeDocument
 } from './knowledge';
 export type { KnowledgeApi } from './knowledge';
 export * from './resume';

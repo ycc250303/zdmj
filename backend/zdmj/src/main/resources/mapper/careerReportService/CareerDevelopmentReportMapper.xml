@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.zdmj.careerReportService.mapper.CareerDevelopmentReportMapper">
+    <insert id="insertIfAbsent" useGeneratedKeys="true" keyProperty="report.id" keyColumn="id">
+        INSERT INTO career_development_reports (
+            user_id, job_id, match_id, student_profile_snapshot, match_snapshot, knowledge_sources, report_content, quality_flags, status, completeness_score, prompt_name, revision, created_at, updated_at)
+        VALUES (
+            #{report.userId},
+            #{report.jobId},
+            #{report.matchId},
+            CAST(#{report.studentProfileSnapshot,jdbcType=VARCHAR} AS jsonb),
+            CAST(#{report.matchSnapshot,jdbcType=VARCHAR} AS jsonb),
+            CAST(#{report.knowledgeSources,jdbcType=VARCHAR} AS jsonb),
+            CAST(#{report.reportContent,jdbcType=VARCHAR} AS jsonb),
+            CAST(#{report.qualityFlags,jdbcType=VARCHAR} AS jsonb),
+            #{report.status},
+            #{report.completenessScore},
+            #{report.promptName},
+            1,
+            #{report.createdAt},
+            #{report.updatedAt})
+        ON CONFLICT (user_id, job_id) DO NOTHING
+    </insert>
+    <update id="replaceIfRevision">
+        UPDATE career_development_reports SET
+            match_id = #{report.matchId},
+            student_profile_snapshot = CAST(#{report.studentProfileSnapshot,jdbcType=VARCHAR} AS jsonb),
+            match_snapshot = CAST(#{report.matchSnapshot,jdbcType=VARCHAR} AS jsonb),
+            knowledge_sources = CAST(#{report.knowledgeSources,jdbcType=VARCHAR} AS jsonb),
+            report_content = CAST(#{report.reportContent,jdbcType=VARCHAR} AS jsonb),
+            quality_flags = CAST(#{report.qualityFlags,jdbcType=VARCHAR} AS jsonb),
+            status = #{report.status},
+            completeness_score = #{report.completenessScore},
+            prompt_name = #{report.promptName},
+            revision = revision + 1, updated_at = #{report.updatedAt}
+        WHERE id = #{report.id} AND user_id = #{report.userId} AND job_id = #{report.jobId}
+            AND revision = #{expectedRevision}
+    </update>
+    <update id="updateIntegrityIfRevision">
+        UPDATE career_development_reports SET
+            completeness_score = #{report.completenessScore},
+            quality_flags = CAST(#{report.qualityFlags,jdbcType=VARCHAR} AS jsonb),
+            status = #{report.status},
+            revision = revision + 1, updated_at = #{report.updatedAt}
+        WHERE id = #{report.id} AND user_id = #{report.userId} AND job_id = #{report.jobId}
+            AND revision = #{expectedRevision}
+    </update>
+</mapper>

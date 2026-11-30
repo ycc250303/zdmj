@@ -1,10 +1,7 @@
 package com.zdmj.resumeService.service;
 
 import com.zdmj.common.context.CurrentActor;
-import com.zdmj.resumeService.dto.ResumeContentResponse;
-import com.zdmj.resumeService.dto.ResumeContentSaveRequest;
-import com.zdmj.resumeService.dto.ResumeImportParseRequest;
-import com.zdmj.resumeService.dto.ResumeImportParseResponse;
+import com.zdmj.resumeService.dto.*;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
@@ -23,7 +20,7 @@ public interface ResumeService {
     List<ResumeContentResponse> getResumeContentList(CurrentActor actor);
 
     /**
-     * 读取当前用户的整份简历。没有技能时创建一条占位技能后再返回。
+     * 读取当前用户的整份简历。所有栏目为空时返回含空列表与个人资料的对象。
      *
      * @param actor 已认证操作者，包含用户编号
      * @return 整份简历
@@ -31,13 +28,31 @@ public interface ResumeService {
     ResumeContentResponse getMyResumeContent(CurrentActor actor);
 
     /**
-     * 按提交内容替换当前用户的技能、经历和个人资料。
+     * 导入确认时按提交内容替换当前用户的全部栏目；各列表必须提供，失败整体回滚。
      *
      * @param actor 已认证操作者，包含用户编号
      * @param request 整份内容
      * @return 保存后的整份简历
      */
-    ResumeContentResponse saveMyResumeContent(CurrentActor actor, ResumeContentSaveRequest request);
+    ResumeContentResponse saveImportedContent(CurrentActor actor, ResumeContentSaveRequest request);
+
+    /** 完整替换本栏目，空列表清空；编号须归属于当前用户且不得重复，失败整体回滚。 */
+    ResumeContentResponse saveSkills(CurrentActor actor, List<SkillRequest> items);
+
+    /** 完整替换本栏目，空列表清空；编号须归属于当前用户且不得重复，失败整体回滚。 */
+    ResumeContentResponse saveEducations(CurrentActor actor, List<EducationRequest> items);
+
+    /** 完整替换本栏目，空列表清空；编号须归属于当前用户且不得重复，失败整体回滚。 */
+    ResumeContentResponse saveCareers(CurrentActor actor, List<CareerRequest> items);
+
+    /** 完整替换本栏目，空列表清空；编号须归属于当前用户且不得重复，失败整体回滚。 */
+    ResumeContentResponse saveProjects(CurrentActor actor, List<ProjectExperienceRequest> items);
+
+    /** 完整替换本栏目，空列表清空；编号须归属于当前用户且不得重复，失败整体回滚。 */
+    ResumeContentResponse saveAwards(CurrentActor actor, List<AwardRequest> items);
+
+    /** 保存个人信息；未提供的字段保持原值，空白字符串清空相应文本。 */
+    ResumeContentResponse savePersonalInfo(CurrentActor actor, ResumePersonalInfoDTO info);
 
     /**
      * 识别简历纯文本，不写入经历表。

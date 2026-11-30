@@ -1,9 +1,10 @@
 package com.zdmj.aiService.service.impl;
 
+import com.zdmj.aiService.dto.ModelOption;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.Arrays;
-
+import java.util.concurrent.TimeUnit;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.retry.NonTransientAiException;
 import org.springframework.ai.retry.TransientAiException;
@@ -12,7 +13,6 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.client.RestClientException;
-
 import com.zdmj.aiService.dto.UserLlmConfigRequest;
 import com.zdmj.aiService.dto.UserLlmConfigResponse;
 import com.zdmj.aiService.entity.UserLlmConfig;
@@ -25,7 +25,6 @@ import com.zdmj.aiService.support.UserModelConfigurationReader;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
-
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
@@ -52,7 +51,7 @@ public class UserLlmConfigServiceImpl implements UserLlmConfigService {
     @Override
     public UserLlmConfigResponse getMyConfig(CurrentActor actor) {
         var models = Arrays.stream(ModelCode.values())
-                .map(model -> new UserLlmConfigResponse.ModelOption(model.code(), model.displayName())).toList();
+                .map(model -> new ModelOption(model.code(), model.displayName())).toList();
         return configurationReader.find(actor)
                 .map(config -> new UserLlmConfigResponse(true, config.model().code(), config.model().displayName(),
                         UserApiKeyCipher.mask(config.apiKey()), models))
@@ -111,7 +110,7 @@ public class UserLlmConfigServiceImpl implements UserLlmConfigService {
      * @param apiKey 明文密钥
      */
     private void testConnection(ModelCode model, String apiKey) {
-        long startedAt = System.currentTimeMillis();
+        long startedAt = System.nanoTime();
         ChatClient client = ChatClient.builder(clients.buildProbe(model, apiKey)).build();
         try {
             client.prompt()
@@ -119,10 +118,10 @@ public class UserLlmConfigServiceImpl implements UserLlmConfigService {
                     .call()
                     .content();
             log.info("[UserLlmConfig] testConnection ok modelCode={} apiModel={} elapsedMs={}",
-                    model.code(), model.apiModelName(), System.currentTimeMillis() - startedAt);
+                    model.code(), model.apiModelName(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt));
         } catch (RestClientException | TransientAiException | NonTransientAiException e) {
             log.warn("[UserLlmConfig] testConnection failed modelCode={} elapsedMs={}",
-                    model.code(), System.currentTimeMillis() - startedAt, e);
+                    model.code(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt), e);
             throw new BusinessException(ErrorCode.USER_LLM_CONNECTION_TEST_FAILED, e);
         }
     }

@@ -1,5 +1,19 @@
 package com.zdmj.aiService.support;
 
+import com.zdmj.aiService.dto.ResolvedModelConfiguration;
+import com.zdmj.aiService.entity.UserLlmConfig;
+import com.zdmj.aiService.enums.ModelCode;
+import com.zdmj.aiService.mapper.UserLlmConfigMapper;
+import com.zdmj.common.context.CurrentActor;
+import com.zdmj.common.exception.BusinessException;
+import com.zdmj.common.exception.ErrorCode;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentMatchers;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -8,20 +22,6 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
-
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.Mock;
-import org.mockito.junit.jupiter.MockitoExtension;
-
-import com.zdmj.aiService.support.UserModelConfigurationReader.ResolvedConfiguration;
-import com.zdmj.aiService.entity.UserLlmConfig;
-import com.zdmj.aiService.enums.ModelCode;
-import com.zdmj.aiService.mapper.UserLlmConfigMapper;
-import com.zdmj.common.context.CurrentActor;
-import com.zdmj.common.exception.BusinessException;
-import com.zdmj.common.exception.ErrorCode;
 
 @ExtendWith(MockitoExtension.class)
 class UserModelConfigurationReaderTest {
@@ -53,7 +53,7 @@ class UserModelConfigurationReaderTest {
         when(userLlmConfigMapper.selectById(7L)).thenReturn(null);
 
         assertTrue(reader.find(new CurrentActor(7L)).isEmpty());
-        verify(userApiKeyCipher, never()).decrypt(org.mockito.ArgumentMatchers.any());
+        verify(userApiKeyCipher, never()).decrypt(ArgumentMatchers.any());
     }
 
     @Test
@@ -62,7 +62,7 @@ class UserModelConfigurationReaderTest {
         when(userLlmConfigMapper.selectById(7L)).thenReturn(config);
         when(userApiKeyCipher.decrypt("ciphertext")).thenReturn("  secret-key  ");
 
-        ResolvedConfiguration resolved = reader.find(new CurrentActor(7L)).orElseThrow();
+        ResolvedModelConfiguration resolved = reader.find(new CurrentActor(7L)).orElseThrow();
         assertEquals(ModelCode.QWEN_PLUS, resolved.model());
         assertEquals("secret-key", resolved.apiKey());
         assertFalse(resolved.toString().contains("secret-key"));
@@ -84,19 +84,19 @@ class UserModelConfigurationReaderTest {
     void find_whenStorageFails_shouldPropagateFailure() {
         IllegalStateException storageFailure = new IllegalStateException("storage unavailable");
         when(userLlmConfigMapper.selectById(7L)).thenThrow(storageFailure);
-        org.junit.jupiter.api.Assertions.assertSame(storageFailure,
+        Assertions.assertSame(storageFailure,
                 assertThrows(IllegalStateException.class, () -> reader.find(new CurrentActor(7L))));
         verifyNoInteractions(userApiKeyCipher);
     }
 
     @Test
     void resolvedConfiguration_shouldRejectIncompleteValuesAndHideKey() {
-        assertThrows(NullPointerException.class, () -> new ResolvedConfiguration(null, "secret"));
+        assertThrows(NullPointerException.class, () -> new ResolvedModelConfiguration(null, "secret"));
         assertThrows(IllegalArgumentException.class,
-                () -> new ResolvedConfiguration(ModelCode.DEEPSEEK_FLASH, null));
+                () -> new ResolvedModelConfiguration(ModelCode.DEEPSEEK_FLASH, null));
         assertThrows(IllegalArgumentException.class,
-                () -> new ResolvedConfiguration(ModelCode.DEEPSEEK_FLASH, "  "));
-        ResolvedConfiguration config = new ResolvedConfiguration(ModelCode.DEEPSEEK_FLASH, "  secret  ");
+                () -> new ResolvedModelConfiguration(ModelCode.DEEPSEEK_FLASH, "  "));
+        ResolvedModelConfiguration config = new ResolvedModelConfiguration(ModelCode.DEEPSEEK_FLASH, "  secret  ");
         assertEquals("secret", config.apiKey());
         assertFalse(config.toString().contains("secret"));
     }

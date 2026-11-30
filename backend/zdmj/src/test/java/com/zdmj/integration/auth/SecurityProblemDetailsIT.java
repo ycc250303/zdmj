@@ -1,26 +1,25 @@
 package com.zdmj.integration.auth;
 
-import static org.hamcrest.Matchers.containsString;
-import static org.hamcrest.Matchers.not;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
-
+import com.zdmj.common.exception.ErrorCode;
+import com.zdmj.common.exception.ProblemDetailSupport;
+import com.zdmj.testsupport.DatabaseCleaner;
+import com.zdmj.testsupport.IntegrationTestBase;
+import com.zdmj.testsupport.TestJwt;
+import com.zdmj.testsupport.TestUsers;
+import com.zdmj.testsupport.ToggleJwtSessionStore;
+import com.zdmj.userAuthService.entity.User;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.http.HttpHeaders;
 import org.springframework.test.web.servlet.MockMvc;
-
-import com.zdmj.common.exception.ErrorCode;
-import com.zdmj.common.exception.ProblemDetailSupport;
-import com.zdmj.testsupport.IntegrationTestBase;
-import com.zdmj.testsupport.TestJwt;
-import com.zdmj.testsupport.TestUsers;
-import com.zdmj.testsupport.ToggleJwtSessionStore;
-import com.zdmj.userAuthService.entity.User;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @AutoConfigureMockMvc
 class SecurityProblemDetailsIT extends IntegrationTestBase {
@@ -33,7 +32,7 @@ class SecurityProblemDetailsIT extends IntegrationTestBase {
     private final ToggleJwtSessionStore sessionStore;
 
     @Autowired
-    SecurityProblemDetailsIT(com.zdmj.testsupport.DatabaseCleaner databaseCleaner, MockMvc mockMvc,
+    SecurityProblemDetailsIT(DatabaseCleaner databaseCleaner, MockMvc mockMvc,
             TestUsers testUsers, TestJwt testJwt, ToggleJwtSessionStore sessionStore) {
         super(databaseCleaner);
         this.mockMvc = mockMvc;

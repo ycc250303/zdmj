@@ -1,8 +1,5 @@
 package com.zdmj.resumeService.service.impl;
 
-import java.io.InputStream;
-import java.io.IOException;
-import org.springframework.web.multipart.MultipartFile;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zdmj.aiService.api.ModelGateway;
@@ -10,45 +7,40 @@ import com.zdmj.aiService.api.ModelRequest;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
-import com.zdmj.common.model.CreateGroup;
-import com.zdmj.common.util.PdfParserUtil;
+import com.zdmj.common.document.DocumentTextExtractor;
 import com.zdmj.resumeService.dto.*;
-import com.zdmj.resumeService.entity.*;
-import com.zdmj.resumeService.mapper.AwardMapper;
-import com.zdmj.resumeService.mapper.CareerMapper;
-import com.zdmj.resumeService.mapper.EducationMapper;
-import com.zdmj.resumeService.mapper.ProjectExperienceMapper;
+import com.zdmj.resumeService.dto.ResumeImportAwardItem;
+import com.zdmj.resumeService.dto.ResumeImportCareerItem;
+import com.zdmj.resumeService.dto.ResumeImportEducationItem;
+import com.zdmj.resumeService.dto.ResumeImportProjectItem;
+import com.zdmj.resumeService.dto.ResumeImportSkillItem;
 import com.zdmj.resumeService.mapper.ResumeContentRow;
 import com.zdmj.resumeService.mapper.ResumeMapper;
-import com.zdmj.resumeService.mapper.SkillMapper;
 import com.zdmj.resumeService.service.AwardService;
-import com.zdmj.userAuthService.dto.UserUpdateRequest;
-import com.zdmj.userAuthService.service.UserLoginService;
 import com.zdmj.resumeService.service.CareerService;
 import com.zdmj.resumeService.service.EducationService;
 import com.zdmj.resumeService.service.ProjectExperienceService;
+import com.zdmj.resumeService.service.ResumeSectionValidator;
 import com.zdmj.resumeService.service.ResumeService;
 import com.zdmj.resumeService.service.SkillService;
-import jakarta.validation.ConstraintViolation;
-import jakarta.validation.Validator;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-import org.springframework.util.StringUtils;
-
+import com.zdmj.userAuthService.api.AccountProfileUpdate;
+import com.zdmj.userAuthService.api.AccountProfileUpdater;
+import java.io.IOException;
+import java.io.InputStream;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
-import java.util.function.Function;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
+import org.springframework.web.multipart.MultipartFile;
 
 /**
  * 简历服务实现类
@@ -58,26 +50,24 @@ import java.util.stream.Collectors;
 @Service
 public class ResumeServiceImpl implements ResumeService {
 
+    /** 上传文件最大提取长度，按 UTF-16 代码单元计数。 */
+    private static final int REQUEST_FILE_MAX_EXTRACTED_CHARS = 100_000;
+
     private static final String IMPORT_PROMPT = "resume-import-parse";
 
     private static final Pattern PRESENT_END = Pattern.compile("^(至今|现在|present|current|now)$",
             Pattern.CASE_INSENSITIVE);
 
-    private final EducationMapper educationMapper;
-    private final ProjectExperienceMapper projectExperienceMapper;
-    private final CareerMapper careerMapper;
-    private final AwardMapper awardMapper;
-    private final SkillMapper skillMapper;
-    private final ResumeMapper resumeMapper;
-    private final UserLoginService userService;
-    private final ModelGateway modelGateway;
     private final EducationService educationService;
+    private final ProjectExperienceService projectExperienceService;
     private final CareerService careerService;
     private final AwardService awardService;
-    private final ProjectExperienceService projectExperienceService;
     private final SkillService skillService;
-    private final Validator validator;
-    private final PdfParserUtil pdfParserUtil;
+    private final ResumeMapper resumeMapper;
+    private final AccountProfileUpdater userService;
+    private final ModelGateway modelGateway;
+    private final ResumeSectionValidator sectionValidator;
+    private final DocumentTextExtractor textExtractor;
     private final ObjectMapper objectMapper;
 
     @Override
@@ -99,16 +89,60 @@ public class ResumeServiceImpl implements ResumeService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public ResumeContentResponse saveMyResumeContent(CurrentActor actor, ResumeContentSaveRequest request) {
+    public ResumeContentResponse saveImportedContent(CurrentActor actor, ResumeContentSaveRequest request) {
         Long userId = actor.userId();
-        syncSkills(actor, request.getSkills());
-        syncEducations(actor, request.getEducations());
-        syncCareers(actor, request.getCareers());
-        syncProjects(actor, request.getProjects());
-        syncAwards(actor, request.getAwards());
+        sectionValidator.validateForSave(request);
+        skillService.replaceAll(actor, request.getSkills());
+        educationService.replaceAll(actor, request.getEducations());
+        careerService.replaceAll(actor, request.getCareers());
+        projectExperienceService.replaceAll(actor, request.getProjects());
+        awardService.replaceAll(actor, request.getAwards());
         syncPersonalInfo(actor, request.getPersonalInfo());
         log.info("全量保存简历成功: userId={}", userId);
         return toContentResponse(resumeMapper.selectContentByUserId(userId));
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public ResumeContentResponse saveSkills(CurrentActor actor, List<SkillRequest> items) {
+        skillService.replaceAll(actor, items);
+        return toContentResponse(resumeMapper.selectContentByUserId(actor.userId()));
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public ResumeContentResponse saveEducations(CurrentActor actor, List<EducationRequest> items) {
+        educationService.replaceAll(actor, items);
+        return toContentResponse(resumeMapper.selectContentByUserId(actor.userId()));
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public ResumeContentResponse saveCareers(CurrentActor actor, List<CareerRequest> items) {
+        careerService.replaceAll(actor, items);
+        return toContentResponse(resumeMapper.selectContentByUserId(actor.userId()));
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public ResumeContentResponse saveProjects(CurrentActor actor, List<ProjectExperienceRequest> items) {
+        projectExperienceService.replaceAll(actor, items);
+        return toContentResponse(resumeMapper.selectContentByUserId(actor.userId()));
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public ResumeContentResponse saveAwards(CurrentActor actor, List<AwardRequest> items) {
+        awardService.replaceAll(actor, items);
+        return toContentResponse(resumeMapper.selectContentByUserId(actor.userId()));
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public ResumeContentResponse savePersonalInfo(CurrentActor actor, ResumePersonalInfoDTO info) {
+        sectionValidator.validateForSave(info);
+        syncPersonalInfo(actor, info);
+        return toContentResponse(resumeMapper.selectContentByUserId(actor.userId()));
     }
 
     private boolean hasStoredContent(ResumeContentRow row) {
@@ -130,7 +164,7 @@ public class ResumeServiceImpl implements ResumeService {
      * @return 整份简历
      */
     private ResumeContentResponse toContentResponse(ResumeContentRow row) {
-        if (row == null || !hasStoredContent(row)) {
+        if (row == null) {
             return null;
         }
         ResumePersonalInfoDTO info = new ResumePersonalInfoDTO(row.getPersonalName(), row.getPersonalPhone(),
@@ -162,191 +196,13 @@ public class ResumeServiceImpl implements ResumeService {
     }
 
     private void syncPersonalInfo(CurrentActor actor, ResumePersonalInfoDTO info) {
-        Long userId = actor.userId();
         if (info == null) {
             return;
         }
-        UserUpdateRequest update = new UserUpdateRequest(info.name(), info.phone(), info.homepageUrl(),
+        AccountProfileUpdate update = new AccountProfileUpdate(info.name(), info.phone(), info.homepageUrl(),
                 info.preferredWorkCity());
 
-        userService.updateProfile(actor, userId, update);
-    }
-
-    /**
-     * 按提交列表替换当前用户的技能。空列表会删除已有技能。
-     *
-     * @param actor 已认证操作者，包含用户编号
-     * @param incoming 技能请求，不能为 null
-     */
-    private void syncSkills(CurrentActor actor, List<SkillRequest> incoming) {
-        Long userId = actor.userId();
-        List<Skill> existing = skillMapper.selectByUserId(userId);
-        Map<Long, Skill> owned = indexById(existing, Skill::getId);
-        Set<Long> incomingIds = incomingIds(incoming, SkillRequest::id);
-        for (Skill item : existing) {
-            if (!incomingIds.contains(item.getId())) {
-                skillService.deleteOwned(item.getId());
-            }
-        }
-        for (SkillRequest dto : incoming) {
-            validateForSave(dto, CreateGroup.class);
-            if (dto.id() == null) {
-                skillService.create(actor, dto);
-            } else {
-                Skill current = owned.get(dto.id());
-                if (current == null) {
-                    current = requireOwned(dto.id(), userId, skillMapper::selectById, Skill::getUserId,
-                            ErrorCode.SKILL_NOT_FOUND);
-                }
-                skillService.updateOwned(current, dto);
-            }
-        }
-    }
-
-    /**
-     * 同步教育经历。已加载记录直接更新；编号不在其中时再按编号确认归属。
-     *
-     * @param actor 已认证操作者，包含用户编号
-     * @param incoming 教育经历请求
-     */
-    private void syncEducations(CurrentActor actor, List<EducationRequest> incoming) {
-        Long userId = actor.userId();
-        List<Education> existing = educationMapper.selectByUserId(userId);
-        Map<Long, Education> owned = indexById(existing, Education::getId);
-        Set<Long> incomingIds = incomingIds(incoming, EducationRequest::id);
-        for (Education item : existing) {
-            if (!incomingIds.contains(item.getId())) {
-                educationService.deleteOwned(item.getId());
-            }
-        }
-        for (EducationRequest dto : incoming) {
-            validateForSave(dto, CreateGroup.class);
-            if (dto.id() == null) {
-                educationService.create(actor, dto);
-            } else {
-                Education current = owned.get(dto.id());
-                if (current == null) {
-                    current = requireOwned(dto.id(), userId, educationMapper::selectById, Education::getUserId,
-                            ErrorCode.EDUCATION_NOT_FOUND);
-                }
-                educationService.updateOwned(current, dto);
-            }
-        }
-    }
-
-    private void syncCareers(CurrentActor actor, List<CareerRequest> incoming) {
-        Long userId = actor.userId();
-        List<Career> existing = careerMapper.selectByUserId(userId);
-        Map<Long, Career> owned = indexById(existing, Career::getId);
-        Set<Long> incomingIds = incomingIds(incoming, CareerRequest::id);
-        for (Career item : existing) {
-            if (!incomingIds.contains(item.getId())) {
-                careerService.deleteOwned(item.getId());
-            }
-        }
-        for (CareerRequest dto : incoming) {
-            validateForSave(dto, CreateGroup.class);
-            if (dto.id() == null) {
-                careerService.create(actor, dto);
-            } else {
-                Career current = owned.get(dto.id());
-                if (current == null) {
-                    current = requireOwned(dto.id(), userId, careerMapper::selectById, Career::getUserId,
-                            ErrorCode.CAREER_NOT_FOUND);
-                }
-                careerService.updateOwned(current, dto);
-            }
-        }
-    }
-
-    private void syncProjects(CurrentActor actor, List<ProjectExperienceRequest> incoming) {
-        Long userId = actor.userId();
-        List<ProjectExperience> existing = projectExperienceMapper.selectByUserId(userId);
-        Map<Long, ProjectExperience> owned = indexById(existing, ProjectExperience::getId);
-        Set<Long> incomingIds = incomingIds(incoming, ProjectExperienceRequest::id);
-        for (ProjectExperience item : existing) {
-            if (!incomingIds.contains(item.getId())) {
-                projectExperienceService.deleteOwned(item.getId());
-            }
-        }
-        for (ProjectExperienceRequest dto : incoming) {
-            validateForSave(dto, CreateGroup.class);
-            if (dto.id() == null) {
-                projectExperienceService.create(actor, dto);
-            } else {
-                ProjectExperience current = owned.get(dto.id());
-                if (current == null) {
-                    current = requireOwned(dto.id(), userId, projectExperienceMapper::selectById,
-                            ProjectExperience::getUserId, ErrorCode.PROJECT_EXPERIENCE_NOT_FOUND);
-                }
-                projectExperienceService.updateOwned(current, dto);
-            }
-        }
-    }
-
-    private void syncAwards(CurrentActor actor, List<AwardRequest> incoming) {
-        Long userId = actor.userId();
-        List<Award> existing = awardMapper.selectByUserId(userId);
-        Map<Long, Award> owned = indexById(existing, Award::getId);
-        Set<Long> incomingIds = incomingIds(incoming, AwardRequest::id);
-        for (Award item : existing) {
-            if (!incomingIds.contains(item.getId())) {
-                awardService.deleteOwned(item.getId());
-            }
-        }
-        for (AwardRequest dto : incoming) {
-            validateForSave(dto, CreateGroup.class);
-            if (dto.id() == null) {
-                awardService.create(actor, dto);
-            } else {
-                Award current = owned.get(dto.id());
-                if (current == null) {
-                    current = requireOwned(dto.id(), userId, awardMapper::selectById, Award::getUserId,
-                            ErrorCode.AWARD_NOT_FOUND);
-                }
-                awardService.updateOwned(current, dto);
-            }
-        }
-    }
-
-    private <T> Map<Long, T> indexById(List<T> existing, Function<T, Long> id) {
-        return existing.stream().collect(Collectors.toMap(id, Function.identity()));
-    }
-
-    private <T> Set<Long> incomingIds(List<T> incoming, Function<T, Long> id) {
-        return incoming.stream().map(id).filter(Objects::nonNull).collect(Collectors.toSet());
-    }
-
-    private <T> void validateForSave(T dto, Class<?>... groups) {
-        Set<ConstraintViolation<T>> violations = validator.validate(dto, groups);
-        if (!violations.isEmpty()) {
-            String detail = violations.stream()
-                    .map(v -> v.getPropertyPath() + ": " + v.getMessage())
-                    .collect(Collectors.joining("; "));
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, detail);
-        }
-    }
-
-    /**
-     * 确认记录存在且属于当前用户。不存在时抛出调用方给出的错误码，归属不符时拒绝访问。
-     *
-     * @param id 记录编号
-     * @param userId 当前用户编号
-     * @param findById 按编号读取记录
-     * @param ownerId 读取记录所属用户
-     * @param notFound 记录不存在时的错误码
-     * @return 属于当前用户的记录
-     */
-    private <T> T requireOwned(Long id, Long userId, Function<Long, T> findById, Function<T, Long> ownerId,
-            ErrorCode notFound) {
-        T item = findById.apply(id);
-        if (item == null) {
-            throw new BusinessException(notFound);
-        }
-        if (!ownerId.apply(item).equals(userId)) {
-            throw new BusinessException(ErrorCode.NO_PERMISSION);
-        }
-        return item;
+        userService.synchronizeProfile(actor, update);
     }
 
     /**
@@ -358,10 +214,10 @@ public class ResumeServiceImpl implements ResumeService {
      */
     @Override
     public ResumeImportParseResponse parseImport(CurrentActor actor, ResumeImportParseRequest request) {
-        java.util.Objects.requireNonNull(actor, "actor 不能为空");
+        Objects.requireNonNull(actor, "actor 不能为空");
         log.info("开始识别简历结构化字段");
 
-        String sourceText = PdfParserUtil.normalizeExtractedText(resolveImportSourceText(request));
+        String sourceText = DocumentTextExtractor.normalizeExtractedText(resolveImportSourceText(request));
 
         ResumeImportParseResponse parsed;
         try {
@@ -392,14 +248,14 @@ public class ResumeServiceImpl implements ResumeService {
      */
     @Override
     public ResumeImportParseResponse parseImport(CurrentActor actor, MultipartFile file) {
-        java.util.Objects.requireNonNull(actor, "actor 不能为空");
+        Objects.requireNonNull(actor, "actor 不能为空");
         if (file == null || file.isEmpty()) {
             throw new BusinessException(ErrorCode.FILE_EMPTY);
         }
         log.info("简历识别：从上传文件提取文本");
         String extracted;
         try (InputStream input = file.getInputStream()) {
-            extracted = pdfParserUtil.extractText(input);
+            extracted = textExtractor.extractText(input, REQUEST_FILE_MAX_EXTRACTED_CHARS);
         } catch (IOException exception) {
             throw new BusinessException(ErrorCode.FILE_READ_FAILED, exception);
         }
@@ -453,8 +309,8 @@ public class ResumeServiceImpl implements ResumeService {
             result.setAwards(new ArrayList<>());
         }
 
-        List<ResumeImportParseResponse.EducationItem> educations = new ArrayList<>();
-        for (ResumeImportParseResponse.EducationItem item : result.getEducations()) {
+        List<ResumeImportEducationItem> educations = new ArrayList<>();
+        for (ResumeImportEducationItem item : result.getEducations()) {
             if (item == null || !StringUtils.hasText(item.getSchool())) {
                 continue;
             }
@@ -465,8 +321,8 @@ public class ResumeServiceImpl implements ResumeService {
         }
         result.setEducations(educations);
 
-        List<ResumeImportParseResponse.CareerItem> careers = new ArrayList<>();
-        for (ResumeImportParseResponse.CareerItem item : result.getCareers()) {
+        List<ResumeImportCareerItem> careers = new ArrayList<>();
+        for (ResumeImportCareerItem item : result.getCareers()) {
             if (item == null || !StringUtils.hasText(item.getCompany())) {
                 continue;
             }
@@ -476,8 +332,8 @@ public class ResumeServiceImpl implements ResumeService {
         }
         result.setCareers(careers);
 
-        List<ResumeImportParseResponse.ProjectItem> projects = new ArrayList<>();
-        for (ResumeImportParseResponse.ProjectItem item : result.getProjects()) {
+        List<ResumeImportProjectItem> projects = new ArrayList<>();
+        for (ResumeImportProjectItem item : result.getProjects()) {
             if (item == null || !StringUtils.hasText(item.getName())) {
                 continue;
             }
@@ -487,8 +343,8 @@ public class ResumeServiceImpl implements ResumeService {
         }
         result.setProjects(projects);
 
-        List<ResumeImportParseResponse.AwardItem> awards = new ArrayList<>();
-        for (ResumeImportParseResponse.AwardItem item : result.getAwards()) {
+        List<ResumeImportAwardItem> awards = new ArrayList<>();
+        for (ResumeImportAwardItem item : result.getAwards()) {
             if (item == null) {
                 continue;
             }
@@ -508,8 +364,8 @@ public class ResumeServiceImpl implements ResumeService {
         if (result.getSkills() == null) {
             result.setSkills(new ArrayList<>());
         }
-        List<ResumeImportParseResponse.SkillImportItem> skills = new ArrayList<>();
-        for (ResumeImportParseResponse.SkillImportItem item : result.getSkills()) {
+        List<ResumeImportSkillItem> skills = new ArrayList<>();
+        for (ResumeImportSkillItem item : result.getSkills()) {
             if (item == null || !StringUtils.hasText(item.getName())) {
                 continue;
             }
@@ -533,7 +389,7 @@ public class ResumeServiceImpl implements ResumeService {
      * @param item 奖项
      * @return 解析后的日期，无法识别时返回 null
      */
-    private LocalDate parseAwardDate(ResumeImportParseResponse.AwardItem item) {
+    private LocalDate parseAwardDate(ResumeImportAwardItem item) {
         LocalDate date = parseFlexibleDate(item.getAwardDate());
         if (date != null) {
             return date;
@@ -656,5 +512,4 @@ public class ResumeServiceImpl implements ResumeService {
     private String formatDateString(LocalDate date) {
         return date == null ? null : date.format(DateTimeFormatter.ISO_LOCAL_DATE);
     }
-
 }

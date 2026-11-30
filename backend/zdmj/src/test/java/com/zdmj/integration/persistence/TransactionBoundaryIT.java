@@ -1,15 +1,18 @@
 package com.zdmj.integration.persistence;
 
-import static org.assertj.core.api.Assertions.assertThat;
-
+import com.jayway.jsonpath.JsonPath;
+import com.zdmj.common.context.CurrentActor;
+import com.zdmj.testsupport.ApiClient;
+import com.zdmj.testsupport.DatabaseCleaner;
+import com.zdmj.testsupport.ExternalAiStubConfig;
+import com.zdmj.testsupport.IntegrationTestBase;
+import com.zdmj.testsupport.TestJwt;
+import com.zdmj.testsupport.TestUsers;
+import com.zdmj.userAuthService.api.AccountProfileUpdate;
+import com.zdmj.userAuthService.api.AccountProfileUpdater;
 import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
-
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
-
+import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -18,16 +21,21 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-
-import com.jayway.jsonpath.JsonPath;
-import com.zdmj.testsupport.ApiClient;
-import com.zdmj.testsupport.ExternalAiStubConfig;
-import com.zdmj.testsupport.IntegrationTestBase;
-import com.zdmj.testsupport.TestJwt;
-import com.zdmj.testsupport.TestUsers;
+import org.springframework.transaction.support.TransactionTemplate;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @AutoConfigureMockMvc
 class TransactionBoundaryIT extends IntegrationTestBase {
+
+    @Autowired
+    private AccountProfileUpdater accountProfiles;
+
+    @Autowired
+    private TransactionTemplate transactionTemplate;
 
     private final ApiClient api;
     private final MockMvc mockMvc;
@@ -36,7 +44,7 @@ class TransactionBoundaryIT extends IntegrationTestBase {
     private final JdbcTemplate jdbcTemplate;
 
     @Autowired
-    TransactionBoundaryIT(com.zdmj.testsupport.DatabaseCleaner databaseCleaner, MockMvc mockMvc, TestUsers testUsers,
+    TransactionBoundaryIT(DatabaseCleaner databaseCleaner, MockMvc mockMvc, TestUsers testUsers,
             TestJwt testJwt, JdbcTemplate jdbcTemplate) {
         super(databaseCleaner);
         this.api = new ApiClient(mockMvc);
@@ -47,12 +55,29 @@ class TransactionBoundaryIT extends IntegrationTestBase {
     }
 
     @Test
+    void 账户公开资料同步_加入调用方事务_失败时全部回滚() {
+        var user = testUsers.createPair().userA();
+        var actor = new CurrentActor(user.getId());
+        accountProfiles.synchronizeProfile(actor,
+                new AccountProfileUpdate(" 原姓名 ", null, null, null));
+        Assertions.assertThatThrownBy(() -> transactionTemplate.executeWithoutResult(status -> {
+            accountProfiles.synchronizeProfile(actor,
+                    new AccountProfileUpdate(" 新姓名 ", "123", null, null));
+            throw new IllegalStateException("模拟调用方失败");
+        })).isInstanceOf(IllegalStateException.class).hasMessage("模拟调用方失败");
+        assertThat(jdbcTemplate.queryForObject("SELECT name FROM users WHERE id = ?", String.class, user.getId()))
+                .isEqualTo("原姓名");
+        assertThat(jdbcTemplate.queryForObject("SELECT phone FROM users WHERE id = ?", String.class, user.getId()))
+                .isEqualTo(user.getPhone());
+    }
+
+    @Test
     void 简历保存_中途业务失败_已写入的技能与教育经历回滚() throws Exception {
         String token = testJwt.authorize(testUsers.createPair().userA());
-        String saved = ApiClient.requireOk(api.put(token, "/resumes/me/content", contentJson(null, "Java", "测试大学")));
+        String saved = ApiClient.requireOk(api.put(token, "/resumes/import/content", contentJson(null, "Java", "测试大学")));
         long skillId = JsonPath.<Number>read(saved, "$.data.skills[0].id").longValue();
 
-        MvcResult rejected = api.put(token, "/resumes/me/content", contentJson(9_999_999_999L, "Python", "回滚大学"));
+        MvcResult rejected = api.put(token, "/resumes/import/content", contentJson(9_999_999_999L, "Python", "回滚大学"));
         ApiClient.assertProblem(rejected, 404, 6005);
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT name FROM skills WHERE id = ?", String.class, skillId)).isEqualTo("Java");

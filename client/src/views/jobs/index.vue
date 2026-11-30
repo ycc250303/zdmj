@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { COMPANY_INDUSTRY_SELECT_OPTIONS } from '@/constants/company-industries';
 import { type JobApi, fetchDeleteJob, fetchGetJobPage } from '@/service/api/job';
+import { parseApiErrorBody } from '@/service/request/api-error';
 import { formatJobLocation, isInternJob } from '@/utils/job-display';
 import { $t } from '@/locales';
 
@@ -172,6 +173,8 @@ function handleDelete(id: number) {
       loading.value = false;
       if (!error) {
         window.$message?.success($t('page.jobs.deleteSuccess') as string);
+        loadJobData();
+      } else if (['10001', '10002'].includes(parseApiErrorBody(error.response?.data).code)) {
         loadJobData();
       } else {
         window.$message?.error($t('page.jobs.deleteFailed') as string);

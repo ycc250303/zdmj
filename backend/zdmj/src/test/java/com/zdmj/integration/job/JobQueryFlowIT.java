@@ -1,22 +1,20 @@
 package com.zdmj.integration.job;
 
-import static org.assertj.core.api.Assertions.assertThat;
-
+import com.jayway.jsonpath.JsonPath;
+import com.zdmj.testsupport.ApiClient;
+import com.zdmj.testsupport.DatabaseCleaner;
+import com.zdmj.testsupport.IntegrationTestBase;
+import com.zdmj.testsupport.TestJwt;
+import com.zdmj.testsupport.TestUsers;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.List;
-
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
-
-import com.jayway.jsonpath.JsonPath;
-import com.zdmj.testsupport.ApiClient;
-import com.zdmj.testsupport.IntegrationTestBase;
-import com.zdmj.testsupport.TestJwt;
-import com.zdmj.testsupport.TestUsers;
+import static org.assertj.core.api.Assertions.assertThat;
 
 @AutoConfigureMockMvc
 class JobQueryFlowIT extends IntegrationTestBase {
@@ -27,7 +25,7 @@ class JobQueryFlowIT extends IntegrationTestBase {
     private final JdbcTemplate jdbcTemplate;
 
     @Autowired
-    JobQueryFlowIT(com.zdmj.testsupport.DatabaseCleaner databaseCleaner, MockMvc mockMvc, TestUsers testUsers,
+    JobQueryFlowIT(DatabaseCleaner databaseCleaner, MockMvc mockMvc, TestUsers testUsers,
             TestJwt testJwt, JdbcTemplate jdbcTemplate) {
         super(databaseCleaner);
         this.api = new ApiClient(mockMvc);

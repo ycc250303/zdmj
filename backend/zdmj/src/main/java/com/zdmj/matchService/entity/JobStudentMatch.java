@@ -16,7 +16,7 @@ import lombok.EqualsAndHashCode;
  * 人岗匹配分析实体类
  * 对应数据库表：job_student_matches
  *
- * <p>每一行表示「某用户 × 某岗位」一次匹配分析结果。落库时按 (user_id, job_id) 唯一约束 upsert，
+ * <p>每一行表示「某用户 × 某岗位」一次匹配分析结果。按 (user_id, job_id) 唯一约束和预期版本保存，
  * 重新生成会覆盖旧记录，避免历史脏数据。</p>
  */
 @Data
@@ -39,6 +39,15 @@ public class JobStudentMatch extends BaseEntity {
      * 岗位ID（逻辑外键：jobs.id）
      */
     private Long jobId;
+
+    /** 生成所用画像编号，对应 student_capability_profile_id；历史来源未知时为 NULL。 */
+    private Long studentCapabilityProfileId;
+
+    /** 修改版本，对应 revision；初始为 1，CAS 保存后递增。 */
+    private Long revision;
+
+    /** 完整生成输入的 SHA-256 摘要，对应 input_fingerprint；历史来源未知时为 NULL。 */
+    private String inputFingerprint;
 
     /**
      * 综合匹配度 0~100（按 weights 对四维加权得到）

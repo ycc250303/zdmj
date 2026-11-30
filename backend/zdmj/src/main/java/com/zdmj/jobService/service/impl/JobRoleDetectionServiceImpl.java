@@ -1,16 +1,17 @@
 package com.zdmj.jobService.service.impl;
 
-import com.zdmj.jobService.api.JobRole;
 import com.zdmj.aiService.api.ModelGateway;
 import com.zdmj.aiService.api.ModelRequest;
 import com.zdmj.common.context.CurrentActor;
-import lombok.Data;
-import org.springframework.stereotype.Service;
-import com.zdmj.jobService.api.JobRoleDetectionService;
+import com.zdmj.jobService.api.JobRole;
 import com.zdmj.jobService.api.JobRoleDetectionResult;
-import org.springframework.util.StringUtils;
-
+import com.zdmj.jobService.api.JobRoleDetectionService;
+import com.zdmj.jobService.dto.JobRoleModelResponse;
+import com.zdmj.jobService.dto.JobRoleScore;
 import java.util.Locale;
+import java.util.Objects;
+import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 
 /**
  * 岗位方向识别：关键词达到阈值时返回结果，其余文本通过模型识别。
@@ -31,36 +32,36 @@ public final class JobRoleDetectionServiceImpl implements JobRoleDetectionServic
 
     @Override
     public JobRoleDetectionResult detect(CurrentActor actor, String text) {
-        java.util.Objects.requireNonNull(actor, "操作者不能为空");
+        Objects.requireNonNull(actor, "操作者不能为空");
         if (!StringUtils.hasText(text)) {
             return new JobRoleDetectionResult(JobRole.UNKNOWN, 0.0, "文本为空");
         }
 
-        ScoredRole scored = scoreByKeywords(text);
+        JobRoleScore scored = scoreByKeywords(text);
         if (scored.score() >= KEYWORD_DIRECT_HIT_THRESHOLD) {
             double conf = Math.min(0.9, 0.45 + scored.score() * 0.1);
             return new JobRoleDetectionResult(scored.role(), conf, "关键词规则命中: " + scored.score());
         }
 
-        RoleDetectLLMResult result = modelGateway.generateStructured(actor,
-                new ModelRequest(text, DETECT_PROMPT, null), RoleDetectLLMResult.class);
-        if (result == null || !StringUtils.hasText(result.getRoleCode())) {
+        JobRoleModelResponse result = modelGateway.generateStructured(actor,
+                new ModelRequest(text, DETECT_PROMPT, null), JobRoleModelResponse.class);
+        if (result == null || !StringUtils.hasText(result.roleCode())) {
             throw new IllegalStateException("模型未返回岗位方向");
         }
-        String code = result.getRoleCode().trim().toLowerCase(Locale.ROOT);
+        String code = result.roleCode().trim().toLowerCase(Locale.ROOT);
         JobRole role = JobRole.fromString(code);
         if (role == JobRole.UNKNOWN && !code.equals("unknown") && !code.equals("default")) {
             throw new IllegalStateException("模型返回非法岗位方向");
         }
-        Double confidence = result.getConfidence();
+        Double confidence = result.confidence();
         if (confidence == null || !Double.isFinite(confidence) || confidence < 0 || confidence > 1) {
             throw new IllegalStateException("模型返回的置信度必须为 [0, 1] 内的有限数值");
         }
-        String reason = StringUtils.hasText(result.getReason()) ? result.getReason() : "模型分类";
+        String reason = StringUtils.hasText(result.reason()) ? result.reason() : "模型分类";
         return new JobRoleDetectionResult(role, confidence, reason);
     }
 
-    private static ScoredRole scoreByKeywords(String text) {
+    private static JobRoleScore scoreByKeywords(String text) {
         String lower = text.toLowerCase(Locale.ROOT);
         JobRole bestRole = JobRole.UNKNOWN;
         int bestScore = 0;
@@ -79,7 +80,7 @@ public final class JobRoleDetectionServiceImpl implements JobRoleDetectionServic
                 bestRole = role;
             }
         }
-        return new ScoredRole(bestRole, bestScore);
+        return new JobRoleScore(bestRole, bestScore);
     }
 
     /**
@@ -121,19 +122,5 @@ public final class JobRoleDetectionServiceImpl implements JobRoleDetectionServic
 
     private static boolean isAsciiWordChar(char c) {
         return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
-    }
-
-    private record ScoredRole(JobRole role, int score) {
-    }
-
-    /** 模型结构化响应，仅供岗位识别实现解析。 */
-    @Data
-    public static class RoleDetectLLMResult {
-        /** 模型返回的规范方向代码，允许 unknown。 */
-        private String roleCode;
-        /** 必填置信度，必须为 [0, 1] 内的有限数值。 */
-        private Double confidence;
-        /** 模型给出的识别依据。 */
-        private String reason;
     }
 }

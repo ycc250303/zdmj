@@ -3,45 +3,50 @@ package com.zdmj.matchService.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.zdmj.aiService.api.ModelGateway;
+import com.zdmj.aiService.api.ModelRequest;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
-import com.zdmj.aiService.api.ModelGateway;
-import com.zdmj.aiService.api.ModelRequest;
 import com.zdmj.common.model.PageDTO;
+import com.zdmj.jobService.api.JobListItemResponse;
+import com.zdmj.jobService.api.JobReader;
 import com.zdmj.jobService.api.JobRole;
 import com.zdmj.jobService.api.JobRoleDetectionResult;
 import com.zdmj.jobService.api.JobRoleDetectionService;
-import com.zdmj.jobService.dto.JobListItemResponse;
-import com.zdmj.jobService.service.JobService;
 import com.zdmj.matchService.dto.DimensionMatchResponse;
-import com.zdmj.matchService.dto.JobStudentMatchResponse;
 import com.zdmj.matchService.dto.JobStudentMatchListItemResponse;
+import com.zdmj.matchService.dto.JobStudentMatchResponse;
+import com.zdmj.matchService.dto.MatchWeightConfigResponse;
 import com.zdmj.matchService.entity.JobStudentMatch;
 import com.zdmj.matchService.enums.MatchDimension;
 import com.zdmj.matchService.mapper.JobStudentMatchMapper;
-import com.zdmj.resumeService.dto.StudentCapabilityProfileResponse;
-import com.zdmj.resumeService.service.StudentCapabilityProfileService;
-
+import com.zdmj.resumeService.api.StudentCapabilitySuggestion;
+import com.zdmj.resumeService.api.StudentProfileReader;
+import com.zdmj.resumeService.api.StudentProfileSnapshot;
+import com.zdmj.resumeService.api.VersionedStudentProfile;
+import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
+import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.TransactionTemplate;
-
-import java.math.BigDecimal;
-import java.time.LocalDateTime;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -66,11 +71,11 @@ class JobStudentMatchServiceImplTest {
     private static final Long USER_ID = 1024L;
 
     @Mock
-    private JobService jobService;
+    private JobReader jobService;
     @Mock
     private JobRoleDetectionService roleDetectionService;
     @Mock
-    private StudentCapabilityProfileService studentCapabilityProfileService;
+    private StudentProfileReader studentCapabilityProfileService;
     @Mock
     private ModelGateway modelGateway;
     @Mock
@@ -82,16 +87,54 @@ class JobStudentMatchServiceImplTest {
 
     @BeforeEach
     void setUp() {
-        lenient().when(transactionManager.getTransaction(any())).thenReturn(org.mockito.Mockito.mock(TransactionStatus.class));
+        lenient().when(transactionManager.getTransaction(any())).thenReturn(Mockito.mock(TransactionStatus.class));
         matchService = spy(new JobStudentMatchServiceImpl(
-                jobService,
+                matchMapper, jobService,
                 roleDetectionService,
                 studentCapabilityProfileService,
                 modelGateway,
                 new ObjectMapper(),
-                new TransactionTemplate(transactionManager)));
-        ReflectionTestUtils.setField(matchService, "baseMapper", matchMapper);
+                new TransactionTemplate(transactionManager), Clock.systemUTC()));
         actor = new CurrentActor(USER_ID);
+    }
+
+    @Test
+    void 公开匹配读取_保留完整JSON并复制可变维度与权重() {
+        var modelResult = buildAiResult();
+        var weights = new MatchWeightConfigResponse(
+                new BigDecimal("0.20"), new BigDecimal("0.45"), new BigDecimal("0.15"), new BigDecimal("0.20"));
+        var dimensions = new LinkedHashMap<>(modelResult.dimensions());
+        dimensions.put("reserved", null);
+        var source = new JobStudentMatchResponse(modelResult.id(), modelResult.jobId(), modelResult.targetRoleType(),
+                modelResult.overallScore(), dimensions, weights, modelResult.matchedHighlights(), modelResult.criticalGaps(),
+                modelResult.matchedKeywords(), modelResult.missingKeywords(), modelResult.keySkillMatchRate(), modelResult.summary());
+        var dimension = source.dimensions().get("basic");
+        dimension.setEvidence(new ArrayList<>(Arrays.asList("原始证据", null)));
+        doReturn(source).when(matchService).getOrNull(actor, 12L);
+        var snapshot = matchService.getOrGenerate(actor, 12L);
+        var json = new ObjectMapper();
+        Assertions.assertThat(json.<JsonNode>valueToTree(snapshot)).isEqualTo(json.<JsonNode>valueToTree(source));
+        var savedScore = snapshot.dimensions().get("basic").score();
+        dimension.setScore(1);
+        dimension.getEvidence().clear();
+        weights.setBasic(BigDecimal.ONE);
+        assertEquals(new BigDecimal("0.20"), snapshot.weights().basic());
+        Assertions.assertThat(snapshot.dimensions()).containsEntry("reserved", null);
+        assertEquals(savedScore, snapshot.dimensions().get("basic").score());
+        Assertions.assertThat(snapshot.dimensions().get("basic").evidence())
+                .containsExactly("原始证据", null);
+        assertThrows(UnsupportedOperationException.class, () -> snapshot.dimensions().clear());
+        assertThrows(UnsupportedOperationException.class, () -> snapshot.dimensions().get("basic").evidence().clear());
+        verify(modelGateway, never()).generateStructured(any(), any(), any());
+    }
+
+    @Test
+    void 公开匹配读取_缺少记录_使用默认权重生成() {
+        doReturn(null).when(matchService).getOrNull(actor, 12L);
+        doReturn(buildAiResult()).when(matchService).generate(actor, 12L, null);
+        var snapshot = matchService.getOrGenerate(actor, 12L);
+        assertEquals("java-backend", snapshot.targetRoleType());
+        verify(matchService).generate(actor, 12L, null);
     }
 
     @Test
@@ -103,7 +146,7 @@ class JobStudentMatchServiceImplTest {
 
         verify(modelGateway).generateStructured(eq(new CurrentActor(USER_ID)), argThat((ModelRequest req) -> req.promptVars() == null
                         && "job-student-match/default".equals(req.promptName())), eq(JobStudentMatchResponse.class));
-        verify(matchMapper).insert(argThat(match -> USER_ID.equals(match.getUserId()) && jobId.equals(match.getJobId())));
+        verify(matchMapper).insertIfAbsent(argThat(match -> USER_ID.equals(match.getUserId()) && jobId.equals(match.getJobId())));
     }
 
     @Test
@@ -140,7 +183,7 @@ class JobStudentMatchServiceImplTest {
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> matchService.generate(actor, jobId, null));
         assertEquals(ErrorCode.MATCH_GENERATION_FAILED.getCode(), ex.getCode());
-        verify(matchMapper, never()).insert(any(JobStudentMatch.class));
+        verify(matchMapper, never()).insertIfAbsent(any(JobStudentMatch.class));
     }
 
     @Test
@@ -152,48 +195,52 @@ class JobStudentMatchServiceImplTest {
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> matchService.generate(actor, jobId, null));
         assertEquals(ErrorCode.MATCH_GENERATION_FAILED.getCode(), ex.getCode());
-        verify(matchMapper, never()).insert(any(JobStudentMatch.class));
+        verify(matchMapper, never()).insertIfAbsent(any(JobStudentMatch.class));
     }
 
     @Test
     void generate_studentProfileMissing_shouldThrow11002_preconditionMissing() {
         Long jobId = 23L;
-        doReturn(buildJobDetail()).when(jobService).getDetail(jobId);
-        doReturn(null).when(studentCapabilityProfileService).getCurrentUserProfileOrNull(actor);
+        lenient().doReturn(buildJobDetail()).when(jobService).getDetail(jobId);
+        lenient().doReturn(buildJobDetail()).when(jobService).findAnalysisInput(jobId);
+        lenient().doReturn(buildJobDetail()).when(jobService).lockAnalysisInput(jobId);
+        doReturn(null).when(studentCapabilityProfileService).findVersionedProfile(actor);
 
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> matchService.generate(actor, jobId, null));
         assertEquals(ErrorCode.MATCH_PRECONDITION_MISSING.getCode(), ex.getCode());
-        org.mockito.Mockito.verifyNoInteractions(roleDetectionService);
+        Mockito.verifyNoInteractions(roleDetectionService);
         verify(modelGateway, never()).generateStructured(any(), any(ModelRequest.class), any());
-        verify(matchMapper, never()).insert(any(JobStudentMatch.class));
+        verify(matchMapper, never()).insertIfAbsent(any(JobStudentMatch.class));
     }
 
     @Test
     void generate_jobDetailMissing_shouldThrow10001_jobNotFound() {
         Long jobId = 24L;
-        doReturn(null).when(jobService).getDetail(jobId);
+        doReturn(null).when(jobService).findAnalysisInput(jobId);
 
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> matchService.generate(actor, jobId, null));
         assertEquals(ErrorCode.JOB_NOT_FOUND.getCode(), ex.getCode());
-        verify(matchMapper, never()).insert(any(JobStudentMatch.class));
+        verify(matchMapper, never()).insertIfAbsent(any(JobStudentMatch.class));
     }
 
     @Test
-    void generate_jobRemovedBeforeSave_shouldThrow10001AndSkipSave() {
+    void generate_jobRemovedBeforeSave_shouldRejectConflictAndSkipSave() {
         Long jobId = 25L;
-        doReturn(buildJobDetail()).doReturn(null).when(jobService).getDetail(jobId);
+        doReturn(buildJobDetail()).doReturn(null).when(jobService).findAnalysisInput(jobId);
         stubRole("java-backend");
-        doReturn(buildStudentProfile()).when(studentCapabilityProfileService)
-                .getCurrentUserProfileOrNull(actor);
+        lenient().doReturn(new VersionedStudentProfile(1L, 1L, buildStudentProfile()))
+                .when(studentCapabilityProfileService).findVersionedProfile(actor);
+        lenient().doReturn(new VersionedStudentProfile(1L, 1L, buildStudentProfile()))
+                .when(studentCapabilityProfileService).lockCurrentProfile(actor);
         doReturn(buildAiResult()).when(modelGateway).generateStructured(any(), any(ModelRequest.class), any());
 
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> matchService.generate(actor, jobId, null));
 
-        assertEquals(ErrorCode.JOB_NOT_FOUND.getCode(), ex.getCode());
-        verify(matchMapper, never()).insert(any(JobStudentMatch.class));
+        assertEquals(ErrorCode.MATCH_GENERATION_CONFLICT.getCode(), ex.getCode());
+        verify(matchMapper, never()).insertIfAbsent(any(JobStudentMatch.class));
     }
 
     // ========================================================
@@ -202,7 +249,7 @@ class JobStudentMatchServiceImplTest {
 
     @Test
     void getOrNull_whenNotFound_shouldReturnNull() {
-        doReturn(null).when(matchService).getOne(any(LambdaQueryWrapper.class));
+        doReturn(null).when(matchMapper).selectOne(any(LambdaQueryWrapper.class));
 
         JobStudentMatchResponse dto = matchService.getOrNull(actor, 99L);
 
@@ -215,7 +262,7 @@ class JobStudentMatchServiceImplTest {
         entity.setJobId(99L);
         entity.setDimensionDetail("  ");
         entity.setWeights(null);
-        doReturn(entity).when(matchService).getOne(any(LambdaQueryWrapper.class));
+        doReturn(entity).when(matchMapper).selectOne(any(LambdaQueryWrapper.class));
 
         JobStudentMatchResponse dto = matchService.getOrNull(actor, 99L);
 
@@ -228,7 +275,7 @@ class JobStudentMatchServiceImplTest {
         JobStudentMatch entity = new JobStudentMatch();
         entity.setJobId(99L);
         entity.setDimensionDetail("{bad-json");
-        doReturn(entity).when(matchService).getOne(any(LambdaQueryWrapper.class));
+        doReturn(entity).when(matchMapper).selectOne(any(LambdaQueryWrapper.class));
 
         IllegalStateException ex = assertThrows(IllegalStateException.class, () -> matchService.getOrNull(actor, 99L));
 
@@ -254,20 +301,22 @@ class JobStudentMatchServiceImplTest {
                 () -> matchService.generate(actor, jobId, null));
 
         assertInstanceOf(JsonProcessingException.class, ex.getCause());
-        verify(matchMapper, never()).insert(any(JobStudentMatch.class));
+        verify(matchMapper, never()).insertIfAbsent(any(JobStudentMatch.class));
         verify(matchMapper, never()).updateById(any(JobStudentMatch.class));
     }
 
     @Test
     void getDefaultWeights_forFrontendJob_shouldReturnFrontendDefaults() {
         Long jobId = 31L;
-        doReturn(buildJobDetail()).when(jobService).getDetail(jobId);
+        lenient().doReturn(buildJobDetail()).when(jobService).getDetail(jobId);
+        lenient().doReturn(buildJobDetail()).when(jobService).findAnalysisInput(jobId);
+        lenient().doReturn(buildJobDetail()).when(jobService).lockAnalysisInput(jobId);
         stubRole("frontend");
 
         var weights = matchService.getDefaultWeights(actor, jobId);
 
         // FRONTEND 默认 0.20 / 0.45 / 0.15 / 0.20，总和 1.0
-        assertEquals(0, weights.getProfessionalSkill().compareTo(new java.math.BigDecimal("0.45")));
+        assertEquals(0, weights.getProfessionalSkill().compareTo(new BigDecimal("0.45")));
     }
 
     @Test
@@ -307,49 +356,48 @@ class JobStudentMatchServiceImplTest {
     @Test
     void saveMatch_whenAbsent_shouldInsert() {
         JobStudentMatch draft = ownedDraft();
-        doReturn(null).when(matchMapper).selectOne(any());
-        doReturn(1).when(matchMapper).insert(draft);
-
-        assertSame(draft, matchService.saveMatch(draft));
-        verify(matchMapper, never()).updateById(any(JobStudentMatch.class));
+        doReturn(1).when(matchMapper).insertIfAbsent(draft);
+        draft.setId(5L);
+        assertSame(draft, matchService.saveMatch(draft, null));
+        assertEquals(1L, draft.getRevision());
     }
 
     @Test
-    void saveMatch_whenOwnedRowExists_shouldUpdateThatRow() {
+    void saveMatch_whenOwnedRowExists_shouldCompareRevision() {
         JobStudentMatch draft = ownedDraft();
         JobStudentMatch existing = ownedDraft();
         existing.setId(9L);
-        doReturn(existing).when(matchMapper).selectOne(any());
-        doReturn(1).when(matchMapper).updateById(draft);
-
-        JobStudentMatch saved = matchService.saveMatch(draft);
-
-        assertEquals(9L, saved.getId());
-        verify(matchMapper, never()).insert(any(JobStudentMatch.class));
+        existing.setRevision(3L);
+        doReturn(1).when(matchMapper).replaceIfRevision(draft, 3L);
+        assertSame(draft, matchService.saveMatch(draft, existing));
+        assertEquals(9L, draft.getId());
+        assertEquals(4L, draft.getRevision());
+        verify(matchMapper, never()).insertIfAbsent(any());
     }
 
     @Test
-    void saveMatch_whenInsertRaces_shouldUpdateTheCommittedRow() {
-        JobStudentMatch draft = ownedDraft();
-        JobStudentMatch raced = ownedDraft();
-        raced.setId(11L);
-        doReturn(null).doReturn(raced).when(matchMapper).selectOne(any());
-        doThrow(new DuplicateKeyException("duplicate")).when(matchMapper).insert(draft);
-        doReturn(1).when(matchMapper).updateById(draft);
+    void saveMatch_whenInsertRaces_shouldReject() {
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> matchService.saveMatch(ownedDraft(), null));
+        assertEquals(11003, ex.getCode());
+        verify(matchMapper, never()).selectOne(any());
+    }
 
-        JobStudentMatch saved = matchService.saveMatch(draft);
-
-        assertEquals(11L, saved.getId());
-        verify(matchMapper).updateById(draft);
+    @Test
+    void saveMatch_whenRevisionChanged_shouldReject() {
+        JobStudentMatch existing = ownedDraft();
+        existing.setId(9L);
+        existing.setRevision(1L);
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> matchService.saveMatch(ownedDraft(), existing));
+        assertEquals(11003, ex.getCode());
     }
 
     @Test
     void saveMatch_whenUserMissing_shouldRejectBeforeQuery() {
         JobStudentMatch draft = ownedDraft();
         draft.setUserId(null);
-
-        BusinessException ex = assertThrows(BusinessException.class, () -> matchService.saveMatch(draft));
-
+        BusinessException ex = assertThrows(BusinessException.class, () -> matchService.saveMatch(draft, null));
         assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), ex.getCode());
         verify(matchMapper, never()).selectOne(any());
     }
@@ -365,14 +413,21 @@ class JobStudentMatchServiceImplTest {
         prepareJobAndProfiles(jobId, roleType);
         doReturn(aiResult).when(modelGateway).generateStructured(any(), argThat((ModelRequest req) -> req.promptVars() == null), eq(JobStudentMatchResponse.class));
         doReturn(null).when(matchMapper).selectOne(any());
-        doReturn(1).when(matchMapper).insert(any(JobStudentMatch.class));
+        Mockito.doAnswer(call -> {
+            call.<JobStudentMatch>getArgument(0).setId(10L);
+            return 1;
+        }).when(matchMapper).insertIfAbsent(any(JobStudentMatch.class));
     }
 
     private void prepareJobAndProfiles(Long jobId, String roleType) {
-        doReturn(buildJobDetail()).when(jobService).getDetail(jobId);
+        lenient().doReturn(buildJobDetail()).when(jobService).getDetail(jobId);
+        lenient().doReturn(buildJobDetail()).when(jobService).findAnalysisInput(jobId);
+        lenient().doReturn(buildJobDetail()).when(jobService).lockAnalysisInput(jobId);
         stubRole(roleType);
-        doReturn(buildStudentProfile()).when(studentCapabilityProfileService)
-                .getCurrentUserProfileOrNull(actor);
+        lenient().doReturn(new VersionedStudentProfile(1L, 1L, buildStudentProfile()))
+                .when(studentCapabilityProfileService).findVersionedProfile(actor);
+        lenient().doReturn(new VersionedStudentProfile(1L, 1L, buildStudentProfile()))
+                .when(studentCapabilityProfileService).lockCurrentProfile(actor);
     }
 
     private void stubRole(String roleType) {
@@ -402,22 +457,11 @@ class JobStudentMatchServiceImplTest {
         return dto;
     }
 
-    private static StudentCapabilityProfileResponse buildStudentProfile() {
-        StudentCapabilityProfileResponse p = new StudentCapabilityProfileResponse();
-        p.setProfessionalSkills("Java、Spring Boot、MySQL");
-        p.setHonorsAndAwards("蓝桥杯省赛二等奖");
-        p.setInnovationAbility("校赛二等奖");
-        p.setLearningAbility("自学 Redis");
-        p.setPressureResistance("曾在比赛 48h 内交付");
-        p.setCommunicationAbility("社团组织活动");
-        p.setPracticalAbility("实习 3 个月");
-        p.setSummary("Java 方向应届生");
-        p.setStrengths(List.of("基础扎实"));
-        StudentCapabilityProfileResponse.Suggestion gap = new StudentCapabilityProfileResponse.Suggestion("技能缺失",
-                null, "缺少 Kafka 相关实践", "在项目中补充消息队列场景");
-
-        p.setSuggestions(List.of(gap));
-        return p;
+    private static StudentProfileSnapshot buildStudentProfile() {
+        return new StudentProfileSnapshot(null, "Java、Spring Boot、MySQL", "蓝桥杯省赛二等奖", "校赛二等奖",
+                "自学 Redis", "曾在比赛 48h 内交付", "社团组织活动", "实习 3 个月", null, null,
+                List.of("基础扎实"), List.of(new StudentCapabilitySuggestion("技能缺失", null,
+                        "缺少 Kafka 相关实践", "在项目中补充消息队列场景")), "Java 方向应届生");
     }
 
     private static JobStudentMatchResponse buildAiResult() {

@@ -1,211 +1,146 @@
 package com.zdmj.resumeService.service.impl;
 
+import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.zdmj.common.context.CurrentActor;
-import com.zdmj.common.exception.BusinessException;
-import com.zdmj.common.exception.ErrorCode;
-import com.zdmj.resumeService.dto.ProjectExperienceRequest;
-import com.zdmj.resumeService.entity.ProjectExperience;
-import com.zdmj.resumeService.dto.ProjectExperienceResponse;
-import com.zdmj.resumeService.enums.ProjectStatusEnum;
+import com.zdmj.common.exception.*;
+import com.zdmj.resumeService.dto.*;
+import com.zdmj.resumeService.entity.*;
 import com.zdmj.resumeService.mapper.ProjectExperienceMapper;
-import com.zdmj.resumeService.mapper.ProjectExperienceStructMapper;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
+import com.zdmj.resumeService.service.ResumeSectionValidator;
+import jakarta.validation.*;
+import java.time.*;
+import java.util.*;
+import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.ArgumentCaptor;
-import org.mockito.Mock;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.*;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.test.util.ReflectionTestUtils;
-
-import java.time.LocalDate;
-import java.util.List;
-import java.util.Objects;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.doReturn;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.spy;
-import static org.mockito.Mockito.verify;
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 class ProjectExperienceServiceImplTest {
-
     private final CurrentActor actor = new CurrentActor(1L);
-
-    @Mock
-    private ProjectExperienceMapper projectExperienceMapper;
-    @Mock
-    private ProjectExperienceStructMapper projectExperienceStructMapper;
-
+    @Mock private ProjectExperienceMapper projectExperienceMapper;
+    private ValidatorFactory factory;
     private ProjectExperienceServiceImpl service;
 
     @BeforeEach
-    void setUp() {
-        service = spy(new ProjectExperienceServiceImpl(projectExperienceStructMapper));
-        ReflectionTestUtils.setField(Objects.requireNonNull(service), "baseMapper", projectExperienceMapper);
+    void setup() {
+        factory = Validation.buildDefaultValidatorFactory();
+        service = new ProjectExperienceServiceImpl(projectExperienceMapper,
+                Clock.fixed(Instant.parse("2024-01-01T00:00:00Z"), ZoneId.of("Asia/Shanghai")),
+                new ResumeSectionValidator(factory.getValidator()));
     }
 
+    @AfterEach
+    void close() { factory.close(); }
+
     @Test
-    void create_success_shouldSetDefaultStatusAndSave() {
-        ProjectExperienceRequest dto = new ProjectExperienceRequest(null, "Resume Parser", null, null, "Backend",
-                "desc", "contrib", null, List.of("实现分布式锁"), null);
-
-        doReturn(true).when(service).save(any(ProjectExperience.class));
-
-        ProjectExperienceResponse out = service.create(actor, dto);
-
-        assertEquals(1L, out.userId());
-        assertEquals(List.of("实现分布式锁"), out.highlights());
-        assertEquals(ProjectStatusEnum.COMMITTED.getCode(), out.status());
-        assertNull(out.lookupResult());
-        ArgumentCaptor<ProjectExperience> saved = ArgumentCaptor.forClass(ProjectExperience.class);
-        verify(service).save(saved.capture());
-        assertEquals(List.of("实现分布式锁"), saved.getValue().getHighlights());
+    void projects_新增_填写归属与业务字段() {
+        doAnswer(call -> { ProjectExperience item = call.getArgument(0); item.setId(10L); return 1; }).when(projectExperienceMapper).insert(any(ProjectExperience.class));
+        Long id = null;
+        service.replaceAll(actor, List.of(new ProjectExperienceRequest(id, "项目", LocalDate.of(2020, 1, 1), null, "开发", "描述", "贡献", List.of(), List.of(), null)));
+        var capture = ArgumentCaptor.forClass(ProjectExperience.class);
+        verify(projectExperienceMapper).insert(capture.capture());
+        assertThat(capture.getValue().getUserId()).isEqualTo(1L);
+        assertThat(capture.getValue().getStatus()).isEqualTo(1);
+        assertThat(capture.getValue().getLookupResult()).isNull();
+        assertThat(capture.getValue().getHighlights()).isEmpty();
     }
 
+
     @Test
-    void create_invalidDate_shouldThrowAndSkipSave() {
-        ProjectExperienceRequest dto = new ProjectExperienceRequest(null, null, LocalDate.of(2024, 1, 1),
-                LocalDate.of(2023, 1, 1), null, null, null, null, null, null);
-
-        BusinessException ex = assertThrows(BusinessException.class, () -> service.create(actor, dto));
-
-        assertEquals(ErrorCode.PROJECT_END_TIME_INVALID.getCode(), ex.getCode());
-        verify(service, never()).save(any(ProjectExperience.class));
+    void projects_更新_按归属写入完整请求并使用应用时钟() {
+        Long id = 10L;
+        ProjectExperience existing = new ProjectExperience(); existing.setId(id); existing.setUserId(1L);
+        when(projectExperienceMapper.selectByUserId(1L)).thenReturn(List.of(existing));
+        when(projectExperienceMapper.replaceOwned(eq(1L), any(), any())).thenReturn(1);
+        service.replaceAll(actor, List.of(new ProjectExperienceRequest(id, "项目", LocalDate.of(2020, 1, 1), null, "开发", "描述", "贡献", List.of(), List.of(), null)));
+        var capture = ArgumentCaptor.forClass(ProjectExperienceRequest.class);
+        verify(projectExperienceMapper).replaceOwned(eq(1L), capture.capture(), eq(LocalDateTime.of(2024, 1, 1, 8, 0)));
+        assertThat(capture.getValue().id()).isEqualTo(10L);
     }
 
+
     @Test
-    void create_saveFailed_shouldThrowAddFailed() {
-        ProjectExperienceRequest dto = new ProjectExperienceRequest(null, "Resume Parser", null, null, null, null,
-                null, null, null, null);
+    void projects_不存在_拒绝且无写入() {
+        Long id = 10L;
 
-        doReturn(false).when(service).save(any(ProjectExperience.class));
-
-        BusinessException ex = assertThrows(BusinessException.class, () -> service.create(actor, dto));
-
-        assertEquals(ErrorCode.PROJECT_EXPERIENCE_ADD_FAILED.getCode(), ex.getCode());
+        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new ProjectExperienceRequest(id, "项目", LocalDate.of(2020, 1, 1), null, "开发", "描述", "贡献", List.of(), List.of(), null))))
+                .isInstanceOfSatisfying(BusinessException.class, ex -> assertThat(ex.getCode()).isEqualTo(ErrorCode.PROJECT_EXPERIENCE_NOT_FOUND.getCode()));
+        verify(projectExperienceMapper, never()).replaceOwned(any(), any(), any());
+        verify(projectExperienceMapper, never()).insert(any(ProjectExperience.class));
+        verify(projectExperienceMapper, never()).delete(any(Wrapper.class));
     }
 
+
     @Test
-    void update_notOwner_shouldThrowNoPermission() {
-        ProjectExperienceRequest dto = new ProjectExperienceRequest(10L, null, null, null, null, null, null, null,
-                null, null);
-
-        ProjectExperience existing = new ProjectExperience();
-        existing.setId(10L);
-        existing.setUserId(2L);
-        doReturn(existing).when(projectExperienceMapper).selectById(10L);
-
-        BusinessException ex = assertThrows(BusinessException.class, () -> service.update(actor, dto));
-
-        assertEquals(ErrorCode.NO_PERMISSION.getCode(), ex.getCode());
-        verify(projectExperienceStructMapper, never())
-                .updateEntityFromDto(any(ProjectExperienceRequest.class), any(ProjectExperience.class));
-        verify(service, never()).updateById(any(ProjectExperience.class));
+    void projects_他人编号_拒绝且无写入() {
+        Long id = 10L;
+        ProjectExperience foreign = new ProjectExperience(); foreign.setUserId(2L); when(projectExperienceMapper.selectById(10L)).thenReturn(foreign);
+        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new ProjectExperienceRequest(id, "项目", LocalDate.of(2020, 1, 1), null, "开发", "描述", "贡献", List.of(), List.of(), null))))
+                .isInstanceOfSatisfying(BusinessException.class, ex -> assertThat(ex.getCode()).isEqualTo(ErrorCode.NO_PERMISSION.getCode()));
+        verify(projectExperienceMapper, never()).replaceOwned(any(), any(), any());
+        verify(projectExperienceMapper, never()).insert(any(ProjectExperience.class));
+        verify(projectExperienceMapper, never()).delete(any(Wrapper.class));
     }
 
+
     @Test
-    void update_invalidDate_shouldThrowAndSkipUpdate() {
-        ProjectExperienceRequest dto = new ProjectExperienceRequest(10L, null, null, null, null, null, null, null,
-                null, null);
-
-        ProjectExperience existing = new ProjectExperience();
-        existing.setId(10L);
-        existing.setUserId(1L);
-        existing.setStartDate(LocalDate.of(2020, 1, 1));
-        existing.setEndDate(LocalDate.of(2021, 1, 1));
-        doReturn(existing).when(projectExperienceMapper).selectById(10L);
-        doAnswer(invocation -> {
-            ProjectExperience argEntity = invocation.getArgument(1);
-            argEntity.setStartDate(LocalDate.of(2025, 1, 1));
-            argEntity.setEndDate(LocalDate.of(2024, 1, 1));
-            return null;
-        }).when(projectExperienceStructMapper)
-                .updateEntityFromDto(any(ProjectExperienceRequest.class), any(ProjectExperience.class));
-
-        BusinessException ex = assertThrows(BusinessException.class, () -> service.update(actor, dto));
-
-        assertEquals(ErrorCode.PROJECT_END_TIME_INVALID.getCode(), ex.getCode());
-        verify(service, never()).updateById(any(ProjectExperience.class));
+    void projects_重复编号_在删除之前拒绝() {
+        Long id = 10L;
+        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new ProjectExperienceRequest(id, "项目", LocalDate.of(2020, 1, 1), null, "开发", "描述", "贡献", List.of(), List.of(), null), new ProjectExperienceRequest(id, "项目", LocalDate.of(2020, 1, 1), null, "开发", "描述", "贡献", List.of(), List.of(), null))))
+                .isInstanceOfSatisfying(BusinessException.class, ex -> assertThat(ex.getCode()).isEqualTo(ErrorCode.VALIDATION_ERROR.getCode()));
+        verify(projectExperienceMapper, never()).delete(any(Wrapper.class));
     }
 
+
     @Test
-    void update_success_shouldPatchAndUpdateById() {
-        ProjectExperienceRequest dto = new ProjectExperienceRequest(10L, "NewName", null, null, null, null, null,
-                null, null, null);
-
-        ProjectExperience existing = new ProjectExperience();
-        existing.setId(10L);
-        existing.setUserId(1L);
-        existing.setName("OldName");
-        doReturn(existing).when(projectExperienceMapper).selectById(10L);
-        doAnswer(invocation -> {
-            ProjectExperienceRequest argDto = invocation.getArgument(0);
-            ProjectExperience argEntity = invocation.getArgument(1);
-            argEntity.setName(argDto.name());
-            return null;
-        }).when(projectExperienceStructMapper)
-                .updateEntityFromDto(any(ProjectExperienceRequest.class), any(ProjectExperience.class));
-        doReturn(true).when(service).updateById(any(ProjectExperience.class));
-
-        ProjectExperienceResponse out = service.update(actor, dto);
-
-        assertEquals("NewName", out.name());
-        verify(projectExperienceStructMapper).updateEntityFromDto(dto, existing);
-        verify(service).updateById(existing);
+    void projects_空集合_删除当前用户条目() {
+        ProjectExperience existing = new ProjectExperience(); existing.setId(10L); existing.setUserId(1L);
+        when(projectExperienceMapper.selectByUserId(1L)).thenReturn(List.of(existing));
+        when(projectExperienceMapper.delete(any(Wrapper.class))).thenReturn(1);
+        service.replaceAll(actor, List.of());
+        verify(projectExperienceMapper).delete(any(Wrapper.class));
+        verify(projectExperienceMapper, never()).replaceOwned(any(), any(), any());
     }
 
-    @Test
-    void update_updateFailed_shouldThrowUpdateFailed() {
-        ProjectExperienceRequest dto = new ProjectExperienceRequest(10L, "NewName", null, null, null, null, null,
-                null, null, null);
 
-        ProjectExperience existing = new ProjectExperience();
-        existing.setId(10L);
-        existing.setUserId(1L);
-        doReturn(existing).when(projectExperienceMapper).selectById(10L);
-        doAnswer(invocation -> {
-            ProjectExperienceRequest argDto = invocation.getArgument(0);
-            ProjectExperience argEntity = invocation.getArgument(1);
-            argEntity.setName(argDto.name());
-            return null;
-        }).when(projectExperienceStructMapper)
-                .updateEntityFromDto(any(ProjectExperienceRequest.class), any(ProjectExperience.class));
-        doReturn(false).when(service).updateById(any(ProjectExperience.class));
-
-        BusinessException ex = assertThrows(BusinessException.class, () -> service.update(actor, dto));
-
-        assertEquals(ErrorCode.PROJECT_EXPERIENCE_UPDATE_FAILED.getCode(), ex.getCode());
+    @ParameterizedTest
+    @ValueSource(ints = {0, 2})
+    void projects_新增数量异常_暴露实现异常(int affected) {
+        Long id = null;
+        when(projectExperienceMapper.insert(any(ProjectExperience.class))).thenReturn(affected);
+        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new ProjectExperienceRequest(id, "项目", LocalDate.of(2020, 1, 1), null, "开发", "描述", "贡献", List.of(), List.of(), null)))).isInstanceOf(IllegalStateException.class);
     }
 
+
     @Test
-    void delete_removeFailed_shouldThrowDeleteFailed() {
-        ProjectExperience existing = new ProjectExperience();
-        existing.setId(11L);
-        existing.setUserId(1L);
-        doReturn(existing).when(projectExperienceMapper).selectById(11L);
-        doReturn(false).when(service).removeById(11L);
-
-        BusinessException ex = assertThrows(BusinessException.class, () -> service.delete(actor, 11L));
-
-        assertEquals(ErrorCode.PROJECT_EXPERIENCE_DELETE_FAILED.getCode(), ex.getCode());
-        verify(service).removeById(11L);
+    void projects_更新数量异常_暴露实现异常() {
+        Long id = 10L;
+        ProjectExperience existing = new ProjectExperience(); existing.setId(id); existing.setUserId(1L);
+        when(projectExperienceMapper.selectByUserId(1L)).thenReturn(List.of(existing));
+        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new ProjectExperienceRequest(id, "项目", LocalDate.of(2020, 1, 1), null, "开发", "描述", "贡献", List.of(), List.of(), null)))).isInstanceOf(IllegalStateException.class);
     }
 
+
     @Test
-    void delete_notOwner_shouldThrowNoPermission() {
-        ProjectExperience existing = new ProjectExperience();
-        existing.setId(11L);
-        existing.setUserId(2L);
-        doReturn(existing).when(projectExperienceMapper).selectById(11L);
+    void projects_删除数量异常_暴露实现异常() {
+        ProjectExperience existing = new ProjectExperience(); existing.setId(10L); existing.setUserId(1L);
+        when(projectExperienceMapper.selectByUserId(1L)).thenReturn(List.of(existing));
+        assertThatThrownBy(() -> service.replaceAll(actor, List.of())).isInstanceOf(IllegalStateException.class);
+    }
 
-        BusinessException ex = assertThrows(BusinessException.class, () -> service.delete(actor, 11L));
 
-        assertEquals(ErrorCode.NO_PERMISSION.getCode(), ex.getCode());
-        verify(service, never()).removeById(11L);
+    @Test
+    void 经历日期_结束早于开始_新增与更新均拒绝() {
+        LocalDate start = LocalDate.of(2024, 1, 1), end = start.minusDays(1);
+        for (Long id : Arrays.asList(null, 10L)) {
+            assertThatThrownBy(() -> service.replaceAll(actor, List.of(new ProjectExperienceRequest(id,"项目",start,end,"开发","描述","贡献",null,null,null))))
+                    .isInstanceOfSatisfying(BusinessException.class, ex -> assertThat(ex.getCode()).isEqualTo(ErrorCode.PROJECT_END_TIME_INVALID.getCode()));
+        }
     }
 }

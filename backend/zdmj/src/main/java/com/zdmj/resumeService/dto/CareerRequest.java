@@ -5,6 +5,7 @@ import com.zdmj.common.model.UpdateGroup;
 
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 
 import java.time.LocalDate;
 
@@ -22,8 +23,10 @@ public record CareerRequest(
         @NotNull(message = "工作/实习经历ID不能为空", groups = UpdateGroup.class)
         Long id,
         @NotBlank(message = "公司名称不能为空", groups = CreateGroup.class)
+        @Size(max = 255, groups = { CreateGroup.class, UpdateGroup.class }, message = "字段长度不能超过255个字符")
         String company,
         @NotBlank(message = "职位名称不能为空", groups = CreateGroup.class)
+        @Size(max = 255, groups = { CreateGroup.class, UpdateGroup.class }, message = "字段长度不能超过255个字符")
         String position,
         @NotNull(message = "入职时间不能为空", groups = CreateGroup.class)
         LocalDate startDate,

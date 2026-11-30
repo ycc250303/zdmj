@@ -9,7 +9,7 @@ import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.common.model.PageDTO;
 import com.zdmj.jobService.dto.JobRequest;
-import com.zdmj.jobService.dto.JobListItemResponse;
+import com.zdmj.jobService.api.JobListItemResponse;
 import com.zdmj.jobService.dto.JobPageQueryDTO;
 import com.zdmj.jobService.dto.JobResponse;
 import com.zdmj.jobService.entity.Company;
@@ -27,10 +27,13 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.data.redis.core.script.RedisScript;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionStatus;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -38,9 +41,12 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -63,8 +69,13 @@ class JobServiceImplTest {
     @BeforeEach
     void setUp() {
         initMybatisPlusLambdaCache();
-        jobService = spy(new JobServiceImpl(companyMapper, redisTemplate, objectMapper));
-        ReflectionTestUtils.setField(jobService, "baseMapper", jobMapper);
+        PlatformTransactionManager transactions = mock(PlatformTransactionManager.class);
+        lenient().when(transactions.getTransaction(any())).thenReturn(mock(TransactionStatus.class));
+        lenient().when(redisTemplate.execute(any(RedisScript.class), any(List.class))).thenReturn(1L);
+        lenient().when(redisTemplate.execute(any(RedisScript.class), any(List.class), anyString(), anyString(), anyString()))
+                .thenReturn(1L);
+        jobService = spy(new JobServiceImpl(jobMapper, companyMapper, redisTemplate, objectMapper,
+                new TransactionTemplate(transactions)));
     }
 
     @Test
@@ -90,7 +101,9 @@ class JobServiceImplTest {
         BusinessException ex = assertThrows(BusinessException.class, () -> jobService.getDetail(jobId));
 
         assertEquals(ErrorCode.JOB_NOT_FOUND.getCode(), ex.getCode());
-        verify(valueOps).set(nullMarkerKey(jobId), "1", 60L, TimeUnit.SECONDS);
+        verify(redisTemplate).execute(any(RedisScript.class),
+                eq(List.of("job:detail:version", nullMarkerKey(jobId))),
+                eq("0"), eq("1"), eq("60"));
     }
 
     @Test
@@ -125,11 +138,9 @@ class JobServiceImplTest {
         assertEquals("db-java", result.jobName());
         assertEquals("ACME", result.companyName());
         verify(jobMapper).selectDetailById(jobId);
-        verify(valueOps).set(
-                detailKey(jobId),
-                objectMapper.writeValueAsString(dbValue),
-                600L,
-                TimeUnit.SECONDS);
+        verify(redisTemplate).execute(any(RedisScript.class),
+                eq(List.of("job:detail:version", detailKey(jobId))), eq("0"),
+                eq(objectMapper.writeValueAsString(dbValue)), eq("600"));
     }
 
     @Test
@@ -164,7 +175,11 @@ class JobServiceImplTest {
         company.setId(88L);
         company.setName("ZDMJ");
         doReturn(company).when(companyMapper).selectOne(any());
-        doReturn(true).when(jobService).save(any(Job.class));
+        doAnswer(call -> {
+            Job job = call.getArgument(0);
+            job.setId(1L);
+            return 1;
+        }).when(jobMapper).insert(any(Job.class));
 
         JobResponse created = jobService.create(dto);
 
@@ -172,7 +187,7 @@ class JobServiceImplTest {
         assertEquals("desc", created.description());
         assertNotNull(created.keywords());
         assertEquals("", created.link());
-        verify(jobService).save(any(Job.class));
+        verify(jobMapper).insert(any(Job.class));
     }
 
     @Test
@@ -184,23 +199,27 @@ class JobServiceImplTest {
         company.setId(88L);
         company.setName("ZDMJ");
         doReturn(company).when(companyMapper).selectOne(any());
-        doReturn(true).when(jobService).save(any(Job.class));
+        doAnswer(call -> {
+            Job job = call.getArgument(0);
+            job.setId(1L);
+            return 1;
+        }).when(jobMapper).insert(any(Job.class));
 
         JobResponse created = jobService.create(dto);
 
         assertEquals("https://example.com/jobs/1", created.link());
-        verify(jobService).save(any(Job.class));
+        verify(jobMapper).insert(any(Job.class));
     }
 
     @Test
     void delete_whenSuccess_shouldDeleteCacheAndNullMarker() {
         Long jobId = 501L;
-        doReturn(true).when(jobService).removeById(jobId);
+        doReturn(1).when(jobMapper).deleteById(jobId);
 
         jobService.delete(jobId);
 
-        verify(redisTemplate).delete(detailKey(jobId));
-        verify(redisTemplate).delete(nullMarkerKey(jobId));
+        verify(redisTemplate).execute(any(RedisScript.class),
+                eq(List.of("job:detail:version", detailKey(jobId), nullMarkerKey(jobId))));
     }
 
     @Test
@@ -213,14 +232,18 @@ class JobServiceImplTest {
             Company c = invocation.getArgument(0);
             c.setId(900L);
             return 1;
-        }).when(companyMapper).insert(any(Company.class));
-        doReturn(true).when(jobService).save(any(Job.class));
+        }).when(companyMapper).insertIfAbsent(any(Company.class));
+        doAnswer(call -> {
+            Job job = call.getArgument(0);
+            job.setId(1L);
+            return 1;
+        }).when(jobMapper).insert(any(Job.class));
 
         JobResponse created = jobService.create(dto);
 
         assertEquals(900L, created.companyId());
-        verify(companyMapper).insert(any(Company.class));
-        verify(jobService).save(any(Job.class));
+        verify(companyMapper).insertIfAbsent(any(Company.class));
+        verify(jobMapper).insert(any(Job.class));
     }
 
     @Test
@@ -231,13 +254,41 @@ class JobServiceImplTest {
         doReturn(null).when(companyMapper).selectOne(any());
         doAnswer(invocation -> {
             throw new RuntimeException("insert fail");
-        }).when(companyMapper).insert(any(Company.class));
+        }).when(companyMapper).insertIfAbsent(any(Company.class));
 
         RuntimeException ex = assertThrows(RuntimeException.class, () -> jobService.create(dto));
 
         assertEquals("insert fail", ex.getMessage());
-        verify(companyMapper).insert(any(Company.class));
-        verify(jobService, never()).save(any(Job.class));
+        verify(companyMapper).insertIfAbsent(any(Company.class));
+        verify(jobMapper, never()).insert(any(Job.class));
+    }
+
+    @Test
+    void create_同名公司并发冲突_复用已提交公司() {
+        JobRequest dto = new JobRequest(null, "Backend", "NEW", null, null, null, null, null, null, null, null,
+                null, null, null);
+        Company existing = new Company();
+        existing.setId(88L);
+        doReturn(null, existing).when(companyMapper).selectOne(any());
+        doReturn(0).when(companyMapper).insertIfAbsent(any(Company.class));
+        doAnswer(call -> {
+            ((Job) call.getArgument(0)).setId(1L);
+            return 1;
+        }).when(jobMapper).insert(any(Job.class));
+
+        assertEquals(88L, jobService.create(dto).companyId());
+        verify(companyMapper).insertIfAbsent(any(Company.class));
+    }
+
+    @Test
+    void create_同名冲突后公司不存在_立即终止() {
+        JobRequest dto = new JobRequest(null, "Backend", "NEW", null, null, null, null, null, null, null, null,
+                null, null, null);
+        doReturn(null).when(companyMapper).selectOne(any());
+        doReturn(0).when(companyMapper).insertIfAbsent(any(Company.class));
+
+        assertThrows(IllegalStateException.class, () -> jobService.create(dto));
+        verify(jobMapper, never()).insert(any(Job.class));
     }
 
     @Test
@@ -250,14 +301,14 @@ class JobServiceImplTest {
         BusinessException ex = assertThrows(BusinessException.class, () -> jobService.update(dto));
 
         assertEquals(ErrorCode.JOB_NOT_FOUND.getCode(), ex.getCode());
-        verify(jobService, never()).updateById(any(Job.class));
+        verify(jobMapper, never()).updateById(any(Job.class));
         verify(redisTemplate, never()).delete(anyString());
     }
 
     @Test
     void delete_notFound_shouldThrow10001AndSkipCacheEvict() {
         Long jobId = 502L;
-        doReturn(false).when(jobService).removeById(jobId);
+        doReturn(0).when(jobMapper).deleteById(jobId);
 
         BusinessException ex = assertThrows(BusinessException.class, () -> jobService.delete(jobId));
 
@@ -442,11 +493,11 @@ class JobServiceImplTest {
     }
 
     private static String detailKey(Long jobId) {
-        return "job:detail:v2:" + jobId;
+        return "job:detail:" + jobId;
     }
 
     private static String nullMarkerKey(Long jobId) {
-        return "null:value:job:detail:v2:" + jobId;
+        return "null:value:job:detail:" + jobId;
     }
 
     private static void initMybatisPlusLambdaCache() {

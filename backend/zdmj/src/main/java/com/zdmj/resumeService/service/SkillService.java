@@ -2,60 +2,19 @@ package com.zdmj.resumeService.service;
 
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.resumeService.dto.SkillRequest;
-import com.zdmj.resumeService.dto.SkillResponse;
-import com.zdmj.resumeService.entity.Skill;
+import java.util.List;
 
-/**
- * 技能服务。一项技能对应一行。
- */
+/** 当前用户的技能栏目业务。 */
 public interface SkillService {
 
     /**
-     * 为当前用户新增一项技能。
+     * 完整替换技能：先校验全部条目，再删除遗漏记录并新增或更新提交条目。
+     * 可选字段省略或为 null 时清空，空列表清空栏目；独立调用建立事务，导入调用加入外层事务。
      *
-     * @param actor 已认证操作者，包含用户编号
-     * @param skillRequest 技能名称和说明
-     * @return 保存后的技能
+     * @param actor 已认证操作者，提供唯一可信的用户归属
+     * @param items 完整栏目列表，不能为空，条目编号必须为正数且不得重复
+     * @throws com.zdmj.common.exception.BusinessException 字段、日期或编号无效，记录不存在或归属不符
+     * @throws IllegalStateException 单条写入数量异常或新增编号未回填
      */
-    SkillResponse create(CurrentActor actor, SkillRequest skillRequest);
-
-    /**
-     * 更新当前用户的一项技能。说明为空白时清空原说明。
-     *
-     * @param actor 已认证操作者，包含用户编号
-     * @param skillRequest 含技能编号、名称和说明
-     * @return 更新后的技能
-     */
-    SkillResponse update(CurrentActor actor, SkillRequest skillRequest);
-
-    /**
-     * 删除当前用户的一项技能。
-     *
-     * @param actor 已认证操作者，包含用户编号
-     * @param id 技能编号
-     */
-    void delete(CurrentActor actor, Long id);
-
-    /**
-     * 把已确认归属的技能写成本次请求。调用方负责创建组校验。
-     *
-     * @param existing 当前用户已加载的技能
-     * @param skillRequest 本次技能内容
-     */
-    void updateOwned(Skill existing, SkillRequest skillRequest);
-
-    /**
-     * 删除已确认属于当前用户的技能。
-     *
-     * @param id 技能编号
-     */
-    void deleteOwned(Long id);
-
-    /**
-     * 把已加载的技能转成响应。
-     *
-     * @param skill 技能实体，为空时返回 null
-     * @return 技能响应
-     */
-    SkillResponse toResponse(Skill skill);
+    void replaceAll(CurrentActor actor, List<SkillRequest> items);
 }

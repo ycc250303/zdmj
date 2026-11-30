@@ -1,8 +1,9 @@
 package com.zdmj.userAuthService.service.impl;
 
-import jakarta.mail.internet.MimeMessage;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
+import jakarta.mail.internet.MimeMessage;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -10,9 +11,8 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.mail.MailSendException;
 import org.springframework.mail.javamail.JavaMailSender;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
@@ -44,7 +44,7 @@ class EmailServiceImplTest {
                 () -> emailService.sendEmail("to@test.com", "subject", "content"));
 
         assertEquals(ErrorCode.CAPTCHA_MAIL_UNAVAILABLE, ex.getErrorCode());
-        org.junit.jupiter.api.Assertions.assertSame(cause, ex.getCause());
+        Assertions.assertSame(cause, ex.getCause());
         verify(mailSender).send(mimeMessage);
     }
 

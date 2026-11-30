@@ -1,5 +1,7 @@
 package com.zdmj.resumeService.dto;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -23,14 +25,14 @@ public record ResumeContentResponse(
     /** 复制集合结构，保留既有空值和元素语义。 */
     public ResumeContentResponse {
         skills = skills == null ? null
-                : java.util.Collections.unmodifiableList(new java.util.ArrayList<>(skills));
+                : Collections.unmodifiableList(new ArrayList<>(skills));
         educations = educations == null ? null
-                : java.util.Collections.unmodifiableList(new java.util.ArrayList<>(educations));
+                : Collections.unmodifiableList(new ArrayList<>(educations));
         careers = careers == null ? null
-                : java.util.Collections.unmodifiableList(new java.util.ArrayList<>(careers));
+                : Collections.unmodifiableList(new ArrayList<>(careers));
         projects = projects == null ? null
-                : java.util.Collections.unmodifiableList(new java.util.ArrayList<>(projects));
+                : Collections.unmodifiableList(new ArrayList<>(projects));
         awards = awards == null ? null
-                : java.util.Collections.unmodifiableList(new java.util.ArrayList<>(awards));
+                : Collections.unmodifiableList(new ArrayList<>(awards));
     }
 }

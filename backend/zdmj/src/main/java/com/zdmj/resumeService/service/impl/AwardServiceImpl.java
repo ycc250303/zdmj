@@ -1,95 +1,64 @@
 package com.zdmj.resumeService.service.impl;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.zdmj.common.context.CurrentActor;
-import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
-import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
+import com.zdmj.common.model.CreateGroup;
 import com.zdmj.resumeService.dto.AwardRequest;
-import com.zdmj.resumeService.dto.AwardResponse;
 import com.zdmj.resumeService.entity.Award;
 import com.zdmj.resumeService.mapper.AwardMapper;
-import com.zdmj.resumeService.mapper.AwardStructMapper;
 import com.zdmj.resumeService.service.AwardService;
+import com.zdmj.resumeService.service.ResumeSectionValidator;
+import java.time.Clock;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
-@Slf4j
-@RequiredArgsConstructor
+/** 荣誉的完整替换、资源归属及事务实现。 */
 @Service
-public class AwardServiceImpl extends ServiceImpl<AwardMapper, Award> implements AwardService {
-
-    private final AwardStructMapper awardPatchMapper;
+@RequiredArgsConstructor
+public class AwardServiceImpl implements AwardService {
+    private final AwardMapper awardMapper;
+    private final Clock clock;
+    private final ResumeSectionValidator sectionValidator;
 
     @Override
-    public AwardResponse create(CurrentActor actor, AwardRequest awardRequest) {
+    @Transactional(rollbackFor = Exception.class)
+    public void replaceAll(CurrentActor actor, List<AwardRequest> incoming) {
         Long userId = actor.userId();
-
-        Award award = new Award();
-        award.setUserId(userId);
-        award.setName(awardRequest.name());
-        award.setAwardDate(awardRequest.awardDate());
-        award.setDescription(awardRequest.description());
-
-        boolean saved = save(award);
-        if (!saved) {
-            throw new BusinessException(ErrorCode.AWARD_ADD_FAILED);
+        Objects.requireNonNull(incoming, "栏目列表不能为空");
+        List<Award> existing = awardMapper.selectByUserId(userId);
+        Map<Long, Award> owned = sectionValidator.indexById(existing, Award::getId);
+        Set<Long> ids = sectionValidator.incomingIds(incoming, AwardRequest::id);
+        for (AwardRequest dto : incoming) {
+            sectionValidator.validateForSave(dto, CreateGroup.class);
+            if (dto.id() != null && !owned.containsKey(dto.id())) {
+                sectionValidator.requireOwned(dto.id(), userId, awardMapper::selectById, Award::getUserId, ErrorCode.AWARD_NOT_FOUND);
+            }
         }
-        log.info("用户 {} 添加获奖信息成功: id={}", userId, award.getId());
-        return convertToResponse(award);
-    }
-
-    @Override
-    public AwardResponse update(CurrentActor actor, AwardRequest awardRequest) {
-        Long userId = actor.userId();
-        Award award = requireAwardAndCheckOwnership(awardRequest.id(), userId, "修改");
-        return updateOwned(award, awardRequest);
-    }
-
-    @Override
-    public AwardResponse updateOwned(Award existing, AwardRequest awardRequest) {
-        awardPatchMapper.updateEntityFromDto(awardRequest, existing);
-        if (!updateById(existing)) {
-            throw new BusinessException(ErrorCode.AWARD_UPDATE_FAILED);
+        for (Award item : existing) {
+            if (!ids.contains(item.getId())) {
+                sectionValidator.requireOne(awardMapper.delete(new LambdaQueryWrapper<Award>()
+                        .eq(Award::getId, item.getId()).eq(Award::getUserId, userId)));
+            }
         }
-        log.info("用户 {} 更新获奖信息成功: id={}", existing.getUserId(), existing.getId());
-        return convertToResponse(existing);
-    }
-
-    @Override
-    public void delete(CurrentActor actor, Long id) {
-        Long userId = actor.userId();
-        requireAwardAndCheckOwnership(id, userId, "删除");
-        deleteOwned(id);
-    }
-
-    @Override
-    public void deleteOwned(Long id) {
-        if (!removeById(id)) {
-            throw new BusinessException(ErrorCode.AWARD_DELETE_FAILED);
+        for (AwardRequest dto : incoming) {
+            if (dto.id() == null) {
+                Award item = new Award();
+                item.setUserId(userId);
+                item.setName(dto.name());
+                item.setAwardDate(dto.awardDate());
+                item.setDescription(dto.description());
+                sectionValidator.requireOne(awardMapper.insert(item));
+                Objects.requireNonNull(item.getId(), "新增记录编号未回填");
+            } else {
+                sectionValidator.requireOne(awardMapper.replaceOwned(userId, dto, LocalDateTime.now(clock)));
+            }
         }
-        log.info("删除获奖信息成功: id={}", id);
-    }
-
-    private AwardResponse convertToResponse(Award award) {
-        return new AwardResponse(award.getId(), award.getUserId(), award.getName(), award.getAwardDate(),
-                award.getDescription());
-    }
-
-    private Award requireAward(Long id) {
-        Award award = baseMapper.selectById(id);
-        if (award == null) {
-            throw new BusinessException(ErrorCode.AWARD_NOT_FOUND);
-        }
-        return award;
-    }
-
-    private Award requireAwardAndCheckOwnership(Long id, Long userId, String action) {
-        Award award = requireAward(id);
-        if (!award.getUserId().equals(userId)) {
-            throw new BusinessException(ErrorCode.NO_PERMISSION,
-                    ErrorCode.NO_PERMISSION.getMessage() + action + "他人获奖信息");
-        }
-        return award;
     }
 }

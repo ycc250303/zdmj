@@ -1,19 +1,18 @@
 package com.zdmj.integration.persistence;
 
-import static org.assertj.core.api.Assertions.assertThat;
-
+import com.jayway.jsonpath.JsonPath;
+import com.zdmj.resumeService.enums.EducationDegreeEnum;
+import com.zdmj.testsupport.ApiClient;
+import com.zdmj.testsupport.DatabaseCleaner;
+import com.zdmj.testsupport.IntegrationTestBase;
+import com.zdmj.testsupport.TestJwt;
+import com.zdmj.testsupport.TestUsers;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
-
-import com.jayway.jsonpath.JsonPath;
-import com.zdmj.resumeService.enums.EducationDegreeEnum;
-import com.zdmj.testsupport.ApiClient;
-import com.zdmj.testsupport.IntegrationTestBase;
-import com.zdmj.testsupport.TestJwt;
-import com.zdmj.testsupport.TestUsers;
+import static org.assertj.core.api.Assertions.assertThat;
 
 @AutoConfigureMockMvc
 class EnumCodePersistenceIT extends IntegrationTestBase {
@@ -24,7 +23,7 @@ class EnumCodePersistenceIT extends IntegrationTestBase {
     private final JdbcTemplate jdbcTemplate;
 
     @Autowired
-    EnumCodePersistenceIT(com.zdmj.testsupport.DatabaseCleaner databaseCleaner, MockMvc mockMvc, TestUsers testUsers,
+    EnumCodePersistenceIT(DatabaseCleaner databaseCleaner, MockMvc mockMvc, TestUsers testUsers,
             TestJwt testJwt, JdbcTemplate jdbcTemplate) {
         super(databaseCleaner);
         this.api = new ApiClient(mockMvc);
@@ -36,7 +35,7 @@ class EnumCodePersistenceIT extends IntegrationTestBase {
     @Test
     void 枚举码_合法值经整份保存写入_读取仍返回原整数码() throws Exception {
         String token = testJwt.authorize(testUsers.createPair().userA());
-        String saved = ApiClient.requireOk(api.put(token, "/resumes/me/content", content(3, "竞赛奖")));
+        String saved = ApiClient.requireOk(api.put(token, "/resumes/import/content", content(3, "竞赛奖")));
         long educationId = JsonPath.<Number>read(saved, "$.data.educations[0].id").longValue();
 
         assertThat(jdbcTemplate.queryForObject("SELECT degree FROM educations WHERE id = ?", Integer.class,
@@ -52,9 +51,9 @@ class EnumCodePersistenceIT extends IntegrationTestBase {
     @Test
     void 枚举码_空值和越界值_拒绝整份保存且数据库没有新行() throws Exception {
         String token = testJwt.authorize(testUsers.createPair().userA());
-        ApiClient.assertProblem(api.put(token, "/resumes/me/content", content(null, "竞赛奖")), 400, 1001);
-        ApiClient.assertProblem(api.put(token, "/resumes/me/content", content(9, "竞赛奖")), 400, 1001);
-        ApiClient.assertProblem(api.put(token, "/resumes/me/content", content(3, null)), 400, 1001);
+        ApiClient.assertProblem(api.put(token, "/resumes/import/content", content(null, "竞赛奖")), 400, 1001);
+        ApiClient.assertProblem(api.put(token, "/resumes/import/content", content(9, "竞赛奖")), 400, 1001);
+        ApiClient.assertProblem(api.put(token, "/resumes/import/content", content(3, null)), 400, 1001);
         assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM educations", Integer.class)).isZero();
         assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM awards", Integer.class)).isZero();
     }

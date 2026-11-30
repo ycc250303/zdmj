@@ -1,6 +1,45 @@
 package com.zdmj.knowledgeService.service.impl;
 
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.zdmj.aiService.api.EmbeddingGateway;
 import com.zdmj.common.context.CurrentActor;
+import com.zdmj.common.exception.BusinessException;
+import com.zdmj.common.exception.ErrorCode;
+import com.zdmj.knowledgeService.service.KnowledgeFileStorageService;
+import com.zdmj.common.document.DocumentTextExtractor;
+import com.zdmj.knowledgeService.config.KnowledgeDocumentConfig;
+import com.zdmj.knowledgeService.entity.KnowledgeDocument;
+import com.zdmj.knowledgeService.entity.KnowledgeVector;
+import com.zdmj.knowledgeService.enums.KnowledgeEmbeddingStatusEnum;
+import com.zdmj.knowledgeService.enums.KnowledgeScopeEnum;
+import com.zdmj.knowledgeService.enums.KnowledgeTypeEnum;
+import com.zdmj.knowledgeService.mapper.KnowledgeDocumentMapper;
+import com.zdmj.knowledgeService.mapper.KnowledgeVectorMapper;
+import java.io.IOException;
+import java.io.InputStream;
+import java.time.Clock;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.IntStream;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.InOrder;
+import org.mockito.Mockito;
+import org.springframework.ai.document.Document;
+import org.springframework.ai.transformer.splitter.TextSplitter;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionStatus;
+import org.springframework.transaction.support.TransactionCallback;
+import org.springframework.transaction.support.TransactionTemplate;
+import static org.assertj.core.api.Assertions.*;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -9,44 +48,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.*;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
-
-import java.util.List;
-import java.util.concurrent.atomic.AtomicBoolean;
-
-import org.apache.ibatis.builder.MapperBuilderAssistant;
-import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.Test;
-import org.mockito.InOrder;
-import org.mockito.Mockito;
-
-import com.baomidou.mybatisplus.core.MybatisConfiguration;
-import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
-import org.springframework.ai.document.Document;
-import com.zdmj.aiService.api.EmbeddingGateway;
-import org.springframework.ai.transformer.splitter.TextSplitter;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.TransactionStatus;
-import org.springframework.transaction.support.TransactionCallback;
-import org.springframework.transaction.support.TransactionTemplate;
-
-import com.zdmj.common.exception.BusinessException;
-import com.zdmj.common.exception.ErrorCode;
-import com.zdmj.common.util.PdfParserUtil;
-import com.zdmj.common.storage.FileUploadService;
-import com.zdmj.knowledgeService.config.KnowledgeDocumentConfig;
-import java.io.InputStream;
-import java.io.IOException;
-import com.zdmj.knowledgeService.entity.KnowledgeDocument;
-import com.zdmj.knowledgeService.enums.KnowledgeTypeEnum;
-import com.zdmj.knowledgeService.enums.KnowledgeEmbeddingStatusEnum;
-import com.zdmj.knowledgeService.mapper.KnowledgeDocumentMapper;
-import com.zdmj.knowledgeService.mapper.KnowledgeVectorMapper;
 
 class KnowledgeEmbeddingServiceImplTest {
 
@@ -62,19 +70,19 @@ class KnowledgeEmbeddingServiceImplTest {
     private final EmbeddingGateway embeddingGateway = Mockito.mock(EmbeddingGateway.class);
     private final KnowledgeDocumentMapper knowledgeDocumentMapper = Mockito.mock(KnowledgeDocumentMapper.class);
     private final KnowledgeVectorMapper knowledgeVectorMapper = Mockito.mock(KnowledgeVectorMapper.class);
-    private final FileUploadService fileUploadService = Mockito.mock(FileUploadService.class);
+    private final KnowledgeFileStorageService fileStorageService = Mockito.mock(KnowledgeFileStorageService.class);
     private final InputStream input = Mockito.mock(InputStream.class);
-    private final PdfParserUtil pdfParserUtil = Mockito.mock(PdfParserUtil.class);
+    private final DocumentTextExtractor textExtractor = Mockito.mock(DocumentTextExtractor.class);
     private final KnowledgeDocumentConfig documentConfig = new KnowledgeDocumentConfig(200_000);
 
     @Test
-    void vectorizeAndStoreNotFound_shouldThrowKnowledgeBaseNotFound() {
+    void vectorizeAndStoreNotFound_shouldThrowDocumentNotFound() {
         when(knowledgeDocumentMapper.selectById(999L)).thenReturn(null);
         KnowledgeEmbeddingServiceImpl service = newService();
 
         BusinessException ex = assertThrows(BusinessException.class, () -> service.vectorizeAndStore(actor, 999L));
 
-        assertEquals(ErrorCode.KNOWLEDGE_BASE_NOT_FOUND.getCode(), ex.getCode());
+        assertEquals(ErrorCode.KNOWLEDGE_DOCUMENT_NOT_FOUND.getCode(), ex.getCode());
         verify(knowledgeDocumentMapper).selectById(999L);
         verify(knowledgeVectorMapper, never()).deleteByDocumentIdAndUserId(Mockito.anyLong(), Mockito.anyLong());
     }
@@ -89,9 +97,9 @@ class KnowledgeEmbeddingServiceImplTest {
         BusinessException vectorize = assertThrows(BusinessException.class,
                 () -> service.vectorizeAndStore(actor, 115L));
 
-        assertEquals(ErrorCode.KNOWLEDGE_BASE_NOT_FOUND.getCode(), vectorize.getCode());
+        assertEquals(ErrorCode.KNOWLEDGE_DOCUMENT_NOT_FOUND.getCode(), vectorize.getCode());
         verify(knowledgeDocumentMapper, never()).update(isNull(), any());
-        Mockito.verifyNoInteractions(pdfParserUtil, textSplitter, embeddingGateway, knowledgeVectorMapper);
+        Mockito.verifyNoInteractions(textExtractor, textSplitter, embeddingGateway, knowledgeVectorMapper);
     }
 
     @Test
@@ -99,7 +107,7 @@ class KnowledgeEmbeddingServiceImplTest {
         KnowledgeDocument kd = new KnowledgeDocument();
         kd.setId(100L);
         kd.setUserId(1L);
-        kd.setKnowledgeId(500L);
+        kd.setScope(KnowledgeScopeEnum.USER.getCode());
         kd.setType(KnowledgeTypeEnum.GITHUB_REPO.getCode());
         kd.setContent("https://github.com/acme/repo");
         when(knowledgeDocumentMapper.selectById(100L)).thenReturn(kd);
@@ -108,7 +116,7 @@ class KnowledgeEmbeddingServiceImplTest {
 
         BusinessException ex = assertThrows(BusinessException.class, () -> service.vectorizeAndStore(actor, 100L));
 
-        assertEquals(ErrorCode.KNOWLEDGE_BASE_EMBEDDING_FAILED.getCode(), ex.getCode());
+        assertEquals(ErrorCode.KNOWLEDGE_DOCUMENT_EMBEDDING_FAILED.getCode(), ex.getCode());
         verify(knowledgeDocumentMapper, times(2)).update(isNull(), any());
         verify(knowledgeVectorMapper, never()).deleteByDocumentIdAndUserId(100L, 1L);
         verify(embeddingGateway, never()).embed(any(), anyList());
@@ -121,11 +129,11 @@ class KnowledgeEmbeddingServiceImplTest {
         when(knowledgeDocumentMapper.selectOwnedForUpdate(110L, 1L)).thenReturn(kd);
         when(knowledgeDocumentMapper.update(isNull(), any())).thenReturn(1);
         AtomicBoolean inWrite = new AtomicBoolean(false);
-        when(fileUploadService.openInputStream(actor, kd.getContent())).thenAnswer(invocation -> {
+        when(fileStorageService.openInputStream(actor, kd.getContent())).thenAnswer(invocation -> {
             assertFalse(inWrite.get());
             return input;
         });
-        when(pdfParserUtil.extractText(input, documentConfig.maxExtractedChars())).thenAnswer(invocation -> {
+        when(textExtractor.extractText(input, documentConfig.maxExtractedChars())).thenAnswer(invocation -> {
             assertFalse(inWrite.get());
             return "项目说明";
         });
@@ -141,9 +149,9 @@ class KnowledgeEmbeddingServiceImplTest {
 
         assertEquals(KnowledgeEmbeddingStatusEnum.SUCCESS.getCode(), kd.getEmbeddingStatus());
         assertEquals(1, kd.getChunkCount());
-        InOrder order = inOrder(fileUploadService, pdfParserUtil, input, embeddingGateway, knowledgeVectorMapper);
-        order.verify(fileUploadService).openInputStream(Mockito.same(actor), Mockito.eq(kd.getContent()));
-        order.verify(pdfParserUtil).extractText(input, documentConfig.maxExtractedChars());
+        InOrder order = inOrder(fileStorageService, textExtractor, input, embeddingGateway, knowledgeVectorMapper);
+        order.verify(fileStorageService).openInputStream(Mockito.same(actor), Mockito.eq(kd.getContent()));
+        order.verify(textExtractor).extractText(input, documentConfig.maxExtractedChars());
         order.verify(input).close();
         order.verify(embeddingGateway).embed(Mockito.same(actor), anyList());
         order.verify(knowledgeVectorMapper).deleteByDocumentIdAndUserId(110L, 1L);
@@ -155,12 +163,12 @@ class KnowledgeEmbeddingServiceImplTest {
         KnowledgeDocument kd = projectDocument(120L, "https://cdn.example.com/b.pdf");
         when(knowledgeDocumentMapper.selectById(120L)).thenReturn(kd);
         when(knowledgeDocumentMapper.update(isNull(), any())).thenReturn(1);
-        when(fileUploadService.openInputStream(actor, kd.getContent())).thenReturn(input);
-        when(pdfParserUtil.extractText(input, documentConfig.maxExtractedChars())).thenReturn("正文");
-        when(textSplitter.apply(any())).thenReturn(java.util.stream.IntStream.range(0, 11)
+        when(fileStorageService.openInputStream(actor, kd.getContent())).thenReturn(input);
+        when(textExtractor.extractText(input, documentConfig.maxExtractedChars())).thenReturn("正文");
+        when(textSplitter.apply(any())).thenReturn(IntStream.range(0, 11)
                 .mapToObj(index -> new Document("正文" + index)).toList());
         when(embeddingGateway.embed(any(), anyList()))
-                .thenReturn(java.util.stream.IntStream.range(0, 10).mapToObj(index -> new float[] {0.5f}).toList())
+                .thenReturn(IntStream.range(0, 10).mapToObj(index -> new float[] {0.5f}).toList())
                 .thenThrow(new RuntimeException("embed down"));
         KnowledgeEmbeddingServiceImpl service = newService();
 
@@ -180,15 +188,15 @@ class KnowledgeEmbeddingServiceImplTest {
         when(knowledgeDocumentMapper.selectById(130L)).thenReturn(loaded);
         when(knowledgeDocumentMapper.selectOwnedForUpdate(130L, 1L)).thenReturn(changed);
         when(knowledgeDocumentMapper.update(isNull(), any())).thenReturn(1);
-        when(fileUploadService.openInputStream(actor, loaded.getContent())).thenReturn(input);
-        when(pdfParserUtil.extractText(input, documentConfig.maxExtractedChars())).thenReturn("旧正文");
+        when(fileStorageService.openInputStream(actor, loaded.getContent())).thenReturn(input);
+        when(textExtractor.extractText(input, documentConfig.maxExtractedChars())).thenReturn("旧正文");
         when(textSplitter.apply(any())).thenReturn(List.of(new Document("旧正文")));
         doReturn(List.of(new float[] {0.5f})).when(embeddingGateway).embed(any(), anyList());
         KnowledgeEmbeddingServiceImpl service = newService();
 
         BusinessException ex = assertThrows(BusinessException.class, () -> service.vectorizeAndStore(actor, 130L));
 
-        assertEquals(ErrorCode.KNOWLEDGE_BASE_EMBEDDING_FAILED.getCode(), ex.getCode());
+        assertEquals(ErrorCode.KNOWLEDGE_DOCUMENT_EMBEDDING_FAILED.getCode(), ex.getCode());
         assertEquals("文档内容已变化", ex.getMessage());
         verify(knowledgeVectorMapper, never()).batchInsert(any());
         verify(embeddingGateway).embed(any(), anyList());
@@ -199,9 +207,9 @@ class KnowledgeEmbeddingServiceImplTest {
         KnowledgeDocument document = projectDocument(140L, "user-1/original.md");
         when(knowledgeDocumentMapper.selectById(140L)).thenReturn(document);
         when(knowledgeDocumentMapper.update(isNull(), any())).thenReturn(1);
-        when(fileUploadService.openInputStream(actor, document.getContent())).thenReturn(input);
+        when(fileStorageService.openInputStream(actor, document.getContent())).thenReturn(input);
         IOException cause = new IOException("read failed");
-        when(pdfParserUtil.extractText(input, documentConfig.maxExtractedChars())).thenThrow(cause);
+        when(textExtractor.extractText(input, documentConfig.maxExtractedChars())).thenThrow(cause);
 
         BusinessException failure = assertThrows(BusinessException.class,
                 () -> newService().vectorizeAndStore(actor, 140L));
@@ -218,9 +226,9 @@ class KnowledgeEmbeddingServiceImplTest {
         KnowledgeDocument document = projectDocument(150L, "user-1/over-limit.md");
         when(knowledgeDocumentMapper.selectById(150L)).thenReturn(document);
         when(knowledgeDocumentMapper.update(isNull(), any())).thenReturn(1);
-        when(fileUploadService.openInputStream(actor, document.getContent())).thenReturn(input);
+        when(fileStorageService.openInputStream(actor, document.getContent())).thenReturn(input);
         BusinessException cause = new BusinessException(ErrorCode.VALIDATION_ERROR, "文档提取文本超过允许长度：200000");
-        when(pdfParserUtil.extractText(input, documentConfig.maxExtractedChars())).thenThrow(cause);
+        when(textExtractor.extractText(input, documentConfig.maxExtractedChars())).thenThrow(cause);
 
         assertEquals(cause, assertThrows(BusinessException.class,
                 () -> newService().vectorizeAndStore(actor, 150L)));
@@ -230,25 +238,36 @@ class KnowledgeEmbeddingServiceImplTest {
         verify(knowledgeDocumentMapper, times(2)).update(isNull(), any());
     }
 
-    @Test
-    void toPgVectorNullOrEmpty_shouldReturnNull() {
-        KnowledgeEmbeddingServiceImpl service = newService();
+    @ParameterizedTest
+    @ValueSource(ints = {0, 2})
+    void 向量写入数量异常_立即终止且不保存成功状态(int count) throws Exception {
+        KnowledgeDocument document = projectDocument(110L, "user-1/test.md");
+        when(knowledgeDocumentMapper.selectById(110L)).thenReturn(document);
+        when(knowledgeDocumentMapper.selectOwnedForUpdate(110L, 1L)).thenReturn(document);
+        when(knowledgeDocumentMapper.update(isNull(), any())).thenReturn(1);
+        when(fileStorageService.openInputStream(actor, document.getContent())).thenReturn(input);
+        when(textExtractor.extractText(input, documentConfig.maxExtractedChars())).thenReturn("文档");
+        when(textSplitter.apply(any())).thenReturn(List.of(new Document("文档")));
+        when(embeddingGateway.embed(any(), anyList())).thenReturn(List.of(new float[]{0.25f}));
+        when(knowledgeVectorMapper.batchInsert(any())).thenReturn(count);
 
-        assertNull(service.toPgVector(null));
-        assertNull(service.toPgVector(new float[0]));
+        var failure = assertThrows(IllegalStateException.class,
+                () -> newService().vectorizeAndStore(actor, 110L));
+
+        assertTrue(failure.getMessage().contains("向量写入数量"));
+        assertNull(document.getLastEmbeddedAt());
+        verify(knowledgeDocumentMapper, times(2)).update(isNull(), any());
     }
 
     @Test
-    void toPgVectorNonEmpty_shouldReturnBracketFormat() {
-        KnowledgeEmbeddingServiceImpl service = newService();
-
-        String vector = service.toPgVector(new float[] {1.0f, -2.5f, 3.25f});
-
-        assertTrue(vector.startsWith("["));
-        assertTrue(vector.endsWith("]"));
-        assertTrue(vector.contains("1.0"));
-        assertTrue(vector.contains("-2.5"));
-        assertTrue(vector.contains("3.25"));
+    void 向量转换验证空值有限数值及完整格式() {
+        assertEquals("[1.0,-2.5,3.25]", KnowledgeEmbeddingServiceImpl.toPgVector(new float[] {1, -2.5f, 3.25f}));
+        assertThrows(IllegalArgumentException.class, () -> KnowledgeEmbeddingServiceImpl.toPgVector(null));
+        assertThrows(IllegalArgumentException.class, () -> KnowledgeEmbeddingServiceImpl.toPgVector(new float[0]));
+        for (float invalid : new float[] {Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY}) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> KnowledgeEmbeddingServiceImpl.toPgVector(new float[] {invalid}));
+        }
     }
 
     private KnowledgeEmbeddingServiceImpl newService() {
@@ -258,7 +277,7 @@ class KnowledgeEmbeddingServiceImplTest {
     private KnowledgeEmbeddingServiceImpl newService(TransactionTemplate transactionTemplate) {
         return new KnowledgeEmbeddingServiceImpl(
                 textSplitter, embeddingGateway, knowledgeDocumentMapper, knowledgeVectorMapper,
-                pdfParserUtil, fileUploadService, transactionTemplate, documentConfig);
+                textExtractor, fileStorageService, transactionTemplate, documentConfig, Clock.system(ZoneId.of("Asia/Shanghai")));
     }
 
     private static TransactionTemplate executingTemplate() {
@@ -287,7 +306,7 @@ class KnowledgeEmbeddingServiceImplTest {
         KnowledgeDocument document = new KnowledgeDocument();
         document.setId(id);
         document.setUserId(1L);
-        document.setKnowledgeId(500L);
+        document.setScope(KnowledgeScopeEnum.USER.getCode());
         document.setType(KnowledgeTypeEnum.PROJECT_DOCUMENT.getCode());
         document.setContent(content);
         document.setFileStatus(1);
@@ -295,4 +314,100 @@ class KnowledgeEmbeddingServiceImplTest {
         return document;
     }
 
+    private static final String SOURCE = "https://github.com/Snailclimb/JavaGuide/blob/" + "a".repeat(40) + "/docs/java/test.md";
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void 两种来源按同一批量规则保存关联来源和片段顺序(boolean system) {
+        var rows = rows(501);
+        List<List<KnowledgeVector>> saved = new ArrayList<>();
+        when(knowledgeVectorMapper.deleteSystemByDocumentId(42L)).thenReturn(1);
+        when(knowledgeVectorMapper.batchInsert(anyList())).thenAnswer(call -> {
+            List<KnowledgeVector> batch = call.getArgument(0);
+            saved.add(List.copyOf(batch));
+            return batch.size();
+        });
+
+        replace(system, rows);
+
+        assertThat(saved).extracting(List::size).containsExactly(500, 1);
+        assertThat(saved.stream().flatMap(List::stream).toList()).containsExactlyElementsOf(rows);
+        assertThat(rows).allSatisfy(row -> {
+            assertThat(row.getDocumentId()).isEqualTo(42L);
+            assertThat(row.getMetadata()).isEqualTo(system ? Map.of("source", SOURCE)
+                    : Map.of("DocumentId", "42", "source", "/knowledge-document/42/download"));
+        });
+        assertThat(rows).extracting(KnowledgeVector::getChunkIndex).containsExactlyElementsOf(IntStream.range(0, 501).boxed().toList());
+        var order = inOrder(knowledgeVectorMapper);
+        if (system) {
+            order.verify(knowledgeVectorMapper).deleteSystemByDocumentId(42L);
+            verify(knowledgeVectorMapper, never()).deleteByDocumentIdAndUserId(any(), any());
+        } else {
+            order.verify(knowledgeVectorMapper).deleteByDocumentIdAndUserId(42L, 7L);
+            verify(knowledgeVectorMapper, never()).deleteSystemByDocumentId(any());
+        }
+        order.verify(knowledgeVectorMapper, times(2)).batchInsert(anyList());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void 第二批写入数量异常立即终止后续批次(boolean system) {
+        when(knowledgeVectorMapper.deleteSystemByDocumentId(42L)).thenReturn(1);
+        when(knowledgeVectorMapper.batchInsert(anyList())).thenReturn(500, 0);
+
+        assertThatThrownBy(() -> replace(system, rows(1001))).isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("向量写入数量");
+        verify(knowledgeVectorMapper, times(2)).batchInsert(anyList());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void 数据库异常保留原始原因并立即终止(boolean system) {
+        when(knowledgeVectorMapper.deleteSystemByDocumentId(42L)).thenReturn(1);
+        var failure = new DataAccessResourceFailureException("测试数据库故障");
+        when(knowledgeVectorMapper.batchInsert(anyList())).thenThrow(failure);
+
+        assertThatThrownBy(() -> replace(system, rows(501))).isSameAs(failure);
+        verify(knowledgeVectorMapper).batchInsert(anyList());
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {-1, 0, 2})
+    void 系统旧片段删除数量异常时禁止插入(int deleted) {
+        when(knowledgeVectorMapper.deleteSystemByDocumentId(42L)).thenReturn(deleted);
+        assertThatThrownBy(() -> KnowledgeEmbeddingServiceImpl.replaceSystem(knowledgeVectorMapper, 42L, 1, SOURCE, rows(1)))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("删除数量");
+        verify(knowledgeVectorMapper, never()).batchInsert(anyList());
+    }
+
+    @Test
+    void 新增系统文档没有旧片段时直接写入() {
+        when(knowledgeVectorMapper.batchInsert(anyList())).thenReturn(1);
+        KnowledgeEmbeddingServiceImpl.replaceSystem(knowledgeVectorMapper, 42L, 0, SOURCE, rows(1));
+        verify(knowledgeVectorMapper, never()).deleteSystemByDocumentId(any());
+        verify(knowledgeVectorMapper).batchInsert(anyList());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void 待写入片段为空时禁止删除或插入(boolean system) {
+        assertThatThrownBy(() -> replace(system, List.of())).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> replace(system, null)).isInstanceOf(IllegalArgumentException.class);
+        verifyNoInteractions(knowledgeVectorMapper);
+    }
+
+    private void replace(boolean system, List<KnowledgeVector> rows) {
+        if (system) { KnowledgeEmbeddingServiceImpl.replaceSystem(knowledgeVectorMapper, 42L, 1, SOURCE, rows); }
+        else { KnowledgeEmbeddingServiceImpl.replaceUser(knowledgeVectorMapper, 42L, 7L, rows); }
+    }
+
+    private static List<KnowledgeVector> rows(int count) {
+        return IntStream.range(0, count).mapToObj(index -> {
+            var row = new KnowledgeVector();
+            row.setDocumentId(99L);
+            row.setMetadata(Map.of("source", "待替换来源"));
+            row.setChunkIndex(index);
+            return row;
+        }).toList();
+    }
 }

@@ -2,33 +2,19 @@ package com.zdmj.resumeService.service;
 
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.resumeService.dto.EducationRequest;
-import com.zdmj.resumeService.dto.EducationResponse;
-import com.zdmj.resumeService.entity.Education;
+import java.util.List;
 
-/**
- * 教育经历服务接口
- */
+/** 当前用户的教育经历栏目业务。 */
 public interface EducationService {
 
-    EducationResponse create(CurrentActor actor, EducationRequest educationRequest);
-
-    EducationResponse update(CurrentActor actor, EducationRequest educationRequest);
-
     /**
-     * 把已确认归属的教育经历写成本次请求，并校验结束日期。
+     * 完整替换教育经历：先校验全部条目，再删除遗漏记录并新增或更新提交条目。
+     * 可选字段省略或为 null 时清空，空列表清空栏目；独立调用建立事务，导入调用加入外层事务。
      *
-     * @param existing 当前用户已加载的教育经历
-     * @param educationRequest 本次教育经历
-     * @return 更新后的教育经历
+     * @param actor 已认证操作者，提供唯一可信的用户归属
+     * @param items 完整栏目列表，不能为空，条目编号必须为正数且不得重复
+     * @throws com.zdmj.common.exception.BusinessException 字段、日期或编号无效，记录不存在或归属不符
+     * @throws IllegalStateException 单条写入数量异常或新增编号未回填
      */
-    EducationResponse updateOwned(Education existing, EducationRequest educationRequest);
-
-    void delete(CurrentActor actor, Long id);
-
-    /**
-     * 删除已确认属于当前用户的教育经历。
-     *
-     * @param id 教育经历编号
-     */
-    void deleteOwned(Long id);
+    void replaceAll(CurrentActor actor, List<EducationRequest> items);
 }

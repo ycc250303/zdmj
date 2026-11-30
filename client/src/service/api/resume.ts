@@ -20,14 +20,14 @@ export function fetchGetResumeFullContentList() {
   return request<ResumeApi.ResumeContentDTO[]>({ url: '/resumes/content', method: 'get' });
 }
 
-/** 获取当前用户简历完整内容（不存在则后端自动创建） */
+/** 获取当前用户简历完整内容，空简历包含空列表与个人信息 */
 export function fetchGetMyResumeContent() {
   return request<ResumeApi.ResumeContentDTO>({ url: '/resumes/me/content', method: 'get' });
 }
 
-/** 全量保存当前用户简历内容 */
-export function fetchSaveMyResumeContent(data: ResumeApi.ResumeContentSaveRequest) {
-  return request<ResumeApi.ResumeContentDTO>({ url: '/resumes/me/content', method: 'put', data });
+/** 导入预览确认后整体替换当前用户简历内容。 */
+export function fetchConfirmResumeImport(data: ResumeApi.ResumeContentSaveRequest) {
+  return request<ResumeApi.ResumeContentDTO>({ url: '/resumes/import/content', method: 'put', data });
 }
 
 /** 识别简历纯文本，直接返回结构化结果（不写库） */
@@ -50,4 +50,13 @@ export function fetchParseResumeImportFile(file: File) {
     data: formData,
     timeout: 300000
   });
+}
+
+/** 完整替换指定栏目，空列表清空；其他栏目保持原值。 */
+export function fetchSaveResumeSection<K extends ResumeApi.ResumeSection>(
+  section: K,
+  data: ResumeApi.ResumeSectionPayloads[K]
+) {
+  const path = section === 'personalInfo' ? 'personal-info' : section;
+  return request<ResumeApi.ResumeContentDTO>({ url: `/resumes/me/${path}`, method: 'put', data });
 }

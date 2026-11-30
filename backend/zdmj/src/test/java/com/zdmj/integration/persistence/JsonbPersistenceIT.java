@@ -1,17 +1,5 @@
 package com.zdmj.integration.persistence;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
-
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-
-import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.dao.DataAccessException;
-import org.springframework.jdbc.core.JdbcTemplate;
-
 import com.zdmj.conversationService.entity.Conversation;
 import com.zdmj.conversationService.mapper.ConversationMapper;
 import com.zdmj.jobService.entity.Company;
@@ -20,9 +8,19 @@ import com.zdmj.jobService.mapper.CompanyMapper;
 import com.zdmj.jobService.mapper.JobMapper;
 import com.zdmj.resumeService.entity.Skill;
 import com.zdmj.resumeService.mapper.SkillMapper;
+import com.zdmj.testsupport.DatabaseCleaner;
 import com.zdmj.testsupport.IntegrationTestBase;
 import com.zdmj.testsupport.TestUsers;
 import com.zdmj.userAuthService.entity.User;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataAccessException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class JsonbPersistenceIT extends IntegrationTestBase {
 
@@ -34,7 +32,7 @@ class JsonbPersistenceIT extends IntegrationTestBase {
     private final ConversationMapper conversationMapper;
 
     @Autowired
-    JsonbPersistenceIT(com.zdmj.testsupport.DatabaseCleaner databaseCleaner, TestUsers testUsers,
+    JsonbPersistenceIT(DatabaseCleaner databaseCleaner, TestUsers testUsers,
             JdbcTemplate jdbcTemplate, JobMapper jobMapper, CompanyMapper companyMapper,
             SkillMapper skillMapper, ConversationMapper conversationMapper) {
         super(databaseCleaner);

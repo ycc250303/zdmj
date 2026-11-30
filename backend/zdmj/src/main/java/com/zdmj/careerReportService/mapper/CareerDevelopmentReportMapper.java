@@ -3,20 +3,17 @@ package com.zdmj.careerReportService.mapper;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.zdmj.careerReportService.entity.CareerDevelopmentReport;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
 
-/**
- * 职业发展报告 Mapper 接口
- * 继承 MyBatis-Plus 的 BaseMapper，自动拥有基础的 CRUD 方法：
- * - insert(entity) - 插入（自动回填ID）
- * - selectById(id) - 根据ID查询
- * - updateById(entity) - 根据ID更新
- * - deleteById(id) - 根据ID删除
- * - selectOne(wrapper) - 条件查询单个
- * - selectList(wrapper) - 条件查询列表
- * - selectCount(wrapper) - 条件计数
- * - update(wrapper) - 条件更新
- */
+/** 职业报告查询与条件写入。 */
 @Mapper
 public interface CareerDevelopmentReportMapper extends BaseMapper<CareerDevelopmentReport> {
-    // 查询与写入均在 Service 层通过 QueryWrapper 实现，无需定义额外方法
+    /** 首次创建，用户与岗位唯一键冲突时返回零，成功后回填编号。 */
+    int insertIfAbsent(@Param("report") CareerDevelopmentReport report);
+
+    /** 按编号、用户、岗位及预期版本完整替换业务内容，成功后递增版本。 */
+    int replaceIfRevision(@Param("report") CareerDevelopmentReport report, @Param("expectedRevision") long expectedRevision);
+
+    /** 按编号、用户、岗位及版本只更新质量字段与时间，成功后递增版本。 */
+    int updateIntegrityIfRevision(@Param("report") CareerDevelopmentReport report, @Param("expectedRevision") long expectedRevision);
 }

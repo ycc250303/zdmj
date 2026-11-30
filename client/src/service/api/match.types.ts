@@ -47,8 +47,8 @@ export interface JobStudentMatchGenerateReq {
 export interface JobStudentMatchListItem {
   id?: number;
   jobId?: number;
-  jobName?: string;
-  companyName?: string;
+  jobName?: string | null; // 岗位已删除时为 null
+  companyName?: string | null;
   overallScore?: number;
   summary?: string;
   updatedAt?: string;

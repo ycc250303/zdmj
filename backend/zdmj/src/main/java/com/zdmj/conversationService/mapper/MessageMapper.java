@@ -3,6 +3,7 @@ package com.zdmj.conversationService.mapper;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.zdmj.conversationService.entity.Message;
+import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
@@ -13,7 +14,7 @@ import org.apache.ibatis.annotations.Param;
 public interface MessageMapper extends BaseMapper<Message> {
 
     /** 最近若干轮用户问题与关联助手回复，按序排列；读取范围同时限制用户和会话。 */
-    java.util.List<Message> selectContextHistory(@Param("userId") Long userId,
+    List<Message> selectContextHistory(@Param("userId") Long userId,
             @Param("conversationId") Long conversationId, @Param("maxTurns") int maxTurns);
 
     /** 会话行锁内检查是否已有生成中的回复。 */

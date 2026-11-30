@@ -1,11 +1,13 @@
 package com.zdmj.integration.auth;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
-
+import com.jayway.jsonpath.JsonPath;
+import com.zdmj.testsupport.ApiClient;
+import com.zdmj.testsupport.DatabaseCleaner;
+import com.zdmj.testsupport.IntegrationTestBase;
+import com.zdmj.testsupport.TestJwt;
+import com.zdmj.testsupport.TestUsers;
+import com.zdmj.userAuthService.entity.User;
 import java.nio.charset.StandardCharsets;
-
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -15,13 +17,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-
-import com.jayway.jsonpath.JsonPath;
-import com.zdmj.testsupport.ApiClient;
-import com.zdmj.testsupport.IntegrationTestBase;
-import com.zdmj.testsupport.TestJwt;
-import com.zdmj.testsupport.TestUsers;
-import com.zdmj.userAuthService.entity.User;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 
 /**
  * 跨用户访问沿用当前错误语义：隐藏资源返回 404，显式无权返回 403。
@@ -42,7 +39,7 @@ class CrossUserAuthorizationIT extends IntegrationTestBase {
     private String tokenB;
 
     @Autowired
-    CrossUserAuthorizationIT(com.zdmj.testsupport.DatabaseCleaner databaseCleaner, MockMvc mockMvc,
+    CrossUserAuthorizationIT(DatabaseCleaner databaseCleaner, MockMvc mockMvc,
             TestUsers testUsers, TestJwt testJwt, JdbcTemplate jdbcTemplate) {
         super(databaseCleaner);
         this.api = new ApiClient(mockMvc);
@@ -71,7 +68,7 @@ class CrossUserAuthorizationIT extends IntegrationTestBase {
 
     @Test
     void 整份简历_其他用户提交经历或技能编号_返回无权且原数据保持不变() throws Exception {
-        String saved = ApiClient.requireOk(api.put(tokenA, "/resumes/me/content", """
+        String saved = ApiClient.requireOk(api.put(tokenA, "/resumes/import/content", """
                 {
                   "skills": [{"name": "Java"}],
                   "educations": [{"school": "测试大学", "major": "计算机", "degree": 3, "startDate": "2020-09-01", "endDate": "2024-06-30"}],
@@ -89,12 +86,12 @@ class CrossUserAuthorizationIT extends IntegrationTestBase {
         String hidden = ApiClient.requireOk(api.get(tokenB, "/resumes/content"));
         assertThat(JsonPath.<Integer>read(hidden, "$.data.length()")).isZero();
 
-        ApiClient.assertProblem(api.put(tokenB, "/resumes/me/content", contentWithEducation(educationId, "篡改大学")),
+        ApiClient.assertProblem(api.put(tokenB, "/resumes/import/content", contentWithEducation(educationId, "篡改大学")),
                 403, 1003);
-        ApiClient.assertProblem(api.put(tokenB, "/resumes/me/content", contentWithCareer(careerId)), 403, 1003);
-        ApiClient.assertProblem(api.put(tokenB, "/resumes/me/content", contentWithProject(projectId)), 403, 1003);
-        ApiClient.assertProblem(api.put(tokenB, "/resumes/me/content", contentWithAward(awardId)), 403, 1003);
-        ApiClient.assertProblem(api.put(tokenB, "/resumes/me/content", """
+        ApiClient.assertProblem(api.put(tokenB, "/resumes/import/content", contentWithCareer(careerId)), 403, 1003);
+        ApiClient.assertProblem(api.put(tokenB, "/resumes/import/content", contentWithProject(projectId)), 403, 1003);
+        ApiClient.assertProblem(api.put(tokenB, "/resumes/import/content", contentWithAward(awardId)), 403, 1003);
+        ApiClient.assertProblem(api.put(tokenB, "/resumes/import/content", """
                 {
                   "skills": [{"id": %d, "name": "Python"}],
                   "educations": [],
@@ -170,7 +167,8 @@ class CrossUserAuthorizationIT extends IntegrationTestBase {
                 "{\"config\":{\"useSystemKnowledge\":false,\"ragDocumentIds\":[]}}"));
         ApiClient.requireOk(api.put(tokenA, "/conversations/" + id + "/title?title=原标题", null));
         String hidden = ApiClient.requireOk(api.get(tokenB, "/conversations"));
-        assertThat(JsonPath.<Integer>read(hidden, "$.data.length()")).isZero();
+        assertThat(JsonPath.<Integer>read(hidden, "$.data.list.length()")).isZero();
+        assertThat(JsonPath.<Integer>read(hidden, "$.data.total")).isZero();
         ApiClient.assertProblem(api.get(tokenB, "/conversations/" + id), 403, 1003);
         ApiClient.assertProblem(api.put(tokenB, "/conversations/" + id + "/title?title=篡改标题", null), 403, 1003);
         ApiClient.assertProblem(api.get(tokenB, "/messages?conversationId=" + id), 403, 1003);
@@ -182,7 +180,6 @@ class CrossUserAuthorizationIT extends IntegrationTestBase {
 
     @Test
     void 知识文档_其他用户查询修改或删除_返回不存在且标题保持不变() throws Exception {
-        api.post(tokenA, "/knowledge", null);
         long id = ApiClient.dataId(uploadResult(tokenA, "owned.md", "这份文档归属于当前用户，用于校验其他人不能查看或修改。"));
         String hidden = ApiClient.requireOk(api.get(tokenB, "/knowledge-document?page=1&limit=20"));
         assertThat(JsonPath.<Integer>read(hidden, "$.data.total")).isZero();
@@ -230,7 +227,7 @@ class CrossUserAuthorizationIT extends IntegrationTestBase {
                 "SELECT count(*) FROM career_development_reports WHERE user_id = ? AND job_id = ?",
                 Integer.class, userA.getId(), jobId);
         ApiClient.assertProblem(api.put(tokenB, "/career-reports/" + reportId, """
-                {"reportContent":{"owner":"B"}}
+                {"revision":1,"reportContent":{"owner":"B"}}
                 """), 404, 12001);
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT count(*) FROM career_development_reports WHERE user_id = ? AND job_id = ?",
@@ -250,11 +247,6 @@ class CrossUserAuthorizationIT extends IntegrationTestBase {
         assertThat(download.getResponse().getContentAsByteArray()).isEqualTo("用户A的文件".getBytes(StandardCharsets.UTF_8));
         ApiClient.requireOk(api.delete(tokenA, "/knowledge-document/" + id));
         ApiClient.assertProblem(api.get(tokenA, "/knowledge-document/" + id + "/download"), 404, 8012);
-    }
-
-    private void assertAbsentFromList(String token, String path) throws Exception {
-        String body = ApiClient.requireOk(api.get(token, path));
-        assertThat(JsonPath.<Integer>read(body, "$.data.length()")).isZero();
     }
 
     private long createJob(String token) throws Exception {

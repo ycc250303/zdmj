@@ -60,6 +60,7 @@ public enum ErrorCode {
     CAPABILITY_PROFILE_GENERATION_FAILED(3012, "能力画像生成失败，请稍后重试", HttpStatus.BAD_REQUEST),
     RESUME_IMPORT_PARSE_FAILED(3013, "简历识别失败，请稍后重试", HttpStatus.BAD_REQUEST),
     RESUME_IMPORT_TEXT_EMPTY(3014, "提取到的简历文本为空，无法识别", HttpStatus.BAD_REQUEST),
+    CAPABILITY_PROFILE_GENERATION_CONFLICT(3015, "能力画像已更新，请重新分析", HttpStatus.CONFLICT),
 
     // ========== 项目经历 4xxx ==========
     PROJECT_EXPERIENCE_ADD_FAILED(4001, "添加项目经历失败", HttpStatus.BAD_REQUEST),
@@ -95,11 +96,8 @@ public enum ErrorCode {
     SKILL_NOT_FOUND(7005, "技能不存在", HttpStatus.NOT_FOUND),
 
     // ========== 知识库 8000-8099 ==========
-    KNOWLEDGE_BASE_SAVE_FAILED(8001, "保存知识库失败", HttpStatus.BAD_REQUEST),
-    KNOWLEDGE_BASE_DELETE_FAILED(8004, "删除知识库失败", HttpStatus.BAD_REQUEST),
-    KNOWLEDGE_BASE_NOT_FOUND(8005, "知识库不存在", HttpStatus.NOT_FOUND),
     FILE_TYPE_NOT_EXISTS(8009, "文件类型不支持", HttpStatus.BAD_REQUEST),
-    KNOWLEDGE_BASE_EMBEDDING_FAILED(8010, "向量化任务失败", HttpStatus.BAD_REQUEST),
+    KNOWLEDGE_DOCUMENT_EMBEDDING_FAILED(8010, "向量化任务失败", HttpStatus.BAD_REQUEST),
     KNOWLEDGE_DOCUMENT_CREATE_FAILED(8011, "创建知识文档失败", HttpStatus.BAD_REQUEST),
     KNOWLEDGE_DOCUMENT_NOT_FOUND(8012, "知识文档不存在", HttpStatus.NOT_FOUND),
     KNOWLEDGE_DOCUMENT_UPDATE_FAILED(8013, "更新知识文档失败", HttpStatus.BAD_REQUEST),
@@ -119,14 +117,17 @@ public enum ErrorCode {
 
     // ========== 岗位 jobService 100xx ==========
     JOB_NOT_FOUND(10001, "岗位不存在", HttpStatus.NOT_FOUND),
+    JOB_CACHE_INVALIDATION_FAILED(10002, "岗位数据已提交，但缓存刷新失败，请稍后重新查询", HttpStatus.SERVICE_UNAVAILABLE),
     // ========== 人岗匹配 matchService 110xx ==========
     MATCH_GENERATION_FAILED(11001, "生成人岗匹配分析失败，请稍后重试", HttpStatus.BAD_REQUEST),
+    MATCH_GENERATION_CONFLICT(11003, "匹配结果或分析输入已更新，请重新分析", HttpStatus.CONFLICT),
     MATCH_PRECONDITION_MISSING(11002, "学生能力画像缺失，请先到能力画像页生成画像", HttpStatus.BAD_REQUEST),
 
     // ========== 职业发展报告 careerReportService 120xx ==========
     CAREER_REPORT_NOT_FOUND(12001, "职业发展报告不存在", HttpStatus.NOT_FOUND),
     CAREER_REPORT_GENERATION_FAILED(12002, "生成职业发展报告失败，请稍后重试", HttpStatus.BAD_REQUEST),
     CAREER_REPORT_POLISH_FAILED(12003, "润色职业发展报告失败，请稍后重试", HttpStatus.BAD_REQUEST),
+    CAREER_REPORT_CONFLICT(12005, "报告或生成依据已更新，请刷新后重试", HttpStatus.CONFLICT),
     CAREER_REPORT_INVALID(12004, "职业发展报告结果不符合要求", HttpStatus.BAD_REQUEST);
 
     private final Integer code;

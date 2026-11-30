@@ -808,7 +808,6 @@ declare namespace App {
           name: string;
           targetJob: string;
           manageContent: string;
-          saveSync: string;
           saveSuccess: string;
           saveFail: string;
           basicInfo: string;
@@ -892,6 +891,7 @@ declare namespace App {
           edit: string;
           save: string;
           cancelEdit: string;
+          savePendingFirst: string;
           editHint: string;
           saveSuccess: string;
           saveFail: string;
@@ -1034,6 +1034,7 @@ declare namespace App {
           updateSuccess: string;
           createFailed: string;
           updateFailed: string;
+          infoExpired: string;
           loadFailed: string;
           formValidation: {
             jobNameRequired: string;

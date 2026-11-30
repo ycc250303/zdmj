@@ -1,8 +1,10 @@
 package com.zdmj.testsupport;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Comparator;
 import org.junit.jupiter.api.BeforeEach;
-
-import com.zdmj.common.util.DateTimeUtil;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
@@ -20,12 +22,12 @@ public abstract class IntegrationTestBase {
 
     protected final DatabaseCleaner databaseCleaner;
 
-    private static final java.nio.file.Path STORAGE_ROOT = createStorageRoot();
+    private static final Path STORAGE_ROOT = createStorageRoot();
 
-    private static java.nio.file.Path createStorageRoot() {
+    private static Path createStorageRoot() {
         try {
-            return java.nio.file.Files.createTempDirectory("zdmj-knowledge-it-").toRealPath();
-        } catch (java.io.IOException exception) {
+            return Files.createTempDirectory("zdmj-knowledge-it-").toRealPath();
+        } catch (IOException exception) {
             throw new IllegalStateException(exception);
         }
     }
@@ -56,14 +58,13 @@ public abstract class IntegrationTestBase {
     @BeforeEach
     void cleanDatabaseAndRedis() {
         databaseCleaner.clean();
-        try (var paths = java.nio.file.Files.walk(STORAGE_ROOT)) {
-            for (var path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) {
-                if (!path.equals(STORAGE_ROOT)) { java.nio.file.Files.delete(path); }
+        try (var paths = Files.walk(STORAGE_ROOT)) {
+            for (var path : paths.sorted(Comparator.reverseOrder()).toList()) {
+                if (!path.equals(STORAGE_ROOT)) { Files.delete(path); }
             }
-        } catch (java.io.IOException exception) {
+        } catch (IOException exception) {
             throw new IllegalStateException("无法清理隔离测试目录", exception);
         }
-        DateTimeUtil.bind(mutableClock);
         mutableClock.resetToSystem();
         ExternalAiStubConfig.clearModelTransactionObservations();
     }

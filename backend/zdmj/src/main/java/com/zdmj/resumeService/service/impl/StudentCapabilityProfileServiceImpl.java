@@ -1,42 +1,52 @@
 package com.zdmj.resumeService.service.impl;
 
-import java.io.InputStream;
-import java.io.IOException;
-import org.springframework.web.multipart.MultipartFile;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.zdmj.common.exception.BusinessException;
-import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.aiService.api.ModelGateway;
 import com.zdmj.aiService.api.ModelRequest;
 import com.zdmj.common.context.CurrentActor;
-import com.zdmj.common.util.PdfParserUtil;
+import com.zdmj.common.exception.BusinessException;
+import com.zdmj.common.exception.ErrorCode;
+import com.zdmj.common.document.DocumentTextExtractor;
 import com.zdmj.jobService.api.JobRole;
-import com.zdmj.jobService.api.JobRoleDetectionService;
 import com.zdmj.jobService.api.JobRoleDetectionResult;
+import com.zdmj.jobService.api.JobRoleDetectionService;
+import com.zdmj.resumeService.api.StudentCapabilityScoreDetail;
+import com.zdmj.resumeService.api.StudentCapabilitySuggestion;
+import com.zdmj.resumeService.api.StudentProfileReader;
+import com.zdmj.resumeService.api.StudentProfileSnapshot;
+import com.zdmj.resumeService.api.VersionedStudentProfile;
 import com.zdmj.resumeService.dto.CapabilityProfileGenerateRequest;
 import com.zdmj.resumeService.dto.StudentCapabilityProfileResponse;
 import com.zdmj.resumeService.entity.StudentCapabilityProfile;
 import com.zdmj.resumeService.mapper.StudentCapabilityProfileMapper;
 import com.zdmj.resumeService.service.StudentCapabilityProfileService;
+import java.io.IOException;
+import java.io.InputStream;
+import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.LocalDateTime;
+import java.util.List;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-
-import java.util.List;
-import java.math.BigDecimal;
-
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
+import org.springframework.web.multipart.MultipartFile;
 
 @Slf4j
 @Service
 @RequiredArgsConstructor
-public class StudentCapabilityProfileServiceImpl
-        extends ServiceImpl<StudentCapabilityProfileMapper, StudentCapabilityProfile>
-        implements StudentCapabilityProfileService {
+public class StudentCapabilityProfileServiceImpl implements StudentCapabilityProfileService, StudentProfileReader {
+
+    private final StudentCapabilityProfileMapper profileMapper;
+
+    /** 上传文件最大提取长度，按 UTF-16 代码单元计数。 */
+    private static final int REQUEST_FILE_MAX_EXTRACTED_CHARS = 100_000;
 
     private static final String PROFILE_PROMPT_DIRECTORY = "resume-analysis/";
 
@@ -52,8 +62,53 @@ public class StudentCapabilityProfileServiceImpl
 
     private final ModelGateway modelGateway;
     private final ObjectMapper objectMapper;
-    private final PdfParserUtil pdfParserUtil;
+    private final DocumentTextExtractor textExtractor;
     private final JobRoleDetectionService roleDetectionService;
+    private final TransactionTemplate transactionTemplate;
+    private final Clock clock;
+
+    @Override
+    public VersionedStudentProfile findVersionedProfile(CurrentActor actor) {
+        return versioned(profileMapper.selectOne(new LambdaQueryWrapper<StudentCapabilityProfile>()
+                .eq(StudentCapabilityProfile::getUserId, actor.userId())));
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public VersionedStudentProfile lockCurrentProfile(CurrentActor actor) {
+        return versioned(profileMapper.selectOne(new LambdaQueryWrapper<StudentCapabilityProfile>()
+                .eq(StudentCapabilityProfile::getUserId, actor.userId()).last("FOR SHARE")));
+    }
+
+    private VersionedStudentProfile versioned(StudentCapabilityProfile entity) {
+        if (entity == null) return null;
+        StudentCapabilityProfileResponse profile = toDto(entity);
+        hydrateDtoFromEntity(entity, profile);
+        return new VersionedStudentProfile(entity.getId(), entity.getRevision(), snapshot(profile));
+    }
+
+    @Override
+    public StudentProfileSnapshot findCurrentProfile(CurrentActor actor) {
+        StudentCapabilityProfileResponse profile = getCurrentUserProfileOrNull(actor);
+        return profile == null ? null : snapshot(profile);
+    }
+
+    private StudentProfileSnapshot snapshot(StudentCapabilityProfileResponse profile) {
+        return new StudentProfileSnapshot(
+                profile.getTargetRoleType(),
+                profile.getProfessionalSkills(),
+                profile.getHonorsAndAwards(),
+                profile.getInnovationAbility(),
+                profile.getLearningAbility(),
+                profile.getPressureResistance(),
+                profile.getCommunicationAbility(),
+                profile.getPracticalAbility(),
+                profile.getCompetitivenessScore(),
+                profile.getScoreDetail(),
+                profile.getStrengths(),
+                profile.getSuggestions(),
+                profile.getSummary());
+    }
 
     @Override
     public StudentCapabilityProfileResponse getCurrentUserProfile(CurrentActor actor) {
@@ -67,7 +122,7 @@ public class StudentCapabilityProfileServiceImpl
     @Override
     public StudentCapabilityProfileResponse getCurrentUserProfileOrNull(CurrentActor actor) {
         Long userId = actor.userId();
-        StudentCapabilityProfile profile = getOne(
+        StudentCapabilityProfile profile = profileMapper.selectOne(
                 new LambdaQueryWrapper<StudentCapabilityProfile>()
                         .eq(StudentCapabilityProfile::getUserId, userId));
         if (profile == null) {
@@ -79,12 +134,14 @@ public class StudentCapabilityProfileServiceImpl
     }
 
     /**
-     * 生成能力画像
+     * 在首次模型调用前读取预期版本，生成后通过短事务执行 CAS 保存。
      * @param actor 已认证操作者，包含用户编号
      * @param reqDTO 简历生成请求DTO
      * @return 能力画像DTO
+     * @throws BusinessException 画像在分析期间已被其他请求保存，或模型生成失败
      */
     @Override
+    @Transactional(propagation = Propagation.NEVER)
     public StudentCapabilityProfileResponse generateProfile(CurrentActor actor, CapabilityProfileGenerateRequest reqDTO) {
         return generateFromText(actor, resolveSourceText(reqDTO));
     }
@@ -95,9 +152,10 @@ public class StudentCapabilityProfileServiceImpl
      * @param actor 已认证操作者，包含用户编号
      * @param file 非空简历文件
      * @return 生成后的画像
-     * @throws BusinessException 文件为空、无法读取、提取文本为空或生成失败
+     * @throws BusinessException 文件为空、无法读取、提取文本为空、生成失败或画像版本冲突
      */
     @Override
+    @Transactional(propagation = Propagation.NEVER)
     public StudentCapabilityProfileResponse generateProfile(CurrentActor actor, MultipartFile file) {
         if (file == null || file.isEmpty()) {
             throw new BusinessException(ErrorCode.FILE_EMPTY);
@@ -105,7 +163,7 @@ public class StudentCapabilityProfileServiceImpl
         log.info("从上传文件提取简历文本");
         String extracted;
         try (InputStream input = file.getInputStream()) {
-            extracted = pdfParserUtil.extractText(input);
+            extracted = textExtractor.extractText(input, REQUEST_FILE_MAX_EXTRACTED_CHARS);
         } catch (IOException exception) {
             throw new BusinessException(ErrorCode.FILE_READ_FAILED, exception);
         }
@@ -117,13 +175,27 @@ public class StudentCapabilityProfileServiceImpl
         return generateProfile(actor, request);
     }
 
+    /**
+     * 根据纯文本生成学生就业能力画像
+     * @param actor 已认证操作者，包含用户编号
+     * @param sourceText 简历文本
+     * @return 生成后的画像
+     * @throws BusinessException 生成失败
+     */
     private StudentCapabilityProfileResponse generateFromText(CurrentActor actor, String sourceText) {
+        // 1. 获取用户ID
         Long userId = actor.userId();
+        // 2. 查询用户是否已有画像
+        StudentCapabilityProfile existingProfile = profileMapper.selectOne(
+                new LambdaQueryWrapper<StudentCapabilityProfile>()
+                        .eq(StudentCapabilityProfile::getUserId, userId));
 
+        // 3. 识别岗位方向
         JobRoleDetectionResult resumeRole = detect(actor, sourceText);
         JobRole jobRole = resumeRole.role();
         log.info("岗位识别: role={}, confidence={}", jobRole, resumeRole.confidence());
 
+        // 4. 调用大模型生成能力画像
         log.info("开始调用大模型生成能力画像...");
         StudentCapabilityProfileResponse aiResult;
         try {
@@ -144,11 +216,7 @@ public class StudentCapabilityProfileServiceImpl
                     "大模型生成能力画像失败，请稍后重试");
         }
 
-        // 3. 落库保存或更新
-        StudentCapabilityProfile existingProfile = getOne(
-                new LambdaQueryWrapper<StudentCapabilityProfile>()
-                        .eq(StudentCapabilityProfile::getUserId, userId));
-
+        // 5. 插入数据
         StudentCapabilityProfile newProfile = toEntity(aiResult);
         newProfile.setUserId(userId);
         newProfile.setRoleConfidence(BigDecimal.valueOf(resumeRole.confidence()));
@@ -158,17 +226,37 @@ public class StudentCapabilityProfileServiceImpl
         newProfile.setScoreDetail(toJson(aiResult.getScoreDetail()));
         newProfile.setSuggestions(toJson(aiResult.getSuggestions()));
 
-        if (existingProfile != null) {
-            newProfile.setId(existingProfile.getId());
-            updateById(newProfile);
-        } else {
-            save(newProfile);
-        }
-
         StudentCapabilityProfileResponse responseDto = toDto(newProfile);
         hydrateDtoFromEntity(newProfile, responseDto);
-        mergeAiTransientFields(aiResult, responseDto);
+        saveProfile(newProfile, existingProfile);
         return responseDto;
+    }
+
+    /**
+     * 完整保存本次结果，包括将可空字段写为 NULL。竞争失败立即终止，写入异常由短事务回滚。
+     *
+     * @param profile 已完成转换的模型结果
+     * @param expected 首次模型调用前读取的画像；为空表示预期尚不存在
+     * @throws BusinessException 预期版本或不存在状态已经变化
+     */
+    private void saveProfile(StudentCapabilityProfile profile, StudentCapabilityProfile expected) {
+        LocalDateTime now = LocalDateTime.now(clock);
+        profile.setUpdatedAt(now);
+        profile.setCreatedAt(expected == null ? now : expected.getCreatedAt());
+        profile.setRevision(expected == null ? 1L : Math.addExact(expected.getRevision(), 1L));
+        if (expected != null) {
+            profile.setId(expected.getId());
+        }
+        transactionTemplate.executeWithoutResult(status -> {
+            int affected = expected == null ? profileMapper.insertIfAbsent(profile)
+                    : profileMapper.replaceIfRevision(profile, expected.getRevision());
+            if (affected == 0) {
+                throw new BusinessException(ErrorCode.CAPABILITY_PROFILE_GENERATION_CONFLICT);
+            }
+            if (affected != 1 || profile.getId() == null) {
+                throw new IllegalStateException("能力画像保存结果异常");
+            }
+        });
     }
 
     private static StudentCapabilityProfileResponse toDto(StudentCapabilityProfile entity) {
@@ -186,6 +274,8 @@ public class StudentCapabilityProfileServiceImpl
         dto.setCommunicationAbility(entity.getCommunicationAbility());
         dto.setPracticalAbility(entity.getPracticalAbility());
         dto.setCompetitivenessScore(entity.getCompetitivenessScore());
+        dto.setStrengths(entity.getStrengths());
+        dto.setSummary(entity.getSummary());
         return dto;
     }
 
@@ -202,6 +292,8 @@ public class StudentCapabilityProfileServiceImpl
         entity.setCommunicationAbility(dto.getCommunicationAbility());
         entity.setPracticalAbility(dto.getPracticalAbility());
         entity.setCompetitivenessScore(dto.getCompetitivenessScore());
+        entity.setStrengths(dto.getStrengths());
+        entity.setSummary(dto.getSummary());
         return entity;
     }
 
@@ -216,23 +308,12 @@ public class StudentCapabilityProfileServiceImpl
             return;
         }
         if (StringUtils.hasText(entity.getScoreDetail())) {
-            dto.setScoreDetail(readJson(entity.getScoreDetail(), StudentCapabilityProfileResponse.ScoreDetail.class));
+            dto.setScoreDetail(readJson(entity.getScoreDetail(), StudentCapabilityScoreDetail.class));
         }
         if (StringUtils.hasText(entity.getSuggestions())) {
             dto.setSuggestions(readJson(entity.getSuggestions(),
-                    new TypeReference<List<StudentCapabilityProfileResponse.Suggestion>>() {}));
+                    new TypeReference<List<StudentCapabilitySuggestion>>() {}));
         }
-    }
-
-    /**
-     * strengths/summary 无独立库列时，用本次 LLM 输出补全返回 DTO（仅生成接口保证完整）。
-     */
-    private static void mergeAiTransientFields(StudentCapabilityProfileResponse aiResult, StudentCapabilityProfileResponse out) {
-        if (aiResult == null || out == null) {
-            return;
-        }
-        out.setStrengths(aiResult.getStrengths());
-        out.setSummary(aiResult.getSummary());
     }
 
     /**
@@ -278,7 +359,7 @@ public class StudentCapabilityProfileServiceImpl
      * 校验 scoreDetail 各分项是否落在 40-20-15-15-10 合法区间；越界则抛出业务异常。
      */
     private void validateScoreDetail(StudentCapabilityProfileResponse dto) {
-        StudentCapabilityProfileResponse.ScoreDetail detail = dto.getScoreDetail();
+        StudentCapabilityScoreDetail detail = dto.getScoreDetail();
         if (detail == null) {
             return;
         }
@@ -308,7 +389,7 @@ public class StudentCapabilityProfileServiceImpl
         if (dto == null) {
             return;
         }
-        StudentCapabilityProfileResponse.ScoreDetail detail = dto.getScoreDetail();
+        StudentCapabilityScoreDetail detail = dto.getScoreDetail();
         if (detail != null && hasAnyScoreDetailValue(detail)) {
             int sum = safeScore(detail.projectExperienceScore())
                     + safeScore(detail.skillMatchScore())
@@ -328,7 +409,7 @@ public class StudentCapabilityProfileServiceImpl
         dto.setCompetitivenessScore(0);
     }
 
-    private static boolean hasAnyScoreDetailValue(StudentCapabilityProfileResponse.ScoreDetail detail) {
+    private static boolean hasAnyScoreDetailValue(StudentCapabilityScoreDetail detail) {
         return detail.projectExperienceScore() != null
                 || detail.skillMatchScore() != null
                 || detail.contentCompletenessScore() != null

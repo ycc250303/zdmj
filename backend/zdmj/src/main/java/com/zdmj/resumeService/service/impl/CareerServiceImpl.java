@@ -1,103 +1,68 @@
 package com.zdmj.resumeService.service.impl;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.zdmj.common.context.CurrentActor;
-import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
-import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
-import com.zdmj.common.util.DateTimeUtil;
+import com.zdmj.common.model.CreateGroup;
 import com.zdmj.resumeService.dto.CareerRequest;
-import com.zdmj.resumeService.dto.CareerResponse;
 import com.zdmj.resumeService.entity.Career;
 import com.zdmj.resumeService.mapper.CareerMapper;
-import com.zdmj.resumeService.mapper.CareerStructMapper;
 import com.zdmj.resumeService.service.CareerService;
+import com.zdmj.resumeService.service.ResumeSectionValidator;
+import com.zdmj.resumeService.service.ExperienceDateValidator;
+import java.time.Clock;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
-@Slf4j
-@RequiredArgsConstructor
+/** 工作经历的完整替换、资源归属及事务实现。 */
 @Service
-public class CareerServiceImpl extends ServiceImpl<CareerMapper, Career> implements CareerService {
-
-    private final CareerStructMapper careerPatchMapper;
+@RequiredArgsConstructor
+public class CareerServiceImpl implements CareerService {
+    private final CareerMapper careerMapper;
+    private final Clock clock;
+    private final ResumeSectionValidator sectionValidator;
 
     @Override
-    public CareerResponse create(CurrentActor actor, CareerRequest careerRequest) {
+    @Transactional(rollbackFor = Exception.class)
+    public void replaceAll(CurrentActor actor, List<CareerRequest> incoming) {
         Long userId = actor.userId();
-        DateTimeUtil.rejectIfEndBeforeStart(
-                careerRequest.startDate(),
-                careerRequest.endDate(),
-                ErrorCode.CAREER_LEAVE_TIME_INVALID);
-
-        Career career = new Career();
-        career.setUserId(userId);
-        career.setCompany(careerRequest.company());
-        career.setPosition(careerRequest.position());
-        career.setStartDate(careerRequest.startDate());
-        career.setEndDate(careerRequest.endDate());
-        career.setDetails(careerRequest.details());
-        boolean saved = save(career);
-        if (!saved) {
-            throw new BusinessException(ErrorCode.CAREER_ADD_FAILED);
+        Objects.requireNonNull(incoming, "栏目列表不能为空");
+        List<Career> existing = careerMapper.selectByUserId(userId);
+        Map<Long, Career> owned = sectionValidator.indexById(existing, Career::getId);
+        Set<Long> ids = sectionValidator.incomingIds(incoming, CareerRequest::id);
+        for (CareerRequest dto : incoming) {
+            sectionValidator.validateForSave(dto, CreateGroup.class);
+            ExperienceDateValidator.rejectIfEndBeforeStart(dto.startDate(), dto.endDate(), ErrorCode.CAREER_LEAVE_TIME_INVALID);
+            if (dto.id() != null && !owned.containsKey(dto.id())) {
+                sectionValidator.requireOwned(dto.id(), userId, careerMapper::selectById, Career::getUserId, ErrorCode.CAREER_NOT_FOUND);
+            }
         }
-        log.info("用户 {} 添加工作经历成功: id={}", userId, career.getId());
-        return convertToResponse(career);
-    }
-
-    @Override
-    public CareerResponse update(CurrentActor actor, CareerRequest careerRequest) {
-        Long userId = actor.userId();
-        Career career = requireCareerAndCheckOwnership(careerRequest.id(), userId, "修改");
-        return updateOwned(career, careerRequest);
-    }
-
-    @Override
-    public CareerResponse updateOwned(Career existing, CareerRequest careerRequest) {
-        careerPatchMapper.updateEntityFromDto(careerRequest, existing);
-        DateTimeUtil.rejectIfEndBeforeStart(
-                existing.getStartDate(), existing.getEndDate(), ErrorCode.CAREER_LEAVE_TIME_INVALID);
-        if (!updateById(existing)) {
-            throw new BusinessException(ErrorCode.CAREER_UPDATE_FAILED);
+        for (Career item : existing) {
+            if (!ids.contains(item.getId())) {
+                sectionValidator.requireOne(careerMapper.delete(new LambdaQueryWrapper<Career>()
+                        .eq(Career::getId, item.getId()).eq(Career::getUserId, userId)));
+            }
         }
-        log.info("用户 {} 更新工作经历成功: id={}", existing.getUserId(), existing.getId());
-        return convertToResponse(existing);
-    }
-
-    @Override
-    public void delete(CurrentActor actor, Long id) {
-        Long userId = actor.userId();
-        requireCareerAndCheckOwnership(id, userId, "删除");
-        deleteOwned(id);
-    }
-
-    @Override
-    public void deleteOwned(Long id) {
-        if (!removeById(id)) {
-            throw new BusinessException(ErrorCode.CAREER_DELETE_FAILED);
+        for (CareerRequest dto : incoming) {
+            if (dto.id() == null) {
+                Career item = new Career();
+                item.setUserId(userId);
+                item.setCompany(dto.company());
+                item.setPosition(dto.position());
+                item.setStartDate(dto.startDate());
+                item.setEndDate(dto.endDate());
+                item.setDetails(dto.details());
+                sectionValidator.requireOne(careerMapper.insert(item));
+                Objects.requireNonNull(item.getId(), "新增记录编号未回填");
+            } else {
+                sectionValidator.requireOne(careerMapper.replaceOwned(userId, dto, LocalDateTime.now(clock)));
+            }
         }
-        log.info("删除工作经历成功: id={}", id);
-    }
-
-    private CareerResponse convertToResponse(Career career) {
-        return new CareerResponse(career.getId(), career.getUserId(), career.getCompany(), career.getPosition(),
-                career.getStartDate(), career.getEndDate(), career.getDetails());
-    }
-
-    private Career requireCareer(Long id) {
-        Career career = baseMapper.selectById(id);
-        if (career == null) {
-            throw new BusinessException(ErrorCode.CAREER_NOT_FOUND);
-        }
-        return career;
-    }
-
-    private Career requireCareerAndCheckOwnership(Long id, Long userId, String action) {
-        Career career = requireCareer(id);
-        if (!career.getUserId().equals(userId)) {
-            throw new BusinessException(ErrorCode.NO_PERMISSION,
-                    ErrorCode.NO_PERMISSION.getMessage() + action + "他人工作经历");
-        }
-        return career;
     }
 }

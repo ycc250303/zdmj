@@ -27,7 +27,6 @@ DROP TABLE IF EXISTS companies;
 DROP TABLE IF EXISTS job_student_matches;
 DROP TABLE IF EXISTS career_development_reports;
 DROP TABLE IF EXISTS knowledge_documents;
-DROP TABLE IF EXISTS knowledge_bases;
 DROP TABLE IF EXISTS knowledge_vectors;
 DROP TABLE IF EXISTS conversations;
 DROP TABLE IF EXISTS messages;
@@ -212,6 +211,9 @@ CREATE TABLE IF NOT EXISTS student_capability_profiles (
     -- 画像ID
     user_id BIGINT UNIQUE NOT NULL,
     -- 关联用户ID（逻辑外键：users.id）
+    revision BIGINT NOT NULL DEFAULT 1
+        CONSTRAINT ck_student_capability_profiles_revision CHECK (revision > 0),
+    -- 当前记录修改版本，CAS 更新成功后递增
     professional_skills TEXT,
     -- 专业技能
     honors_and_awards TEXT,
@@ -239,6 +241,10 @@ CREATE TABLE IF NOT EXISTS student_capability_profiles (
     -- 分项评分明细（结构化输出）
     suggestions JSONB DEFAULT '[]'::jsonb,
     -- 改进建议（结构化）
+    strengths JSONB,
+    -- 优势亮点字符串数组；NULL表示未记录，空数组表示没有提取到优势
+    summary TEXT,
+    -- 整体能力评价，允许为空
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     -- 创建时间
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -246,6 +252,9 @@ CREATE TABLE IF NOT EXISTS student_capability_profiles (
 );
 CREATE INDEX IF NOT EXISTS idx_student_capability_profiles_target_role
     ON student_capability_profiles(target_role_type);
+COMMENT ON COLUMN student_capability_profiles.revision IS '当前画像修改版本，初始为1，CAS更新成功后递增';
+COMMENT ON COLUMN student_capability_profiles.strengths IS '优势亮点字符串数组，NULL表示未记录，空数组表示没有提取到优势';
+COMMENT ON COLUMN student_capability_profiles.summary IS '整体能力评价，与画像其他生成结果共同保存，允许为空';
 --
 -- ==========================3 岗位模块==========================
 --
@@ -290,7 +299,7 @@ CREATE INDEX IF NOT EXISTS idx_jobs_job_name_trgm ON jobs USING GIN (job_name gi
 CREATE TABLE IF NOT EXISTS companies (
     id BIGSERIAL PRIMARY KEY,
     -- 公司ID
-    name VARCHAR(255) NOT NULL,
+    name VARCHAR(255) NOT NULL CONSTRAINT uk_companies_name UNIQUE,
     -- 公司名称
     industries JSONB DEFAULT '[]'::jsonb,
     -- 公司行业
@@ -308,7 +317,6 @@ CREATE TABLE IF NOT EXISTS companies (
     -- 创建时间
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP -- 更新时间
 );
-CREATE INDEX IF NOT EXISTS idx_companies_name ON companies(name);
 -- 公司名称模糊搜索（jobs 冗余字段 + companies 主表）
 CREATE INDEX IF NOT EXISTS idx_jobs_company_name_trgm ON jobs USING GIN (company_name gin_trgm_ops);
 CREATE INDEX IF NOT EXISTS idx_companies_name_trgm ON companies USING GIN (name gin_trgm_ops);
@@ -324,6 +332,15 @@ CREATE TABLE IF NOT EXISTS job_student_matches (
     -- 学生用户ID（逻辑外键：users.id）
     job_id BIGINT NOT NULL,
     -- 岗位ID（逻辑外键：jobs.id）
+    revision BIGINT NOT NULL DEFAULT 1
+        CONSTRAINT ck_job_student_matches_revision CHECK (revision > 0),
+    -- 当前记录修改版本，CAS 更新成功后递增
+    student_capability_profile_id BIGINT,
+    -- 生成所用画像编号，逻辑引用 student_capability_profiles.id；历史来源未知时为 NULL
+    input_fingerprint VARCHAR(64)
+        CONSTRAINT ck_job_student_matches_input_fingerprint
+        CHECK (input_fingerprint IS NULL OR input_fingerprint ~ '^[0-9a-f]{64}$'),
+    -- 实际生成输入的 SHA-256 指纹；NULL 表示来源尚未记录
     overall_score INTEGER NOT NULL DEFAULT 0,
     -- 综合匹配度（0~100，按权重加权后）
     basic_score INTEGER NOT NULL DEFAULT 0,
@@ -373,6 +390,9 @@ CREATE INDEX IF NOT EXISTS idx_job_student_matches_job_id
     ON job_student_matches(job_id);
 CREATE INDEX IF NOT EXISTS idx_job_student_matches_role_type
     ON job_student_matches(target_role_type);
+COMMENT ON COLUMN job_student_matches.student_capability_profile_id IS '生成所用画像编号，逻辑引用student_capability_profiles.id，NULL表示历史来源未知';
+COMMENT ON COLUMN job_student_matches.revision IS '当前匹配修改版本，初始为1，CAS更新成功后递增';
+COMMENT ON COLUMN job_student_matches.input_fingerprint IS '岗位、公司、画像及匹配权重生成输入的SHA-256指纹，64位小写十六进制，NULL表示来源尚未记录';
 
 -- 3.4 职业发展报告表（单表 + JSONB 主存）
 CREATE TABLE IF NOT EXISTS career_development_reports (
@@ -382,6 +402,9 @@ CREATE TABLE IF NOT EXISTS career_development_reports (
     -- 用户ID（逻辑外键：users.id）
     job_id BIGINT NOT NULL,
     -- 岗位ID（逻辑外键：jobs.id）
+    revision BIGINT NOT NULL DEFAULT 1
+        CONSTRAINT ck_career_development_reports_revision CHECK (revision > 0),
+    -- 当前记录修改版本，正文或检查结果 CAS 更新成功后递增
     match_id BIGINT,
     -- 人岗匹配ID（逻辑外键：job_student_matches.id）
     student_profile_snapshot JSONB DEFAULT '{}'::jsonb,
@@ -412,36 +435,18 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_career_reports_user_job
     ON career_development_reports(user_id, job_id);
 CREATE INDEX IF NOT EXISTS idx_career_reports_status_updated
     ON career_development_reports(status, updated_at DESC);
+COMMENT ON COLUMN career_development_reports.revision IS '当前报告修改版本，初始为1，正文或检查结果CAS更新成功后递增';
 --
 -- ==========================4 知识库模块==========================
 --
--- 4.1 知识库表（每个用户仅一个用户私有库 + 一个系统默认库；向量化汇总见 knowledge_documents）
-CREATE TABLE IF NOT EXISTS knowledge_bases (
-    id BIGSERIAL PRIMARY KEY,
-    -- 知识库ID
-    user_id BIGINT NOT NULL DEFAULT 0,
-    -- 用户ID（逻辑外键：users.id）
-    scope SMALLINT NOT NULL DEFAULT 1,
-    -- 知识库范围（枚举：1=USER用户私有/2=SYSTEM系统通用/3=学习路线）
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    -- 创建时间
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP -- 更新时间
-);
-CREATE INDEX IF NOT EXISTS idx_knowledge_bases_user_id ON knowledge_bases (user_id);
--- 约束：每个用户最多一个 USER 知识库
-CREATE UNIQUE INDEX IF NOT EXISTS uk_knowledge_bases_user_single ON knowledge_bases (user_id)
-WHERE scope = 1;
--- 约束：系统默认知识库最多一个
-CREATE UNIQUE INDEX IF NOT EXISTS uk_knowledge_bases_system_default_single ON knowledge_bases (scope)
-WHERE scope = 2;
--- 4.2 知识文档表（一个知识库可关联多个文件/链接）
+-- 4.1 知识文档表：归属与使用范围直接保存在文档
 CREATE TABLE IF NOT EXISTS knowledge_documents (
     id BIGSERIAL PRIMARY KEY,
     -- 文档ID
-    knowledge_id BIGINT NOT NULL,
-    -- 知识库ID（逻辑外键：knowledge_bases.id）
-    user_id BIGINT NOT NULL DEFAULT 0,
-    -- 用户ID（逻辑外键：users.id）
+    scope SMALLINT NOT NULL,
+    -- 使用范围：1用户私有、2系统通用、3学习路径
+    user_id BIGINT,
+    -- 私有文档引用 users.id，系统资料为空
     type SMALLINT NOT NULL,
     -- 来源类型（枚举：1=上传PDF或Markdown文件/2=GitHub仓库/3=DeepWiki）
     content TEXT NOT NULL,
@@ -465,11 +470,14 @@ CREATE TABLE IF NOT EXISTS knowledge_documents (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
-CREATE INDEX IF NOT EXISTS idx_knowledge_documents_user_id ON knowledge_documents (user_id);
-CREATE INDEX IF NOT EXISTS idx_knowledge_documents_type ON knowledge_documents (type);
-CREATE INDEX IF NOT EXISTS idx_knowledge_documents_embedding_status ON knowledge_documents (knowledge_id, embedding_status);
-CREATE INDEX IF NOT EXISTS idx_knowledge_documents_content_hash ON knowledge_documents (content_hash);
-CREATE UNIQUE INDEX IF NOT EXISTS uk_knowledge_documents_kid_content ON knowledge_documents (knowledge_id, content);
+ALTER TABLE knowledge_documents ADD CONSTRAINT ck_knowledge_documents_scope_owner CHECK (
+    (scope = 1 AND user_id IS NOT NULL AND user_id > 0)
+    OR (scope IN (2, 3) AND user_id IS NULL)
+);
+CREATE UNIQUE INDEX uk_knowledge_documents_user_content ON knowledge_documents(user_id, content) WHERE scope = 1;
+CREATE UNIQUE INDEX uk_knowledge_documents_system_content ON knowledge_documents(scope, content) WHERE scope IN (2, 3);
+CREATE INDEX idx_knowledge_documents_user_page ON knowledge_documents(user_id, created_at DESC, id DESC) WHERE scope = 1;
+CREATE INDEX idx_knowledge_documents_ready_scope ON knowledge_documents(scope, id) WHERE file_status = 1 AND embedding_status = 3;
 --
 -- ==========================5 向量检索模块==========================
 --
@@ -477,12 +485,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_knowledge_documents_kid_content ON knowledg
 CREATE TABLE IF NOT EXISTS knowledge_vectors (
     id BIGSERIAL PRIMARY KEY,
     -- 向量ID
-    knowledge_id BIGINT NOT NULL,
-    -- 知识库ID（逻辑外键：knowledge_bases.id）
-    document_id BIGINT,
-    -- 文档ID（逻辑外键：knowledge_documents.id）
-    user_id BIGINT NOT NULL DEFAULT 0,
-    -- 用户ID（逻辑外键：users.id）
+    document_id BIGINT NOT NULL,
+    -- 所属文档编号（逻辑外键：knowledge_documents.id），归属由文档确定
     embedding VECTOR(1024) NOT NULL,
     -- 文档块向量（1024维，使用text-embedding-v4模型）
     content TEXT,
@@ -494,7 +498,7 @@ CREATE TABLE IF NOT EXISTS knowledge_vectors (
     --   "knowledgeDocumentId": "知识文档ID",
     --   "source": "文档来源（文件名、URL等）"
     -- }
-    chunk_index INTEGER,
+    chunk_index INTEGER NOT NULL CONSTRAINT ck_knowledge_vectors_chunk_index CHECK (chunk_index >= 0),
     -- 文档块索引
     chunk_hash VARCHAR(64),
     -- 文档块哈希（用于去重）
@@ -502,14 +506,8 @@ CREATE TABLE IF NOT EXISTS knowledge_vectors (
     -- 文档块Token数量（用于上下文预算控制）
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP -- 创建时间
 );
-CREATE INDEX IF NOT EXISTS idx_knowledge_vectors_user_id_knowledge_id ON knowledge_vectors (user_id, knowledge_id);
-CREATE INDEX IF NOT EXISTS idx_knowledge_vectors_document_id ON knowledge_vectors (document_id);
+CREATE UNIQUE INDEX uk_knowledge_vectors_document_chunk ON knowledge_vectors(document_id, chunk_index);
 CREATE INDEX IF NOT EXISTS idx_knowledge_vectors_embedding ON knowledge_vectors USING HNSW (embedding vector_cosine_ops) WITH (M = 16, ef_construction = 100);
-CREATE UNIQUE INDEX IF NOT EXISTS uk_knowledge_vectors_kid_did_chunk ON knowledge_vectors (
-    knowledge_id,
-    COALESCE(document_id, 0),
-    chunk_index
-);
 --
 -- ==========================6 AI对话模块==========================
 --

@@ -1,0 +1,2 @@
+ALTER TABLE job_student_matches ADD COLUMN student_capability_profile_id BIGINT;
+COMMENT ON COLUMN job_student_matches.student_capability_profile_id IS '生成所用画像编号，逻辑引用student_capability_profiles.id，NULL表示历史来源未知';

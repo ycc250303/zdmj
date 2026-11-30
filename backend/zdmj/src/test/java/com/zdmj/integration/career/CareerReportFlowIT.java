@@ -1,34 +1,56 @@
 package com.zdmj.integration.career;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doReturn;
-import static org.mockito.Mockito.doThrow;
-
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.jayway.jsonpath.JsonPath;
+import com.zdmj.aiService.api.ModelGateway;
+import com.zdmj.aiService.api.ModelRequest;
+import com.zdmj.common.context.CurrentActor;
+import com.zdmj.jobService.api.JobReader;
+import com.zdmj.knowledgeService.api.KnowledgeRagService;
+import com.zdmj.knowledgeService.enums.KnowledgeScopeEnum;
+import com.zdmj.knowledgeService.mapper.KnowledgeVectorMapper;
+import com.zdmj.matchService.api.JobMatchAnalysis;
+import com.zdmj.testsupport.ApiClient;
+import com.zdmj.testsupport.DatabaseCleaner;
+import com.zdmj.testsupport.ExternalAiStubConfig;
+import com.zdmj.testsupport.IntegrationTestBase;
+import com.zdmj.testsupport.MutableClock;
+import com.zdmj.testsupport.TestJwt;
+import com.zdmj.testsupport.TestUsers;
+import com.zdmj.userAuthService.entity.User;
+import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
+import org.mockito.ArgumentMatchers;
+import org.mockito.Mockito;
+import org.mybatis.spring.SqlSessionTemplate;
+import org.skyscreamer.jsonassert.JSONAssert;
+import org.skyscreamer.jsonassert.JSONCompareMode;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
-
-import com.zdmj.aiService.api.ModelGateway;
-import com.jayway.jsonpath.JsonPath;
-import com.zdmj.testsupport.ApiClient;
-import com.zdmj.testsupport.ExternalAiStubConfig;
-import com.zdmj.testsupport.IntegrationTestBase;
-import com.zdmj.testsupport.TestJwt;
-import com.zdmj.testsupport.TestUsers;
-import com.zdmj.userAuthService.entity.User;
+import org.springframework.test.web.servlet.MockMvc;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.verify;
 
 /**
  * 职业发展报告的生成、润色、手工保存、完整性检查，以及覆盖失败和并发。
@@ -36,11 +58,33 @@ import com.zdmj.userAuthService.entity.User;
 @AutoConfigureMockMvc
 class CareerReportFlowIT extends IntegrationTestBase {
 
+    @Autowired
+    private JobMatchAnalysis matchAnalysis;
+
+    @Autowired
+    private JobReader jobReader;
+
+    @Autowired
+    private ObjectMapper objectMapper;
+
     @MockitoSpyBean(name = "testModelGateway")
     private ModelGateway modelGateway;
 
+    @Autowired
+    private MutableClock clock;
+
+    @Autowired
+    private KnowledgeRagService knowledge;
+
+    @MockitoSpyBean
+    private KnowledgeVectorMapper vectors;
+
+    @Autowired
+    private SqlSessionTemplate sqlSession;
+
     private static final String MANUAL_BODY = """
             {
+              "revision": 1,
               "reportContent": {
                 "careerExploration": "手工探索",
                 "careerGoals": ["手工目标"],
@@ -61,7 +105,7 @@ class CareerReportFlowIT extends IntegrationTestBase {
     private final JdbcTemplate jdbcTemplate;
 
     @Autowired
-    CareerReportFlowIT(com.zdmj.testsupport.DatabaseCleaner databaseCleaner, MockMvc mockMvc, TestUsers testUsers,
+    CareerReportFlowIT(DatabaseCleaner databaseCleaner, MockMvc mockMvc, TestUsers testUsers,
             TestJwt testJwt, JdbcTemplate jdbcTemplate) {
         super(databaseCleaner);
         this.api = new ApiClient(mockMvc);
@@ -71,7 +115,50 @@ class CareerReportFlowIT extends IntegrationTestBase {
     }
 
     @Test
+    void 公开协作_缺少匹配时生成并复用本人结果_报告保留原有快照字段() throws Exception {
+        var users = testUsers.createPair();
+        User owner = users.userA();
+        String token = testJwt.authorize(owner);
+        long jobId = createJob(token);
+        ApiClient.requireOk(api.post(token, "/capability-profile/generate",
+                "{\"rawText\":\"Java Spring Boot MySQL Redis 项目经验\"}"));
+        var actor = new CurrentActor(owner.getId());
+        var job = jobReader.getDetail(jobId);
+        String jobBody = ApiClient.requireOk(api.get(token, "/jobs/" + jobId));
+        assertThat(objectMapper.readTree(objectMapper.writeValueAsString(job)))
+                .isEqualTo(objectMapper.readTree(jobBody).get("data"));
+        var generated = matchAnalysis.getOrGenerate(actor, jobId);
+        assertThat(generated.id()).isPositive();
+        assertThat(generated.jobId()).isEqualTo(jobId);
+        assertThat(generated.overallScore()).isEqualTo(ExternalAiStubConfig.FIXED_MATCH_SCORE);
+        String matchBody = ApiClient.requireOk(api.get(token, "/matches/jobs/" + jobId));
+        var expectedMatch = objectMapper.readTree(matchBody).get("data");
+        JSONAssert.assertEquals(expectedMatch.toString(),
+                objectMapper.writeValueAsString(generated), JSONCompareMode.STRICT);
+        ExternalAiStubConfig.clearModelTransactionObservations();
+        var retained = matchAnalysis.getOrGenerate(actor, jobId);
+        JSONAssert.assertEquals(objectMapper.writeValueAsString(generated),
+                objectMapper.writeValueAsString(retained), JSONCompareMode.STRICT);
+        assertThat(ExternalAiStubConfig.modelTransactionObservations()).isEmpty();
+        String reportBody = ApiClient.requireOk(api.post(token, "/career-reports/jobs/" + jobId, "{}"));
+        long reportId = JsonPath.<Number>read(reportBody, "$.data.id").longValue();
+        String matchSnapshot = jdbcTemplate.queryForObject(
+                "SELECT match_snapshot::text FROM career_development_reports WHERE id = ?", String.class, reportId);
+        assertThat(objectMapper.readTree(matchSnapshot)).isEqualTo(expectedMatch);
+        String profileBody = ApiClient.requireOk(api.get(token, "/capability-profile/current/query"));
+        String profileSnapshot = jdbcTemplate.queryForObject(
+                "SELECT student_profile_snapshot::text FROM career_development_reports WHERE id = ?", String.class, reportId);
+        assertThat(objectMapper.readTree(profileSnapshot)).isEqualTo(objectMapper.readTree(profileBody).get("data"));
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM job_student_matches WHERE user_id = ? AND job_id = ?",
+                Integer.class, owner.getId(), jobId)).isEqualTo(1);
+        String otherBody = ApiClient.requireOk(api.get(testJwt.authorize(users.userB()), "/matches/jobs/" + jobId));
+        assertThat(objectMapper.readTree(otherBody).get("data").isNull()).isTrue();
+    }
+
+    @Test
     void 生成润色手工保存与完整性检查_始终只有一行且模型调用不在事务中() throws Exception {
+        clock.setInstant(Instant.parse("2024-09-01T15:59:59Z"));
         User owner = testUsers.createPair().userA();
         String token = testJwt.authorize(owner);
         long jobId = createJob(token);
@@ -85,6 +172,7 @@ class CareerReportFlowIT extends IntegrationTestBase {
         assertReport(reportId, owner.getId(), jobId, "career-report/generate", "生成目标", 100, 2);
         assertThat(countReports(owner.getId(), jobId)).isEqualTo(1);
 
+        clock.setInstant(Instant.parse("2024-09-01T16:00:01Z"));
         String polished = ApiClient.requireOk(api.post(token, "/career-reports/" + reportId + "/polish", "{}"));
         assertThat(JsonPath.<Number>read(polished, "$.data.id").longValue()).isEqualTo(reportId);
         assertThat(JsonPath.<String>read(polished, "$.data.reportContent.careerGoals[0]")).isEqualTo("润色目标");
@@ -92,7 +180,22 @@ class CareerReportFlowIT extends IntegrationTestBase {
         assertReport(reportId, owner.getId(), jobId, "career-report/polish", "润色目标", 100, 2);
         assertThat(countReports(owner.getId(), jobId)).isEqualTo(1);
 
-        String saved = ApiClient.requireOk(api.put(token, "/career-reports/" + reportId, MANUAL_BODY));
+        var requests = ArgumentCaptor.forClass(ModelRequest.class);
+        verify(modelGateway, atLeastOnce()).generateStructured(any(), requests.capture(), any());
+        var reportRequests = requests.getAllValues().stream()
+                .filter(request -> Set.of("career-report/generate", "career-report/polish")
+                        .contains(request.promptName())).toList();
+        assertThat(reportRequests).hasSize(2);
+        assertThat(reportRequests.get(0).promptVars()).containsEntry("currentDate", "2024-09-01");
+        assertThat(reportRequests.get(0).message()).contains("## 当前日期（北京时间）\n2024-09-01");
+        assertThat(reportRequests.get(1).promptVars()).containsEntry("currentDate", "2024-09-02");
+        assertThat(reportRequests.get(1).message()).contains("## 当前日期（北京时间）\n2024-09-02");
+        var times = jdbcTemplate.queryForMap(
+                "SELECT created_at, updated_at FROM career_development_reports WHERE id = ?", reportId);
+        assertThat(times).containsEntry("created_at", Timestamp.valueOf("2024-09-01 23:59:59"))
+                .containsEntry("updated_at", Timestamp.valueOf("2024-09-02 00:00:01"));
+
+        String saved = ApiClient.requireOk(api.put(token, "/career-reports/" + reportId, manualBody(reportId)));
         assertThat(JsonPath.<Number>read(saved, "$.data.id").longValue()).isEqualTo(reportId);
         assertThat(JsonPath.<String>read(saved, "$.data.reportContent.careerGoals[0]")).isEqualTo("手工目标");
         assertThat(JsonPath.<String>read(saved, "$.data.promptName")).isEqualTo("career-report/polish");
@@ -123,7 +226,7 @@ class CareerReportFlowIT extends IntegrationTestBase {
                 CHECK (report_content::text NOT LIKE '%手工目标%')
                 """);
         try {
-            ApiClient.assertProblem(api.put(token, "/career-reports/" + reportId, MANUAL_BODY), 500, 1008);
+            ApiClient.assertProblem(api.put(token, "/career-reports/" + reportId, manualBody(reportId)), 500, 1008);
             assertThat(countReports(owner.getId(), jobId)).isEqualTo(1);
             assertReport(reportId, owner.getId(), jobId, "career-report/generate", "旧正文", 40, 1);
         } finally {
@@ -189,22 +292,26 @@ class CareerReportFlowIT extends IntegrationTestBase {
         CountDownLatch ready = new CountDownLatch(writers);
         CountDownLatch start = new CountDownLatch(1);
         try {
-            List<Future<Long>> savedIds = new ArrayList<>();
+            List<Future<Integer>> savedIds = new ArrayList<>();
             for (int i = 0; i < writers; i++) {
                 int index = i;
                 savedIds.add(pool.submit(() -> {
                     ready.countDown();
                     assertThat(start.await(10, TimeUnit.SECONDS)).isTrue();
                     String body = MANUAL_BODY.replace("手工目标", "并发目标" + index);
-                    String response = ApiClient.requireOk(api.put(token, "/career-reports/" + reportId, body));
-                    return JsonPath.<Number>read(response, "$.data.id").longValue();
+                    var response = api.put(token, "/career-reports/" + reportId, body);
+                    int status = response.getResponse().getStatus();
+                    if (status == 409) ApiClient.assertProblem(response, 409, 12005);
+                    return status;
                 }));
             }
             assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
             start.countDown();
-            for (Future<Long> savedId : savedIds) {
-                assertThat(savedId.get(30, TimeUnit.SECONDS)).isEqualTo(reportId);
-            }
+            List<Integer> statuses = new ArrayList<>();
+            for (Future<Integer> savedId : savedIds) statuses.add(savedId.get(30, TimeUnit.SECONDS));
+            assertThat(statuses).containsOnly(200, 409);
+            assertThat(statuses.stream().filter(status -> status == 200).count()).isEqualTo(1);
+            assertThat(jdbcTemplate.queryForObject("SELECT revision FROM career_development_reports WHERE id=?", Long.class, reportId)).isEqualTo(2L);
             assertThat(countReports(owner.getId(), jobId)).isEqualTo(1);
             String stored = jdbcTemplate.queryForObject("""
                     SELECT report_content::text FROM career_development_reports
@@ -217,6 +324,115 @@ class CareerReportFlowIT extends IntegrationTestBase {
         }
     }
 
+    @Test
+    void 新报告与历史来源均按授权范围返回白名单且提示词不含文件标识() throws Exception {
+        TestUsers.Pair users = testUsers.createPair();
+        User owner = users.userA();
+        String token = testJwt.authorize(owner);
+        long jobId = createJob(token);
+        seedInputs(owner.getId(), jobId);
+        long own = seedKnowledge(KnowledgeScopeEnum.USER, owner.getId(), "本人标题", "本人片段", "learning_path");
+        long learning = seedKnowledge(KnowledgeScopeEnum.LEARNING_PATH, null, "学习路线标题", "路线片段", "learning_path");
+        long other = seedKnowledge(KnowledgeScopeEnum.USER, users.userB().getId(), "他人秘密标题", "他人秘密片段", "learning_path");
+        long system = seedKnowledge(KnowledgeScopeEnum.SYSTEM, null, "系统通用标题", "系统通用片段", "learning_path");
+        var captured = new AtomicReference<String>();
+        Mockito.doAnswer(invocation -> {
+            var request = invocation.getArgument(1, ModelRequest.class);
+            captured.set(request.message());
+            return invocation.callRealMethod();
+        }).when(modelGateway).generateStructured(ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any());
+
+        String generated = ApiClient.requireOk(api.post(token, "/career-reports/jobs/" + jobId, "{}"));
+        long reportId = JsonPath.<Number>read(generated, "$.data.id").longValue();
+        assertThat(JsonPath.<List<Number>>read(generated, "$.data.knowledgeSources[*].documentId"))
+                .extracting(Number::longValue).containsExactlyInAnyOrder(own, learning);
+        assertThat(generated).doesNotContain("sourceFile", "pendingKey", "retiredFile", "user-", "他人秘密", "系统通用片段");
+        assertThat(captured.get()).contains("本人片段", "路线片段")
+                .doesNotContain("sourceFile", "pendingKey", "retiredFile", "user-", "他人秘密", "系统通用片段");
+        String stored = jdbcTemplate.queryForObject("SELECT knowledge_sources::text FROM career_development_reports WHERE id=?", String.class, reportId);
+        assertThat(stored).doesNotContain("sourceFile", "pendingKey", "retiredFile", "downloadPath", "user-");
+
+        var snapshots = new ArrayList<Map<String, Object>>();
+        for (long id : List.of(own, learning, other, system, 999999L)) {
+            snapshots.add(Map.of("documentId", id, "chunkIndex", 0, "score", 0.8,
+                    "title", "user-" + owner.getId() + "/secret.md", "snippet", "历史片段",
+                    "metadata", Map.of("sourceFile", "user-1/secret.md", "pendingKey", "秘密", "retiredFile", "秘密")));
+        }
+        String legacy = new ObjectMapper().writeValueAsString(snapshots);
+        jdbcTemplate.update("UPDATE career_development_reports SET knowledge_sources=?::jsonb WHERE id=?", legacy, reportId);
+        for (String response : List.of(
+                ApiClient.requireOk(api.get(token, "/career-reports/jobs/" + jobId)),
+                ApiClient.requireOk(api.post(token, "/career-reports/" + reportId + "/polish", "{}")),
+                ApiClient.requireOk(api.put(token, "/career-reports/" + reportId, manualBody(reportId))))) {
+            assertThat(JsonPath.<List<Number>>read(response, "$.data.knowledgeSources[*].documentId"))
+                    .extracting(Number::longValue).containsExactly(own, learning);
+            assertThat(JsonPath.<List<String>>read(response, "$.data.knowledgeSources[*].title"))
+                    .containsExactly("本人标题", "学习路线标题");
+            assertThat(response).doesNotContain("sourceFile", "pendingKey", "retiredFile", "user-", "他人秘密");
+            assertThat(JsonPath.<List<String>>read(response, "$.data.knowledgeSources[*].snippet"))
+                    .containsExactly("历史片段", "历史片段");
+        }
+        ApiClient.assertProblem(api.put(testJwt.authorize(users.userB()), "/career-reports/" + reportId, MANUAL_BODY), 404, 12001);
+        jdbcTemplate.update("DELETE FROM knowledge_documents WHERE id=?", own);
+        String deleted = ApiClient.requireOk(api.get(token, "/career-reports/jobs/" + jobId));
+        assertThat(JsonPath.<List<Number>>read(deleted, "$.data.knowledgeSources[*].documentId"))
+                .extracting(Number::longValue).containsExactly(learning);
+    }
+
+    @Test
+    void 检索快照与并发替换互不混用且孤立向量无法被检索() throws Exception {
+        User owner = testUsers.createPair().userA();
+        String token = testJwt.authorize(owner);
+        long document = seedKnowledge(KnowledgeScopeEnum.USER, owner.getId(), "原标题", "原片段", "learning_path");
+        Mockito.doAnswer(invocation -> {
+            Object result = sqlSession.getMapper(KnowledgeVectorMapper.class).searchBySimilarity(
+                    invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2), invocation.getArgument(3));
+            // 查询返回后由另一数据库连接提交替换登记，返回值必须仍为原查询快照。
+            jdbcTemplate.update("UPDATE knowledge_documents SET file_status=0,title='新标题',metadata=metadata || '{\"pendingKey\":\"user-1/new.md\"}'::jsonb WHERE id=?", document);
+            return result;
+        }).when(vectors).searchBySimilarity(ArgumentMatchers.eq(owner.getId()), ArgumentMatchers.eq(KnowledgeScopeEnum.USER.getCode()), ArgumentMatchers.any(), ArgumentMatchers.anyInt());
+        var hits = knowledge.retrieveLearningPaths(new CurrentActor(owner.getId()), "学习需求");
+        assertThat(hits).hasSize(1);
+        assertThat(hits.getFirst().title()).isEqualTo("原标题");
+        assertThat(hits.getFirst().content()).isEqualTo("原片段");
+        var references = knowledge.resolveReportReferences(new CurrentActor(owner.getId()), List.of(hits.getFirst().reference()));
+        assertThat(references.getFirst().title()).isEqualTo("原标题");
+        assertThat(references.getFirst().downloadPath()).isNull();
+        String closed = ApiClient.requireOk(api.post(token, "/knowledge/retrievals", "{\"query\":\"学习\",\"useSystemKnowledge\":false}"));
+        assertThat(JsonPath.<List<?>>read(closed, "$.data.hits")).isEmpty();
+        Mockito.reset(vectors);
+        jdbcTemplate.update("UPDATE knowledge_documents SET file_status=1 WHERE id=?", document);
+        jdbcTemplate.update("UPDATE knowledge_vectors SET document_id=999999 WHERE document_id=?", document);
+        assertThat(knowledge.retrieveLearningPaths(new CurrentActor(owner.getId()), "学习需求")).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "{\"documentId\":1.9}", "{\"documentId\":\"1\"}", "{\"documentId\":-1}",
+            "{\"documentId\":9223372036854775808}", "{\"documentId\":1,\"score\":\"0.8\"}",
+            "{\"documentId\":1,\"chunkIndex\":0.1}", "{\"documentId\":1,\"title\":{}}", "null"})
+    void 已存来源结构非法时返回系统异常(String source) throws Exception {
+        User owner = testUsers.createPair().userA();
+        String token = testJwt.authorize(owner);
+        long job = createJob(token);
+        long report = seedReport(owner.getId(), job, "目标");
+        jdbcTemplate.update("UPDATE career_development_reports SET knowledge_sources=?::jsonb WHERE id=?", "[" + source + "]", report);
+        ApiClient.assertProblem(api.get(token, "/career-reports/jobs/" + job), 500, 1008);
+    }
+
+    private long seedKnowledge(KnowledgeScopeEnum scope, Long owner, String title, String content, String category) {
+        long id = jdbcTemplate.queryForObject("""
+                INSERT INTO knowledge_documents(scope,user_id,type,content,title,file_status,embedding_status,metadata)
+                VALUES (?,?,1,?, ?,1,3,jsonb_build_object('docCategory',?::text,'sourceFile',?::text,'pendingKey','secret','retiredFile','secret')) RETURNING id
+                """, Long.class, scope.getCode(), owner, "user-" + owner + "/private.md", title, category, "user-" + owner + "/private.md");
+        String vector = "[1," + String.join(",", Collections.nCopies(1023, "0")) + "]";
+        jdbcTemplate.update("""
+                INSERT INTO knowledge_vectors(document_id,embedding,content,chunk_index,metadata)
+                VALUES (?,?::vector,?,0,'{"sourceFile":"internal.md","pendingKey":"secret"}'::jsonb)
+                """, id, vector, content);
+        return id;
+    }
+
     private long createJob(String token) throws Exception {
         return ApiClient.dataId(api.post(token, "/jobs", """
                 {"jobName":"后端工程师","companyName":"测试企业","description":"负责应用开发",
@@ -224,17 +440,17 @@ class CareerReportFlowIT extends IntegrationTestBase {
                 """));
     }
 
+    private String manualBody(long reportId) {
+        long revision = jdbcTemplate.queryForObject("SELECT revision FROM career_development_reports WHERE id=?", Long.class, reportId);
+        return MANUAL_BODY.replace("\"revision\": 1", "\"revision\": " + revision);
+    }
+
     private void seedInputs(Long userId, long jobId) {
         jdbcTemplate.update("""
                 INSERT INTO student_capability_profiles (user_id, professional_skills, target_role_type, prompt_name)
                 VALUES (?, 'Java', 'java-backend', 'resume-analysis/java-backend')
                 """, userId);
-        jdbcTemplate.update("""
-                INSERT INTO job_student_matches (
-                    user_id, job_id, overall_score, summary, target_role_type, prompt_name)
-                VALUES (?, ?, 80, '固定匹配摘要', 'java-backend', 'job-student-match/java-backend')
-                """, userId, jobId);
-        jdbcTemplate.update("INSERT INTO knowledge_bases (user_id, scope) VALUES (?, 1)", userId);
+        matchAnalysis.getOrGenerate(new CurrentActor(userId), jobId);
     }
 
     private long seedReport(Long userId, long jobId, String goal) {

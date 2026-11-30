@@ -1,127 +1,65 @@
 package com.zdmj.resumeService.service.impl;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.zdmj.common.context.CurrentActor;
-import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
-import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.common.model.CreateGroup;
-import com.zdmj.common.model.UpdateGroup;
 import com.zdmj.resumeService.dto.SkillRequest;
-import com.zdmj.resumeService.dto.SkillResponse;
 import com.zdmj.resumeService.entity.Skill;
 import com.zdmj.resumeService.mapper.SkillMapper;
 import com.zdmj.resumeService.service.SkillService;
-import jakarta.validation.ConstraintViolation;
-import jakarta.validation.Validator;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
-import org.springframework.stereotype.Service;
+import com.zdmj.resumeService.service.ResumeSectionValidator;
 import org.springframework.util.StringUtils;
-
+import java.time.Clock;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
-import java.util.stream.Collectors;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
-@Slf4j
+/** 技能的完整替换、资源归属及事务实现。 */
 @Service
 @RequiredArgsConstructor
-public class SkillServiceImpl extends ServiceImpl<SkillMapper, Skill> implements SkillService {
-
-    private final Validator validator;
+public class SkillServiceImpl implements SkillService {
+    private final SkillMapper skillMapper;
+    private final Clock clock;
+    private final ResumeSectionValidator sectionValidator;
 
     @Override
-    public SkillResponse create(CurrentActor actor, SkillRequest skillRequest) {
+    @Transactional(rollbackFor = Exception.class)
+    public void replaceAll(CurrentActor actor, List<SkillRequest> incoming) {
         Long userId = actor.userId();
-        validate(skillRequest, CreateGroup.class);
-
-        Skill skill = new Skill();
-        skill.setUserId(userId);
-        applyFields(skill, skillRequest);
-
-        boolean saved = save(skill);
-        if (!saved) {
-            throw new BusinessException(ErrorCode.SKILL_ADD_FAILED);
+        Objects.requireNonNull(incoming, "栏目列表不能为空");
+        List<Skill> existing = skillMapper.selectByUserId(userId);
+        Map<Long, Skill> owned = sectionValidator.indexById(existing, Skill::getId);
+        Set<Long> ids = sectionValidator.incomingIds(incoming, SkillRequest::id);
+        for (SkillRequest dto : incoming) {
+            sectionValidator.validateForSave(dto, CreateGroup.class);
+            if (dto.id() != null && !owned.containsKey(dto.id())) {
+                sectionValidator.requireOwned(dto.id(), userId, skillMapper::selectById, Skill::getUserId, ErrorCode.SKILL_NOT_FOUND);
+            }
         }
-        log.info("用户 {} 添加技能成功: id={}", userId, skill.getId());
-        return toResponse(skill);
-    }
-
-    @Override
-    public SkillResponse update(CurrentActor actor, SkillRequest skillRequest) {
-        Long userId = actor.userId();
-        Skill skill = requireSkillAndCheckOwnership(skillRequest.id(), userId, "修改");
-        validate(skillRequest, UpdateGroup.class);
-        updateOwned(skill, skillRequest);
-        return toResponse(skill);
-    }
-
-    @Override
-    public void updateOwned(Skill existing, SkillRequest skillRequest) {
-        applyFields(existing, skillRequest);
-        if (!updateById(existing)) {
-            throw new BusinessException(ErrorCode.SKILL_UPDATE_FAILED);
+        for (Skill item : existing) {
+            if (!ids.contains(item.getId())) {
+                sectionValidator.requireOne(skillMapper.delete(new LambdaQueryWrapper<Skill>()
+                        .eq(Skill::getId, item.getId()).eq(Skill::getUserId, userId)));
+            }
         }
-        log.info("用户 {} 更新技能成功: id={}", existing.getUserId(), existing.getId());
-    }
-
-    @Override
-    public void delete(CurrentActor actor, Long id) {
-        Long userId = actor.userId();
-        requireSkillAndCheckOwnership(id, userId, "删除");
-        deleteOwned(id);
-    }
-
-    @Override
-    public void deleteOwned(Long id) {
-        if (!removeById(id)) {
-            throw new BusinessException(ErrorCode.SKILL_DELETE_FAILED);
+        for (SkillRequest dto : incoming) {
+            dto = new SkillRequest(dto.id(), dto.name().trim(), StringUtils.hasText(dto.description()) ? dto.description().trim() : null);
+            if (dto.id() == null) {
+                Skill item = new Skill();
+                item.setUserId(userId);
+                item.setName(dto.name());
+                item.setDescription(dto.description());
+                sectionValidator.requireOne(skillMapper.insert(item));
+                Objects.requireNonNull(item.getId(), "新增记录编号未回填");
+            } else {
+                sectionValidator.requireOne(skillMapper.replaceOwned(userId, dto, LocalDateTime.now(clock)));
+            }
         }
-        log.info("删除技能成功: id={}", id);
-    }
-
-    @Override
-    public SkillResponse toResponse(Skill skill) {
-        if (skill == null) {
-            return null;
-        }
-        return new SkillResponse(skill.getId(), skill.getName(), skill.getDescription());
-    }
-
-    /**
-     * 写入名称和说明。名称去掉首尾空白；说明为空白时保存 null。
-     *
-     * @param skill 待写入的技能
-     * @param skillRequest 已通过校验的请求
-     */
-    private void applyFields(Skill skill, SkillRequest skillRequest) {
-        skill.setName(skillRequest.name().trim());
-        String description = skillRequest.description();
-        skill.setDescription(StringUtils.hasText(description) ? description.trim() : null);
-    }
-
-    private void validate(SkillRequest skillRequest, Class<?> group) {
-        Set<ConstraintViolation<SkillRequest>> violations = validator.validate(skillRequest, group);
-        if (!violations.isEmpty()) {
-            String detail = violations.stream()
-                    .map(v -> v.getPropertyPath() + ": " + v.getMessage())
-                    .collect(Collectors.joining("; "));
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, detail);
-        }
-    }
-
-    private Skill requireSkill(Long id) {
-        Skill skill = baseMapper.selectById(id);
-        if (skill == null) {
-            throw new BusinessException(ErrorCode.SKILL_NOT_FOUND);
-        }
-        return skill;
-    }
-
-    private Skill requireSkillAndCheckOwnership(Long id, Long userId, String action) {
-        Skill skill = requireSkill(id);
-        if (!skill.getUserId().equals(userId)) {
-            throw new BusinessException(ErrorCode.NO_PERMISSION,
-                    ErrorCode.NO_PERMISSION.getMessage() + action + "他人技能");
-        }
-        return skill;
     }
 }

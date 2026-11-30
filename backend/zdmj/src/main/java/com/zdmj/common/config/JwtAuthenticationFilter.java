@@ -5,6 +5,7 @@ import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.common.exception.ProblemDetailHttpWriter;
 import com.zdmj.common.security.JwtSessionStore;
 import com.zdmj.common.security.JwtTokenService;
+import io.jsonwebtoken.Claims;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -41,9 +42,10 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             throws ServletException, IOException {
         String token = getTokenFromRequest(request);
 
-        if (StringUtils.hasText(token) && jwtTokenService.validateToken(token)) {
-            Long userId = jwtTokenService.getUserIdFromToken(token);
-            String username = jwtTokenService.getUsernameFromToken(token);
+        Claims claims = StringUtils.hasText(token) ? jwtTokenService.getClaimsFromToken(token) : null;
+        if (claims != null) {
+            Long userId = claims.get("userId", Long.class);
+            String username = claims.get("username", String.class);
 
             if (userId != null && userId > 0 && username != null) {
                 try {

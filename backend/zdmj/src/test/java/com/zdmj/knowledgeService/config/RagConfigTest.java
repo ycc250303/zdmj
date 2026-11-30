@@ -1,13 +1,13 @@
 package com.zdmj.knowledgeService.config;
 
-import static org.assertj.core.api.Assertions.assertThat;
-
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.context.properties.bind.validation.BindValidationException;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Configuration;
+import static org.assertj.core.api.Assertions.assertThat;
 
 class RagConfigTest {
     private final ApplicationContextRunner runner = new ApplicationContextRunner().withUserConfiguration(Properties.class);
@@ -40,6 +40,6 @@ class RagConfigTest {
     void 非法配置阻止启动(String property) {
         runner.withPropertyValues("spring.ai.rag.search." + property)
                 .run(context -> assertThat(context.getStartupFailure())
-                        .hasRootCauseInstanceOf(org.springframework.boot.context.properties.bind.validation.BindValidationException.class));
+                        .hasRootCauseInstanceOf(BindValidationException.class));
     }
 }

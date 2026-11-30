@@ -1,22 +1,28 @@
 package com.zdmj.integration.ai;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.awaitility.Awaitility.await;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.times;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
-
+import com.jayway.jsonpath.JsonPath;
+import com.zdmj.aiService.api.ModelGateway;
+import com.zdmj.aiService.api.ModelRequest;
+import com.zdmj.aiService.enums.ModelCode;
+import com.zdmj.aiService.service.impl.ModelGatewayImpl;
+import com.zdmj.aiService.support.ModelClientFactory;
+import com.zdmj.common.context.CurrentActor;
+import com.zdmj.common.exception.BusinessException;
+import com.zdmj.common.exception.ErrorCode;
+import com.zdmj.testsupport.ApiClient;
+import com.zdmj.testsupport.DatabaseCleaner;
+import com.zdmj.testsupport.IntegrationTestBase;
+import com.zdmj.testsupport.TestJwt;
+import com.zdmj.testsupport.TestUsers;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
-
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentMatchers;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
@@ -29,26 +35,18 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.client.ResourceAccessException;
-
-import com.jayway.jsonpath.JsonPath;
-import com.zdmj.aiService.api.ModelGateway;
-import com.zdmj.aiService.api.ModelRequest;
-import com.zdmj.aiService.support.ModelClientFactory;
-import com.zdmj.aiService.enums.ModelCode;
-import com.zdmj.aiService.service.impl.ModelGatewayImpl;
-import com.zdmj.common.context.CurrentActor;
-import com.zdmj.common.exception.BusinessException;
-import com.zdmj.common.exception.ErrorCode;
-import com.zdmj.testsupport.ApiClient;
-import com.zdmj.testsupport.DatabaseCleaner;
-import com.zdmj.testsupport.IntegrationTestBase;
-import com.zdmj.testsupport.TestJwt;
-import com.zdmj.testsupport.TestUsers;
-
 import reactor.core.publisher.Flux;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /** 模型配置接口使用真实持久化、解密和按次读取配置，供应商客户端由确定性替身提供。 */
 @AutoConfigureMockMvc
@@ -113,7 +111,7 @@ class UserLlmConfigFlowIT extends IntegrationTestBase {
         String absent = ApiClient.requireOk(api.get(token, "/users/llm-config"));
         assertThat(JsonPath.<Boolean>read(absent, "$.data.configured")).isFalse();
         assertThat(JsonPath.<List<String>>read(absent, "$.data.models[*].code"))
-                .containsExactly(java.util.Arrays.stream(ModelCode.values()).map(ModelCode::code).toArray(String[]::new));
+                .containsExactly(Arrays.stream(ModelCode.values()).map(ModelCode::code).toArray(String[]::new));
 
         ChatModel original = modelReplying("原配置回复");
         ChatModel updated = modelReplying("更新配置回复");
@@ -126,9 +124,9 @@ class UserLlmConfigFlowIT extends IntegrationTestBase {
         assertThat(JsonPath.<String>read(saved, "$.data.apiKeyMasked")).isEqualTo("sk-****cret");
         assertThat(saved).doesNotContain("sk-original-secret", "apiKeyCiphertext");
         assertThat(JsonPath.<List<String>>read(saved, "$.data.models[*].displayName"))
-                .containsExactly(java.util.Arrays.stream(ModelCode.values()).map(ModelCode::displayName).toArray(String[]::new));
+                .containsExactly(Arrays.stream(ModelCode.values()).map(ModelCode::displayName).toArray(String[]::new));
         verify(clients).buildProbe(ModelCode.DEEPSEEK_FLASH, "sk-original-secret");
-        verify(probe).call(org.mockito.ArgumentMatchers.argThat(
+        verify(probe).call(ArgumentMatchers.argThat(
                 (Prompt prompt) -> "ping".equals(prompt.getUserMessage().getText())));
         assertThat(jdbcTemplate.queryForObject("SELECT api_key_ciphertext FROM user_llm_config WHERE user_id = ?",
                 String.class, actor.userId())).isNotBlank().isNotEqualTo("sk-original-secret");
@@ -186,14 +184,6 @@ class UserLlmConfigFlowIT extends IntegrationTestBase {
         ApiClient.assertProblem(api.put(token, "/users/llm-config", config("invalid", "secret")), 400, 2011);
         ApiClient.assertProblem(api.put(token, "/users/llm-config", config("deepseek-flash", " ")), 400, 1001);
         assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM user_llm_config", Integer.class)).isZero();
-    }
-
-    @Test
-    void 配置接口_移除独立目录与探测入口() throws Exception {
-        assertThat(api.get(token, "/users/llm-config/models").getResponse().getStatus()).isEqualTo(404);
-        assertThat(api.post(token, "/users/llm-config/test", config("deepseek-flash", "secret"))
-                .getResponse().getStatus()).isEqualTo(404);
-        org.mockito.Mockito.verifyNoInteractions(clients);
     }
 
     @Test

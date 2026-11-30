@@ -1,55 +1,135 @@
 package com.zdmj.resumeService.service.impl;
 
+import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.zdmj.common.context.CurrentActor;
-import com.zdmj.resumeService.dto.AwardRequest;
-import com.zdmj.resumeService.dto.AwardResponse;
-import com.zdmj.resumeService.entity.Award;
+import com.zdmj.common.exception.*;
+import com.zdmj.resumeService.dto.*;
+import com.zdmj.resumeService.entity.*;
 import com.zdmj.resumeService.mapper.AwardMapper;
-import com.zdmj.resumeService.mapper.AwardStructMapper;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
+import com.zdmj.resumeService.service.ResumeSectionValidator;
+import jakarta.validation.*;
+import java.time.*;
+import java.util.*;
+import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.Mock;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.*;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.test.util.ReflectionTestUtils;
-
-import java.time.LocalDate;
-import java.util.Objects;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doReturn;
-import static org.mockito.Mockito.spy;
-import static org.mockito.Mockito.verify;
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 class AwardServiceImplTest {
-
     private final CurrentActor actor = new CurrentActor(1L);
-
-    @Mock
-    private AwardMapper awardMapper;
-    @Mock
-    private AwardStructMapper awardStructMapper;
-
+    @Mock private AwardMapper awardMapper;
+    private ValidatorFactory factory;
     private AwardServiceImpl service;
 
     @BeforeEach
-    void setUp() {
-        service = spy(new AwardServiceImpl(awardStructMapper));
-        ReflectionTestUtils.setField(Objects.requireNonNull(service), "baseMapper", awardMapper);
+    void setup() {
+        factory = Validation.buildDefaultValidatorFactory();
+        service = new AwardServiceImpl(awardMapper,
+                Clock.fixed(Instant.parse("2024-01-01T00:00:00Z"), ZoneId.of("Asia/Shanghai")),
+                new ResumeSectionValidator(factory.getValidator()));
     }
+
+    @AfterEach
+    void close() { factory.close(); }
 
     @Test
-    void create_success_shouldSaveAward() {
-        AwardRequest dto = new AwardRequest(null, "数学建模省一等奖", LocalDate.of(2023, 11, 1), null);
-
-        doReturn(true).when(service).save(any(Award.class));
-
-        AwardResponse out = service.create(actor, dto);
-
-        assertEquals(1L, out.userId());
-        assertEquals("数学建模省一等奖", out.name());
-        verify(service).save(any(Award.class));
+    void awards_新增_填写归属与业务字段() {
+        doAnswer(call -> { Award item = call.getArgument(0); item.setId(10L); return 1; }).when(awardMapper).insert(any(Award.class));
+        Long id = null;
+        service.replaceAll(actor, List.of(new AwardRequest(id, "奖项", LocalDate.of(2020, 1, 1), null)));
+        var capture = ArgumentCaptor.forClass(Award.class);
+        verify(awardMapper).insert(capture.capture());
+        assertThat(capture.getValue().getUserId()).isEqualTo(1L);
+        assertThat(capture.getValue().getName()).isEqualTo("奖项");
     }
+
+
+    @Test
+    void awards_更新_按归属写入完整请求并使用应用时钟() {
+        Long id = 10L;
+        Award existing = new Award(); existing.setId(id); existing.setUserId(1L);
+        when(awardMapper.selectByUserId(1L)).thenReturn(List.of(existing));
+        when(awardMapper.replaceOwned(eq(1L), any(), any())).thenReturn(1);
+        service.replaceAll(actor, List.of(new AwardRequest(id, "奖项", LocalDate.of(2020, 1, 1), null)));
+        var capture = ArgumentCaptor.forClass(AwardRequest.class);
+        verify(awardMapper).replaceOwned(eq(1L), capture.capture(), eq(LocalDateTime.of(2024, 1, 1, 8, 0)));
+        assertThat(capture.getValue().id()).isEqualTo(10L);
+    }
+
+
+    @Test
+    void awards_不存在_拒绝且无写入() {
+        Long id = 10L;
+
+        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new AwardRequest(id, "奖项", LocalDate.of(2020, 1, 1), null))))
+                .isInstanceOfSatisfying(BusinessException.class, ex -> assertThat(ex.getCode()).isEqualTo(ErrorCode.AWARD_NOT_FOUND.getCode()));
+        verify(awardMapper, never()).replaceOwned(any(), any(), any());
+        verify(awardMapper, never()).insert(any(Award.class));
+        verify(awardMapper, never()).delete(any(Wrapper.class));
+    }
+
+
+    @Test
+    void awards_他人编号_拒绝且无写入() {
+        Long id = 10L;
+        Award foreign = new Award(); foreign.setUserId(2L); when(awardMapper.selectById(10L)).thenReturn(foreign);
+        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new AwardRequest(id, "奖项", LocalDate.of(2020, 1, 1), null))))
+                .isInstanceOfSatisfying(BusinessException.class, ex -> assertThat(ex.getCode()).isEqualTo(ErrorCode.NO_PERMISSION.getCode()));
+        verify(awardMapper, never()).replaceOwned(any(), any(), any());
+        verify(awardMapper, never()).insert(any(Award.class));
+        verify(awardMapper, never()).delete(any(Wrapper.class));
+    }
+
+
+    @Test
+    void awards_重复编号_在删除之前拒绝() {
+        Long id = 10L;
+        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new AwardRequest(id, "奖项", LocalDate.of(2020, 1, 1), null), new AwardRequest(id, "奖项", LocalDate.of(2020, 1, 1), null))))
+                .isInstanceOfSatisfying(BusinessException.class, ex -> assertThat(ex.getCode()).isEqualTo(ErrorCode.VALIDATION_ERROR.getCode()));
+        verify(awardMapper, never()).delete(any(Wrapper.class));
+    }
+
+
+    @Test
+    void awards_空集合_删除当前用户条目() {
+        Award existing = new Award(); existing.setId(10L); existing.setUserId(1L);
+        when(awardMapper.selectByUserId(1L)).thenReturn(List.of(existing));
+        when(awardMapper.delete(any(Wrapper.class))).thenReturn(1);
+        service.replaceAll(actor, List.of());
+        verify(awardMapper).delete(any(Wrapper.class));
+        verify(awardMapper, never()).replaceOwned(any(), any(), any());
+    }
+
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 2})
+    void awards_新增数量异常_暴露实现异常(int affected) {
+        Long id = null;
+        when(awardMapper.insert(any(Award.class))).thenReturn(affected);
+        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new AwardRequest(id, "奖项", LocalDate.of(2020, 1, 1), null)))).isInstanceOf(IllegalStateException.class);
+    }
+
+
+    @Test
+    void awards_更新数量异常_暴露实现异常() {
+        Long id = 10L;
+        Award existing = new Award(); existing.setId(id); existing.setUserId(1L);
+        when(awardMapper.selectByUserId(1L)).thenReturn(List.of(existing));
+        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new AwardRequest(id, "奖项", LocalDate.of(2020, 1, 1), null)))).isInstanceOf(IllegalStateException.class);
+    }
+
+
+    @Test
+    void awards_删除数量异常_暴露实现异常() {
+        Award existing = new Award(); existing.setId(10L); existing.setUserId(1L);
+        when(awardMapper.selectByUserId(1L)).thenReturn(List.of(existing));
+        assertThatThrownBy(() -> service.replaceAll(actor, List.of())).isInstanceOf(IllegalStateException.class);
+    }
+
 }
