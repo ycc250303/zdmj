@@ -180,7 +180,7 @@
 | 字段名称         | 字段类型         | 字段含义     | 约束                          | 枚举/JSON字段含义                                                                              |
 | ---------------- | ---------------- | ------------ | ----------------------------- | ---------------------------------------------------------------------------------------------- |
 | `id`           | `BIGSERIAL`    | 公司ID       | `PK`                        | -                                                                                              |
-| `name`         | `VARCHAR(255)` | 公司名称     | `NOT NULL`                  | -                                                                                              |
+| `name`         | `VARCHAR(255)` | 公司名称     | `NOT NULL`，`UNIQUE (name)` | -                                                                                              |
 | `industries`   | `JSONB`        | 公司行业列表 | `DEFAULT '[]'::jsonb`       | 示例：`["计算机软件","IT服务"]`                                                              |
 | `size`         | `SMALLINT`     | 公司规模     | 可空                          | `1=20人以下, 2=20-99人, 3=100-299人, 4=300-499人, 5=500-999人, 6=1000-9999人, 7=10000人以上` |
 | `type`         | `SMALLINT`     | 融资阶段     | 可空                          | `1=A轮, 2=B轮, 3=C轮, 4=D轮及以上, 5=不需要融资, 6=天使轮, 7=已上市, 8=未融资`               |
@@ -188,7 +188,9 @@
 | `created_at`   | `TIMESTAMP`    | 创建时间     | `DEFAULT CURRENT_TIMESTAMP` | -                                                                                              |
 | `updated_at`   | `TIMESTAMP`    | 更新时间     | `DEFAULT CURRENT_TIMESTAMP` | -                                                                                              |
 
-**索引**：`idx_companies_name`、`idx_companies_name_trgm` — `GIN (name gin_trgm_ops)`；`idx_jobs_company_name_trgm` — `GIN (company_name gin_trgm_ops)`（jobs 冗余字段）；`idx_companies_size`、`idx_companies_type`、`idx_companies_industries`。
+**索引**：`uk_companies_name`（唯一约束，替代普通名称索引）、`idx_companies_name_trgm` — `GIN (name gin_trgm_ops)`；`idx_jobs_company_name_trgm` — `GIN (company_name gin_trgm_ops)`（jobs 冗余字段）；`idx_companies_size`、`idx_companies_type`、`idx_companies_industries`。
+
+公司名称按数据库原值判等；岗位创建或修改引用同名公司时复用已有记录，保留已有公司资料。
 
 ### 3.3 表 `job_student_matches`
 

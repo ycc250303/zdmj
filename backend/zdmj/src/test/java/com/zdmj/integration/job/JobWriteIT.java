@@ -21,6 +21,12 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import com.zdmj.testsupport.TestContainers;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.mybatis.spring.SqlSessionTemplate;
 import org.junit.jupiter.api.Test;
@@ -62,6 +68,127 @@ class JobWriteIT extends IntegrationTestBase {
         this.users = users;
         this.jwt = jwt;
         this.jdbc = jdbc;
+    }
+
+    /** 两个请求都查无公司后再同时插入，覆盖创建和修改的同名竞争。 */
+    @ParameterizedTest
+    @ValueSource(strings = {"create", "update"})
+    void 并发关联同名新公司_只创建一家公司且后续请求继续复用(String operation) throws Exception {
+        String token = jwt.authorize(users.createPair().userA());
+        Long firstJob = operation.equals("update")
+                ? ApiClient.dataId(api.post(token, "/jobs", request(null, "原岗位一"))) : null;
+        Long secondJob = operation.equals("update")
+                ? ApiClient.dataId(api.post(token, "/jobs", request(null, "原岗位二"))) : null;
+        var ready = new CountDownLatch(2);
+        var inserted = new AtomicInteger();
+        var reused = new AtomicInteger();
+        doAnswer(call -> {
+            ready.countDown();
+            assertThat(ready.await(20, TimeUnit.SECONDS)).isTrue();
+            int count = sessions.getMapper(CompanyMapper.class).insertIfAbsent(call.getArgument(0));
+            if (count == 1) inserted.incrementAndGet();
+            if (count == 0) reused.incrementAndGet();
+            return count;
+        }).when(companies).insertIfAbsent(any(Company.class));
+        var executor = Executors.newFixedThreadPool(2);
+        try {
+            var first = executor.submit(() -> writeCompanyJob(token, firstJob, 2));
+            var second = executor.submit(() -> writeCompanyJob(token, secondJob, 7));
+            String firstBody = ApiClient.requireOk(first.get(20, TimeUnit.SECONDS));
+            String secondBody = ApiClient.requireOk(second.get(20, TimeUnit.SECONDS));
+            Number companyId = JsonPath.read(firstBody, "$.data.companyId");
+            assertThat(JsonPath.<Number>read(secondBody, "$.data.companyId").longValue())
+                    .isEqualTo(companyId.longValue());
+            assertThat(inserted.get()).isEqualTo(1);
+            assertThat(reused.get()).isEqualTo(1);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM companies WHERE name='并发公司'", Integer.class))
+                    .isEqualTo(1);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM jobs WHERE company_id=?", Integer.class, companyId))
+                    .isEqualTo(2);
+            var before = jdbc.queryForList("SELECT * FROM companies WHERE id=?", companyId);
+            ApiClient.requireOk(writeCompanyJob(token, null, 3));
+            assertThat(jdbc.queryForList("SELECT * FROM companies WHERE id=?", companyId)).isEqualTo(before);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM jobs WHERE company_id=?", Integer.class, companyId))
+                    .isEqualTo(3);
+            assertThat(jdbc.queryForObject("SELECT created_at IS NOT NULL AND updated_at IS NOT NULL FROM companies WHERE id=?",
+                    Boolean.class, companyId)).isTrue();
+        } finally {
+            executor.shutdownNow();
+            assertThat(executor.awaitTermination(20, TimeUnit.SECONDS)).isTrue();
+        }
+    }
+
+    /** 首个公司插入仍未提交时启动第二个请求，首个事务回滚后由第二个请求创建公司。 */
+    @Test
+    void 并发创建公司_先插入事务回滚_另一请求仍可成功() throws Exception {
+        String token = jwt.authorize(users.createPair().userA());
+        var firstCompanyCreated = new CountDownLatch(1);
+        var secondCompanyAttempted = new CountDownLatch(1);
+        var companyAttempts = new AtomicInteger();
+        var firstJob = new AtomicBoolean(true);
+        doAnswer(call -> {
+            if (companyAttempts.incrementAndGet() == 2) secondCompanyAttempted.countDown();
+            return sessions.getMapper(CompanyMapper.class).insertIfAbsent(call.getArgument(0));
+        }).when(companies).insertIfAbsent(any(Company.class));
+        doAnswer(call -> {
+            if (firstJob.compareAndSet(true, false)) {
+                firstCompanyCreated.countDown();
+                assertThat(secondCompanyAttempted.await(20, TimeUnit.SECONDS)).isTrue();
+                throw new IllegalStateException("模拟岗位写入失败并回滚公司");
+            }
+            return sessions.getMapper(JobMapper.class).insert((Job) call.getArgument(0));
+        }).when(jobs).insert(any(Job.class));
+        var executor = Executors.newFixedThreadPool(2);
+        try {
+            var first = executor.submit(() -> writeCompanyJob(token, null, 2));
+            assertThat(firstCompanyCreated.await(20, TimeUnit.SECONDS)).isTrue();
+            var second = executor.submit(() -> writeCompanyJob(token, null, 7));
+            ApiClient.assertProblem(first.get(20, TimeUnit.SECONDS), 500, 1008);
+            String body = ApiClient.requireOk(second.get(20, TimeUnit.SECONDS));
+            Number companyId = JsonPath.read(body, "$.data.companyId");
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM companies", Integer.class)).isEqualTo(1);
+            assertThat(jdbc.queryForObject("SELECT size FROM companies WHERE id=?", Integer.class, companyId))
+                    .isEqualTo(7);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM jobs WHERE company_id=?", Integer.class, companyId))
+                    .isEqualTo(1);
+        } finally {
+            executor.shutdownNow();
+            assertThat(executor.awaitTermination(20, TimeUnit.SECONDS)).isTrue();
+        }
+    }
+
+    /** 在独立临时表上验证迁移成功和重复数据拒绝，不修改测试公共表结构。 */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void 公司名称唯一迁移_合法数据成功_同名数据立即失败(boolean duplicate) throws Exception {
+        var postgres = TestContainers.POSTGRES;
+        String migration = Files.readString(Path.of(System.getProperty("zdmj.repo.root"))
+                .resolve("sql/migrations/20261130_unique_company_name.sql"));
+        try (var connection = DriverManager.getConnection(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
+                var statement = connection.createStatement()) {
+            statement.execute("SET search_path TO pg_temp");
+            statement.execute("CREATE TEMP TABLE companies (id BIGINT, name VARCHAR(255) NOT NULL)");
+            statement.execute("CREATE INDEX idx_companies_name ON companies(name)");
+            statement.execute("INSERT INTO companies VALUES (1, '公司甲'), (2, '" + (duplicate ? "公司甲" : "公司乙") + "')");
+            if (duplicate) {
+                SQLException error = assertThrows(SQLException.class, () -> statement.execute(migration));
+                assertThat(error.getSQLState()).isEqualTo("23505");
+                statement.execute("ROLLBACK");
+            } else {
+                statement.execute(migration);
+                SQLException error = assertThrows(SQLException.class,
+                        () -> statement.execute("INSERT INTO companies VALUES (3, '公司甲')"));
+                assertThat(error.getSQLState()).isEqualTo("23505");
+            }
+            try (var result = statement.executeQuery("SELECT count(*) FROM companies")) {
+                assertThat(result.next()).isTrue();
+                assertThat(result.getInt(1)).isEqualTo(2);
+            }
+            try (var result = statement.executeQuery("SELECT to_regclass('idx_companies_name') IS NULL")) {
+                assertThat(result.next()).isTrue();
+                assertThat(result.getBoolean(1)).isEqualTo(!duplicate);
+            }
+        }
     }
 
     @ParameterizedTest
@@ -203,10 +330,10 @@ class JobWriteIT extends IntegrationTestBase {
         } else {
             doAnswer(call -> {
                 Company row = call.getArgument(0);
-                sessions.getMapper(CompanyMapper.class).insert(row);
+                sessions.getMapper(CompanyMapper.class).insertIfAbsent(row);
                 if (!invalidCount) row.setId(null);
                 return invalidCount ? 2 : 1;
-            }).when(companies).insert(any(Company.class));
+            }).when(companies).insertIfAbsent(any(Company.class));
         }
 
         ApiClient.assertProblem(api.post(token, "/jobs", request(null, "新岗位")), 500, 1008);
@@ -279,6 +406,14 @@ class JobWriteIT extends IntegrationTestBase {
                 default -> throw new IllegalArgumentException(operation);
             }
         }));
+    }
+
+    /** 通过实际岗位接口写入同名公司及不同规模，验证复用时不会覆盖已有资料。 */
+    private MvcResult writeCompanyJob(String token, Long id, int size) throws Exception {
+        String body = request(id, "并发岗位").replace("岗位测试公司", "并发公司")
+                .replace("\"description\":", "\"companySize\":" + size
+                        + ",\"companyIndustries\":[\"软件\"],\"description\":");
+        return id == null ? api.post(token, "/jobs", body) : api.put(token, "/jobs", body);
     }
 
     private MvcResult write(String token, long job, String operation) throws Exception {

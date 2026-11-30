@@ -232,7 +232,7 @@ class JobServiceImplTest {
             Company c = invocation.getArgument(0);
             c.setId(900L);
             return 1;
-        }).when(companyMapper).insert(any(Company.class));
+        }).when(companyMapper).insertIfAbsent(any(Company.class));
         doAnswer(call -> {
             Job job = call.getArgument(0);
             job.setId(1L);
@@ -242,7 +242,7 @@ class JobServiceImplTest {
         JobResponse created = jobService.create(dto);
 
         assertEquals(900L, created.companyId());
-        verify(companyMapper).insert(any(Company.class));
+        verify(companyMapper).insertIfAbsent(any(Company.class));
         verify(jobMapper).insert(any(Job.class));
     }
 
@@ -254,12 +254,40 @@ class JobServiceImplTest {
         doReturn(null).when(companyMapper).selectOne(any());
         doAnswer(invocation -> {
             throw new RuntimeException("insert fail");
-        }).when(companyMapper).insert(any(Company.class));
+        }).when(companyMapper).insertIfAbsent(any(Company.class));
 
         RuntimeException ex = assertThrows(RuntimeException.class, () -> jobService.create(dto));
 
         assertEquals("insert fail", ex.getMessage());
-        verify(companyMapper).insert(any(Company.class));
+        verify(companyMapper).insertIfAbsent(any(Company.class));
+        verify(jobMapper, never()).insert(any(Job.class));
+    }
+
+    @Test
+    void create_同名公司并发冲突_复用已提交公司() {
+        JobRequest dto = new JobRequest(null, "Backend", "NEW", null, null, null, null, null, null, null, null,
+                null, null, null);
+        Company existing = new Company();
+        existing.setId(88L);
+        doReturn(null, existing).when(companyMapper).selectOne(any());
+        doReturn(0).when(companyMapper).insertIfAbsent(any(Company.class));
+        doAnswer(call -> {
+            ((Job) call.getArgument(0)).setId(1L);
+            return 1;
+        }).when(jobMapper).insert(any(Job.class));
+
+        assertEquals(88L, jobService.create(dto).companyId());
+        verify(companyMapper).insertIfAbsent(any(Company.class));
+    }
+
+    @Test
+    void create_同名冲突后公司不存在_立即终止() {
+        JobRequest dto = new JobRequest(null, "Backend", "NEW", null, null, null, null, null, null, null, null,
+                null, null, null);
+        doReturn(null).when(companyMapper).selectOne(any());
+        doReturn(0).when(companyMapper).insertIfAbsent(any(Company.class));
+
+        assertThrows(IllegalStateException.class, () -> jobService.create(dto));
         verify(jobMapper, never()).insert(any(Job.class));
     }
 

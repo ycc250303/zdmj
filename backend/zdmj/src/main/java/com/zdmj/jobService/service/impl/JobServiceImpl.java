@@ -273,27 +273,40 @@ public class JobServiceImpl implements JobService, JobReader {
     }
 
     /**
-     * 
-     * 
-     * @param dto 岗位请求
-     * @return 公司
+     * 按名称复用公司；未命中时原子插入，并发冲突后读取已提交的同名公司。
+     *
+     * @param dto 岗位请求，其中公司名称作为唯一键
+     * @return 已有或新建的公司，不覆盖已有公司资料
+     * @throws IllegalStateException 插入结果异常或无法读取冲突公司时抛出
      */
     private Company resolveCompanyByName(JobRequest dto) {
+        // 1. 按唯一名称查找已有公司
         Company company = companyMapper.selectOne(
                 new LambdaQueryWrapper<Company>().eq(Company::getName, dto.companyName()));
         if (company != null) {
             return company;
         }
+        // 2. 原子插入新公司，同名冲突时保留已有记录
         Company created = new Company();
         created.setName(dto.companyName());
         created.setSize(Objects.requireNonNullElse(dto.companySize(), 1));
         created.setType(dto.companyFundingType());
         created.setIndustries(dto.companyIndustries() == null ? new ArrayList<>() : dto.companyIndustries());
         created.setIntroduction(dto.companyIntroduction());
-        if (companyMapper.insert(created) != 1 || created.getId() == null) {
-            throw new IllegalStateException("新增公司必须写入一条记录并回填编号");
+        int inserted = companyMapper.insertIfAbsent(created);
+        if (inserted == 1 && created.getId() != null) {
+            return created;
         }
-        return created;
+        if (inserted != 0) {
+            throw new IllegalStateException("新增公司必须写入一条记录并回填编号，或命中同名冲突");
+        }
+        // 3. READ COMMITTED 下以新语句读取并发事务已提交的公司
+        Company existing = companyMapper.selectOne(
+                new LambdaQueryWrapper<Company>().eq(Company::getName, dto.companyName()));
+        if (existing == null) {
+            throw new IllegalStateException("同名冲突后必须能够读取已有公司");
+        }
+        return existing;
     }
 
     private void patchJobFromDto(JobRequest dto, Job job) {

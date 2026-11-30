@@ -299,7 +299,7 @@ CREATE INDEX IF NOT EXISTS idx_jobs_job_name_trgm ON jobs USING GIN (job_name gi
 CREATE TABLE IF NOT EXISTS companies (
     id BIGSERIAL PRIMARY KEY,
     -- 公司ID
-    name VARCHAR(255) NOT NULL,
+    name VARCHAR(255) NOT NULL CONSTRAINT uk_companies_name UNIQUE,
     -- 公司名称
     industries JSONB DEFAULT '[]'::jsonb,
     -- 公司行业
@@ -317,7 +317,6 @@ CREATE TABLE IF NOT EXISTS companies (
     -- 创建时间
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP -- 更新时间
 );
-CREATE INDEX IF NOT EXISTS idx_companies_name ON companies(name);
 -- 公司名称模糊搜索（jobs 冗余字段 + companies 主表）
 CREATE INDEX IF NOT EXISTS idx_jobs_company_name_trgm ON jobs USING GIN (company_name gin_trgm_ops);
 CREATE INDEX IF NOT EXISTS idx_companies_name_trgm ON companies USING GIN (name gin_trgm_ops);
