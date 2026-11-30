@@ -20,6 +20,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.DirtiesContext;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -32,25 +33,46 @@ class RequestTraceHttpIT extends IntegrationTestBase {
 
     @Autowired private TestRestTemplate http;
 
+    @Autowired private JdbcTemplate jdbcTemplate;
+
     @Autowired
     RequestTraceHttpIT(DatabaseCleaner cleaner) {
         super(cleaner);
     }
 
+    /** 准备可查询岗位，验证实际列表 SQL 与请求日志使用服务端生成的同一追踪编号。 */
     @Test
     void 岗位查询_响应编号贯穿实际SQL和请求日志_忽略客户端编号(CapturedOutput output) {
+        // 1. 准备公司和岗位，确保分页统计后继续执行列表查询
+        Long companyId = jdbcTemplate.queryForObject(
+                "INSERT INTO companies (name) VALUES (?) RETURNING id", Long.class, "追踪测试公司");
+        Long jobId = jdbcTemplate.queryForObject("""
+                INSERT INTO jobs (job_name, company_id, company_name, description, location,
+                    salary_min, salary_max, salary_type, link)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
+                """, Long.class, "追踪测试岗位", companyId, "追踪测试公司", "验证请求与 SQL 日志关联",
+                "上海", 10000, 20000, 2, "https://example.com/jobs/trace");
+
+        // 2. 通过真实 HTTP 请求传入客户端编号
         var headers = new HttpHeaders();
         headers.set("X-Trace-Id", "client-supplied-trace");
         ResponseEntity<String> response = http.exchange("/api/zdmj/jobs?page=1&limit=2",
                 HttpMethod.GET, new HttpEntity<>(headers), String.class);
 
+        // 3. 验证响应成功且返回本次准备的岗位
         assertThat(response.getStatusCode().value()).isEqualTo(200);
         assertThat(JsonPath.<Integer>read(response.getBody(), "$.code")).isZero();
+        assertThat(JsonPath.<Integer>read(response.getBody(), "$.data.total")).isEqualTo(1);
+        assertThat(JsonPath.<Number>read(response.getBody(), "$.data.list[0].id").longValue()).isEqualTo(jobId);
+        assertThat(JsonPath.<String>read(response.getBody(), "$.data.list[0].jobName")).isEqualTo("追踪测试岗位");
+
+        // 4. 验证列表 SQL 和请求日志携带同一服务端编号
         String traceId = requireTraceId(response);
         List<String> logs = output.getAll().lines()
                 .filter(line -> line.contains("[traceId=" + traceId + "]")).toList();
         assertThat(logs).anyMatch(line -> line.contains("HTTP 请求开始 method=GET path=/api/zdmj/jobs"));
-        assertThat(logs).anyMatch(line -> line.contains("Preparing:") && line.contains("jobs"));
+        assertThat(logs).anyMatch(line -> line.contains("Preparing:") && line.contains("SELECT j.id")
+                && line.contains("jobs"));
         assertThat(logs).anyMatch(line -> line.contains("HTTP 请求结束") && line.contains("status=200"));
         assertThat(logs).noneMatch(line -> line.contains("client-supplied-trace"));
     }
