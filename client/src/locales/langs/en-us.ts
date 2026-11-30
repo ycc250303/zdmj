@@ -811,6 +811,7 @@ const local: App.I18n.Schema = {
       updateSuccess: 'Updated successfully',
       createFailed: 'Create failed',
       updateFailed: 'Update failed',
+      infoExpired: 'Job information is no longer available',
       loadFailed: 'Load failed',
       formValidation: {
         jobNameRequired: 'Please enter job title',

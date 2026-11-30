@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { type JobApi, fetchCreateJob, fetchGetJobDetail, fetchUpdateJob } from '@/service/api/job';
+import { parseApiErrorBody } from '@/service/request/api-error';
 import { $t } from '@/locales';
 
 defineOptions({ name: 'JobEdit' });
@@ -13,6 +14,7 @@ const editId = computed(() => (route.query.id ? Number(route.query.id) : null));
 const isEdit = computed(() => Boolean(editId.value));
 
 const loading = ref(false);
+const jobUnavailable = ref(false);
 const submitting = ref(false);
 
 // 表单数据
@@ -104,6 +106,8 @@ async function loadJobDetail() {
 
       keywordsInput.value = (formData.keywords || []).join('\n');
       industriesInput.value = (formData.companyIndustries || []).join('\n');
+    } else if (error && parseApiErrorBody(error.response?.data).code === '10001') {
+      jobUnavailable.value = true;
     } else {
       window.$message?.error($t('page.jobs.loadFailed'));
       router.back();
@@ -117,6 +121,7 @@ async function loadJobDetail() {
 }
 
 async function handleSubmit() {
+  if (loading.value || jobUnavailable.value || submitting.value) return;
   try {
     await formRef.value?.validate();
 
@@ -141,9 +146,15 @@ async function handleSubmit() {
     const { data, error } = isEdit.value
       ? await fetchUpdateJob(formData as JobApi.JobUpdate)
       : await fetchCreateJob(formData);
+    const errorCode = parseApiErrorBody(error?.response?.data).code;
 
     if (!error && data) {
       window.$message?.success(isEdit.value ? $t('page.jobs.updateSuccess') : $t('page.jobs.createSuccess'));
+      router.push({ name: 'jobs' });
+    } else if (errorCode === '10001') {
+      jobUnavailable.value = true;
+    } else if (errorCode === '10002') {
+      // 数据库已提交，返回列表查询实际结果，避免再次提交创建请求。
       router.push({ name: 'jobs' });
     } else {
       window.$message?.error(isEdit.value ? $t('page.jobs.updateFailed') : $t('page.jobs.createFailed'));
@@ -177,8 +188,10 @@ onMounted(() => {
         <h1 class="text-2xl text-slate-800 font-bold">{{ isEdit ? $t('page.jobs.edit') : $t('page.jobs.create') }}</h1>
       </div>
 
+      <NEmpty v-if="jobUnavailable" :description="$t('page.jobs.infoExpired')" class="py-12" />
+
       <!-- 表单 -->
-      <div class="max-w-4xl">
+      <div v-else class="max-w-4xl">
         <NForm ref="formRef" :model="formData" :rules="formRules" label-placement="left" label-width="120px">
           <NCard :title="$t('page.jobs.basicInfo')" class="mb-4 rounded-xl">
             <NFormItem :label="$t('page.jobs.jobName')" path="jobName">

@@ -1,7 +1,6 @@
 package com.zdmj.jobService.controller;
 
 import org.springframework.beans.PropertyAccessException;
-import org.springframework.core.ResolvableType;
 import org.springframework.validation.BindingResult;
 import org.springframework.validation.DefaultBindingErrorProcessor;
 import org.springframework.validation.annotation.Validated;
@@ -9,6 +8,7 @@ import org.springframework.web.bind.WebDataBinder;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.InitBinder;
+import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -49,11 +49,8 @@ public class JobController {
      *
      * @param binder 当前请求的数据绑定器
      */
-    @InitBinder
+    @InitBinder("jobPageQuery")
     public void initJobPageQueryBinder(WebDataBinder binder) {
-        if (!isJobPageQuery(binder)) {
-            return;
-        }
         binder.setDisallowedFields("resolvedSalaryType", "fullTimeEmployment");
         binder.registerCustomEditor(Integer.class, "page", JobPageQueryDTO.integerEditor("page"));
         binder.registerCustomEditor(Integer.class, "limit", JobPageQueryDTO.integerEditor("limit"));
@@ -76,20 +73,6 @@ public class JobController {
     }
 
     /**
-     * 按已创建对象或声明类型判断当前绑定是否为岗位列表查询。
-     *
-     * @param binder 当前请求的数据绑定器
-     * @return 当前绑定目标是岗位列表查询条件
-     */
-    private static boolean isJobPageQuery(WebDataBinder binder) {
-        if (binder.getTarget() instanceof JobPageQueryDTO) {
-            return true;
-        }
-        ResolvableType targetType = binder.getTargetType();
-        return targetType != null && targetType.resolve() == JobPageQueryDTO.class;
-    }
-
-    /**
      * 查询岗位详情
      * 
      * @param id 岗位ID
@@ -109,7 +92,7 @@ public class JobController {
      * }</pre>
      */
     @GetMapping
-    public Result<PageDTO<JobListItemResponse>> getPage(JobPageQueryDTO query) {
+    public Result<PageDTO<JobListItemResponse>> getPage(@ModelAttribute("jobPageQuery") JobPageQueryDTO query) {
         return Result.success("查询岗位列表成功", jobService.getPage(query));
     }
 

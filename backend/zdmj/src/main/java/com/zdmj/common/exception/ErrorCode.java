@@ -117,6 +117,7 @@ public enum ErrorCode {
 
     // ========== 岗位 jobService 100xx ==========
     JOB_NOT_FOUND(10001, "岗位不存在", HttpStatus.NOT_FOUND),
+    JOB_CACHE_INVALIDATION_FAILED(10002, "岗位数据已提交，但缓存刷新失败，请稍后重新查询", HttpStatus.SERVICE_UNAVAILABLE),
     // ========== 人岗匹配 matchService 110xx ==========
     MATCH_GENERATION_FAILED(11001, "生成人岗匹配分析失败，请稍后重试", HttpStatus.BAD_REQUEST),
     MATCH_GENERATION_CONFLICT(11003, "匹配结果或分析输入已更新，请重新分析", HttpStatus.CONFLICT),

@@ -41,7 +41,8 @@ class ProblemDetailsContractTest {
             "CONVERSATION_CONFIG_LOCKED,409,9006", "CONVERSATION_GENERATING,409,9007",
             "KNOWLEDGE_DOCUMENT_STATE_CONFLICT,409,8016", "USER_LLM_NOT_CONFIGURED,428,2010",
             "AUTH_STORE_UNAVAILABLE,503,1012", "FILE_STORAGE_UNAVAILABLE,503,1013",
-            "CAPTCHA_STORE_UNAVAILABLE,503,2015", "CAPTCHA_MAIL_UNAVAILABLE,503,2016"
+            "CAPTCHA_STORE_UNAVAILABLE,503,2015", "CAPTCHA_MAIL_UNAVAILABLE,503,2016",
+            "JOB_CACHE_INVALIDATION_FAILED,503,10002"
     })
     void 关键业务拒绝与运维故障_保留明确HTTP映射(ErrorCode error, int httpStatus, int code) throws Exception {
         String path = BASE + "/business/" + error.name();

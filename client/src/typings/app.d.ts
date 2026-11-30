@@ -1034,6 +1034,7 @@ declare namespace App {
           updateSuccess: string;
           createFailed: string;
           updateFailed: string;
+          infoExpired: string;
           loadFailed: string;
           formValidation: {
             jobNameRequired: string;

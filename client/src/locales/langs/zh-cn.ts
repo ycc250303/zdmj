@@ -731,6 +731,7 @@ const local: App.I18n.Schema = {
       updateSuccess: '更新成功',
       createFailed: '创建失败',
       updateFailed: '更新失败',
+      infoExpired: '岗位信息已失效',
       loadFailed: '加载失败',
       formValidation: {
         jobNameRequired: '请输入岗位名称',

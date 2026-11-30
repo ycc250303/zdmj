@@ -24,6 +24,7 @@ const jobId = computed(() => {
 });
 
 const jobDetail = ref<JobApi.JobListItem | null>(null);
+const jobUnavailable = ref(false);
 const matchResult = ref<MatchApi.JobStudentMatch | null>(null);
 const loading = ref(false);
 const generatingMatch = ref(false);
@@ -89,10 +90,12 @@ async function loadJobDetail() {
     const { data, error } = await fetchGetJobDetail(jobId.value);
     if (!error && data) {
       jobDetail.value = data;
-      // 加载人岗匹配结果
-      loadMatchResult();
-      // 加载职业发展报告（不存在则为 null，不弹错）
-      loadCareerReport();
+      jobUnavailable.value = false;
+      await Promise.all([loadMatchResult(), loadCareerReport()]);
+    } else if (error && parseApiErrorBody(error.response?.data).code === '10001') {
+      jobDetail.value = null;
+      jobUnavailable.value = true;
+      await Promise.all([loadMatchResult(), loadCareerReport()]);
     } else {
       window.$message?.error($t('page.jobs.loadFailed'));
       router.back();
@@ -136,7 +139,7 @@ async function loadCareerReport() {
 }
 
 async function handleGenerateMatch() {
-  if (!jobId.value || generatingMatch.value) return;
+  if (!jobId.value || !jobDetail.value || generatingMatch.value) return;
   generatingMatch.value = true;
   window.$message?.info($t('page.jobs.matchAnalyzing') as string, { duration: 5000 });
   try {
@@ -222,7 +225,7 @@ function openCareerReportDrawer() {
 }
 
 async function handleGenerateCareerReport() {
-  if (!jobId.value) return;
+  if (!jobId.value || !jobDetail.value || generatingCareerReport.value) return;
   generatingCareerReport.value = true;
   window.$message?.info($t('page.jobs.careerReport.generating') as string, { duration: 6000 });
   try {
@@ -569,20 +572,30 @@ onMounted(() => {
           <h1 class="text-2xl text-slate-800 font-bold dark:text-gray-200">{{ $t('page.jobs.viewDetail') }}</h1>
         </div>
         <div class="flex gap-3">
-          <NButton :loading="generatingMatch" :disabled="generatingMatch" @click="handleGenerateMatch">
+          <NButton :loading="generatingMatch" :disabled="generatingMatch || !jobDetail" @click="handleGenerateMatch">
             <template #icon><span>🎯</span></template>
             {{ matchResult ? $t('page.jobs.reanalyzeMatch') : $t('page.jobs.analyzeMatch') }}
           </NButton>
-          <NButton type="info" ghost :loading="loadingCareerReport" @click="openCareerReportDrawer">
+          <NButton
+            type="info"
+            ghost
+            :loading="loadingCareerReport"
+            :disabled="loading || (jobUnavailable && !careerReport)"
+            @click="openCareerReportDrawer"
+          >
             <template #icon><span>📑</span></template>
             {{ careerReport ? $t('page.jobs.careerReport.view') : $t('page.jobs.careerReport.entry') }}
           </NButton>
-          <NButton type="primary" @click="handleEdit">
+          <NButton type="primary" :disabled="!jobDetail" @click="handleEdit">
             <template #icon><span>✏️</span></template>
             {{ $t('page.jobs.edit') }}
           </NButton>
         </div>
       </div>
+
+      <NAlert v-if="jobUnavailable" type="warning" class="mb-6" :show-icon="true">
+        {{ $t('page.jobs.infoExpired') }}
+      </NAlert>
 
       <!-- 人岗匹配评分卡 -->
       <div v-if="matchResult" class="mb-6">
@@ -696,7 +709,13 @@ onMounted(() => {
             </template>
           </div>
           <div class="flex gap-2">
-            <NButton size="small" type="primary" :loading="generatingCareerReport" @click="handleGenerateCareerReport">
+            <NButton
+              size="small"
+              type="primary"
+              :loading="generatingCareerReport"
+              :disabled="!jobDetail || generatingCareerReport"
+              @click="handleGenerateCareerReport"
+            >
               <template #icon>
                 <span>{{ careerReport ? '🔄' : '✨' }}</span>
               </template>
