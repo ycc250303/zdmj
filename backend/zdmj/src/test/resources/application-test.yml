@@ -1,5 +1,9 @@
-# 不写数据源、Redis、JWT 与加密密钥。这些值只由测试容器注入；缺失时启动失败。
+# 数据库与 Redis 连接信息、JWT 与加密密钥只由测试容器注入；缺失时启动失败。
 spring:
+  datasource:
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 1
   ai:
     model:
       chat: none

@@ -266,6 +266,7 @@
                     <systemPropertyVariables>
                         <zdmj.repo.root>${project.basedir}/../..</zdmj.repo.root>
                         <ZDMJ_ENV_FILE>${project.basedir}/src/test/resources/empty.env</ZDMJ_ENV_FILE>
+                        <spring.test.context.cache.maxSize>8</spring.test.context.cache.maxSize>
                     </systemPropertyVariables>
                 </configuration>
             </plugin>
