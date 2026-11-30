@@ -10,7 +10,7 @@ import com.zdmj.aiService.api.ModelRequest;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
-import com.zdmj.common.util.PdfParserUtil;
+import com.zdmj.common.document.DocumentTextExtractor;
 import com.zdmj.jobService.api.JobRole;
 import com.zdmj.jobService.api.JobRoleDetectionResult;
 import com.zdmj.jobService.service.impl.JobRoleDetectionServiceImpl;
@@ -73,7 +73,7 @@ class StudentCapabilityProfileServiceImplTest {
     @Mock
     private ModelGateway modelGateway;
     @Mock
-    private PdfParserUtil pdfParserUtil;
+    private DocumentTextExtractor textExtractor;
     @Mock
     private StudentCapabilityProfileMapper studentCapabilityProfileMapper;
 
@@ -92,7 +92,24 @@ class StudentCapabilityProfileServiceImplTest {
         clock.setInstant(Instant.parse("2026-11-29T02:00:00Z"));
         lenient().when(transactionManager.getTransaction(any())).thenReturn(transactionStatus);
         service = spy(new StudentCapabilityProfileServiceImpl(studentCapabilityProfileMapper, modelGateway, new ObjectMapper(),
-                pdfParserUtil, new JobRoleDetectionServiceImpl(modelGateway), new TransactionTemplate(transactionManager), clock));
+                textExtractor, new JobRoleDetectionServiceImpl(modelGateway), new TransactionTemplate(transactionManager), clock));
+    }
+
+    @Test
+    void 上传文件解析读取失败保留原因并关闭输入流() throws Exception {
+        MultipartFile file = Mockito.mock(MultipartFile.class);
+        InputStream input = Mockito.mock(InputStream.class);
+        doReturn(false).when(file).isEmpty();
+        doReturn(input).when(file).getInputStream();
+        IOException cause = new IOException("request read failed");
+        doThrow(cause).when(textExtractor).extractText(same(input), eq(100_000));
+
+        BusinessException failure = assertThrows(BusinessException.class, () -> service.generateProfile(actor, file));
+
+        assertEquals(ErrorCode.FILE_READ_FAILED.getCode(), failure.getCode());
+        assertEquals(cause, failure.getCause());
+        verify(input).close();
+        verify(modelGateway, never()).generateStructured(any(), any(), any());
     }
 
     @Test
@@ -230,7 +247,7 @@ class StudentCapabilityProfileServiceImplTest {
         InputStream input = Mockito.mock(InputStream.class);
         when(file.isEmpty()).thenReturn(false);
         when(file.getInputStream()).thenReturn(input);
-        when(pdfParserUtil.extractText(same(input)))
+        when(textExtractor.extractText(same(input), eq(100_000)))
                 .thenReturn("java spring boot redis mysql project experience");
 
         StudentCapabilityProfileResponse ai = new StudentCapabilityProfileResponse();
@@ -507,7 +524,7 @@ class StudentCapabilityProfileServiceImplTest {
         InputStream input = Mockito.mock(InputStream.class);
         when(file.isEmpty()).thenReturn(false);
         when(file.getInputStream()).thenReturn(input);
-        when(pdfParserUtil.extractText(same(input)))
+        when(textExtractor.extractText(same(input), eq(100_000)))
                 .thenThrow(new BusinessException(ErrorCode.VALIDATION_ERROR, "文件文本提取失败"));
 
         BusinessException ex = assertThrows(BusinessException.class, () -> service.generateProfile(actor, file));

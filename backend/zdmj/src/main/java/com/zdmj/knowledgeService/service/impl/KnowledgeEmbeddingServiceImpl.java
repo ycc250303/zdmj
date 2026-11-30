@@ -1,6 +1,6 @@
 package com.zdmj.knowledgeService.service.impl;
 
-import com.zdmj.common.storage.FileUploadService;
+import com.zdmj.knowledgeService.service.KnowledgeFileStorageService;
 import com.zdmj.knowledgeService.mapper.KnowledgeVectorMapper;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -27,7 +27,7 @@ import com.zdmj.aiService.api.EmbeddingGateway;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
-import com.zdmj.common.util.PdfParserUtil;
+import com.zdmj.common.document.DocumentTextExtractor;
 import com.zdmj.knowledgeService.config.KnowledgeDocumentConfig;
 import com.zdmj.knowledgeService.entity.KnowledgeDocument;
 import com.zdmj.knowledgeService.enums.KnowledgeScopeEnum;
@@ -52,8 +52,8 @@ public class KnowledgeEmbeddingServiceImpl implements KnowledgeEmbeddingService 
     private final EmbeddingGateway embeddingGateway;
     private final KnowledgeDocumentMapper knowledgeDocumentMapper;
     private final KnowledgeVectorMapper knowledgeVectorMapper;
-    private final PdfParserUtil pdfParserUtil;
-    private final FileUploadService fileUploadService;
+    private final DocumentTextExtractor textExtractor;
+    private final KnowledgeFileStorageService fileStorageService;
     private final TransactionTemplate transactionTemplate;
     private final KnowledgeDocumentConfig documentConfig;
     private final Clock clock;
@@ -200,8 +200,8 @@ public class KnowledgeEmbeddingServiceImpl implements KnowledgeEmbeddingService 
         if (!Objects.equals(document.getType(), KnowledgeTypeEnum.PROJECT_DOCUMENT.getCode())) {
             throw new BusinessException(ErrorCode.KNOWLEDGE_DOCUMENT_EMBEDDING_FAILED, "当前知识类型暂不支持向量化");
         }
-        try (InputStream input = fileUploadService.openInputStream(actor, document.getContent())) {
-            return pdfParserUtil.extractText(input, documentConfig.maxExtractedChars());
+        try (InputStream input = fileStorageService.openInputStream(actor, document.getContent())) {
+            return textExtractor.extractText(input, documentConfig.maxExtractedChars());
         } catch (IOException exception) {
             throw new BusinessException(ErrorCode.FILE_STORAGE_UNAVAILABLE, "知识文档原文件读取失败", exception);
         }

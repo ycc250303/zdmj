@@ -1,4 +1,4 @@
-package com.zdmj.common.util;
+package com.zdmj.common.document;
 
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
@@ -9,28 +9,27 @@ import java.nio.charset.StandardCharsets;
 import org.apache.tika.exception.WriteLimitReachedException;
 import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.*;
+import static org.mockito.Mockito.*;
+import static org.mockito.ArgumentMatchers.*;
 
-class PdfParserUtilTest {
-    private final PdfParserUtil parser = new PdfParserUtil();
+class DocumentTextExtractorTest {
+    private final DocumentTextExtractor parser = new DocumentTextExtractor();
 
     @Test
     void extractText_shouldParsePdf() throws Exception {
         try (InputStream input = getClass().getResourceAsStream("/fixtures/minimal-sample.pdf")) {
-            assertThat(parser.extractText(input)).contains("ZDMJ");
+            assertThat(parser.extractText(input, 100_000)).contains("ZDMJ");
         }
     }
 
     @Test
-    void extractText_readFailure_shouldRetainCause() {
-        InputStream input = new InputStream() {
-            @Override
-            public int read() throws IOException {
-                throw new IOException("read failed");
-            }
-        };
-        assertThatThrownBy(() -> parser.extractText(input)).isInstanceOf(BusinessException.class)
-                .hasCauseInstanceOf(IOException.class).extracting("code").isEqualTo(ErrorCode.FILE_READ_FAILED.getCode());
-        assertThatThrownBy(() -> parser.extractText(null)).isInstanceOf(NullPointerException.class);
+    void extractText_readFailure_shouldRetainCause() throws Exception {
+        InputStream input = mock(InputStream.class);
+        when(input.read(any(byte[].class),
+                anyInt(), anyInt()))
+                .thenThrow(new IOException("read failed"));
+        assertThatThrownBy(() -> parser.extractText(input, 100_000)).isInstanceOf(IOException.class).hasMessage("read failed");
+        assertThatThrownBy(() -> parser.extractText(null, 100_000)).isInstanceOf(NullPointerException.class);
     }
 
     @Test
@@ -56,15 +55,6 @@ class PdfParserUtilTest {
     }
 
     @Test
-    void 请求文件入口超过十万字符明确失败() {
-        assertThatThrownBy(() -> {
-            try (InputStream input = textInput("A".repeat(100_001))) {
-                parser.extractText(input);
-            }
-        }).isInstanceOf(BusinessException.class).hasMessageContaining("100000");
-    }
-
-    @Test
     void 非正数容量属于调用缺陷() {
         assertThatThrownBy(() -> parser.extractText(InputStream.nullInputStream(), 0))
                 .isInstanceOf(IllegalArgumentException.class);
@@ -78,8 +68,8 @@ class PdfParserUtilTest {
 
     @Test
     void normalizeExtractedText_shouldCollapseWhitespace() {
-        assertThat(PdfParserUtil.normalizeExtractedText("Hello   world\r\n\n\n\nNext")).isEqualTo("Hello world\n\nNext");
-        assertThat(PdfParserUtil.normalizeExtractedText(null)).isEmpty();
-        assertThat(PdfParserUtil.normalizeExtractedText(PdfParserUtil.normalizeExtractedText("same"))).isEqualTo("same");
+        assertThat(DocumentTextExtractor.normalizeExtractedText("Hello   world\r\n\n\n\nNext")).isEqualTo("Hello world\n\nNext");
+        assertThat(DocumentTextExtractor.normalizeExtractedText(null)).isEmpty();
+        assertThat(DocumentTextExtractor.normalizeExtractedText(DocumentTextExtractor.normalizeExtractedText("same"))).isEqualTo("same");
     }
 }

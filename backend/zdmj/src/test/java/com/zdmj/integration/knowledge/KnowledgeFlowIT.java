@@ -9,7 +9,7 @@ import com.zdmj.aiService.api.EmbeddingGateway;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
-import com.zdmj.common.storage.FileUploadService;
+import com.zdmj.knowledgeService.service.KnowledgeFileStorageService;
 import com.zdmj.knowledgeService.enums.KnowledgeScopeEnum;
 import com.zdmj.knowledgeService.service.KnowledgeDocumentService;
 import com.zdmj.knowledgeService.service.KnowledgeEmbeddingService;
@@ -231,7 +231,7 @@ class KnowledgeFlowIT extends IntegrationTestBase {
     }
 
     @MockitoSpyBean
-    private FileUploadService files;
+    private KnowledgeFileStorageService files;
 
     @MockitoSpyBean
     private EmbeddingGateway embedding;

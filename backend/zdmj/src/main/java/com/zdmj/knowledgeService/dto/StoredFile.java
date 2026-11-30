@@ -1,4 +1,4 @@
-package com.zdmj.common.storage;
+package com.zdmj.knowledgeService.dto;
 
 import java.util.Objects;
 
@@ -11,7 +11,7 @@ import java.util.Objects;
  */
 public record StoredFile(String key, String fileName, long fileSize, String contentType) {
     /** 原文件字节数上限，与接收及写入校验共用。 */
-    static final long MAX_SIZE = 20L * 1024 * 1024;
+    public static final long MAX_SIZE = 20L * 1024 * 1024;
 
     public StoredFile {
         Objects.requireNonNull(key);

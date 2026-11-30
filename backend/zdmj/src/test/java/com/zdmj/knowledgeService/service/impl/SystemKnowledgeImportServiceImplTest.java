@@ -3,7 +3,7 @@ package com.zdmj.knowledgeService.service.impl;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zdmj.aiService.api.EmbeddingGateway;
 import com.zdmj.common.exception.BusinessException;
-import com.zdmj.common.util.PdfParserUtil;
+import com.zdmj.common.document.DocumentTextExtractor;
 import com.zdmj.knowledgeService.config.KnowledgeDocumentConfig;
 import com.zdmj.knowledgeService.config.SystemKnowledgeImportConfig;
 import com.zdmj.knowledgeService.dto.SystemKnowledgeImportRequest;
@@ -72,7 +72,7 @@ class SystemKnowledgeImportServiceImplTest {
 
     private SystemKnowledgeImportServiceImpl service() throws Exception {
         return new SystemKnowledgeImportServiceImpl(new SystemKnowledgeImportConfig(root.toRealPath().toString()), json,
-                mock(PdfParserUtil.class), new KnowledgeDocumentConfig(1_000_000),
+                mock(DocumentTextExtractor.class), new KnowledgeDocumentConfig(1_000_000),
                 mock(EmbeddingGateway.class), mock(KnowledgeDocumentMapper.class),
                 mock(KnowledgeVectorMapper.class), mock(TextSplitter.class),
                 mock(TransactionTemplate.class), Clock.systemUTC());

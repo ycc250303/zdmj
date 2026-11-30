@@ -1,4 +1,4 @@
-package com.zdmj.common.util;
+package com.zdmj.common.document;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -18,7 +18,7 @@ import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
 
 /**
- * 文件文本提取与规范化工具。
+ * 共享文档文本提取与规范化。
  *
  * <p>
  * 调用方负责验证文件来源、资源归属及容量，并关闭输入流。
@@ -26,27 +26,9 @@ import com.zdmj.common.exception.ErrorCode;
  * </p>
  */
 @Component
-public class PdfParserUtil {
+public class DocumentTextExtractor {
 
     private static final Tika TIKA = new Tika();
-
-    /** 简历与能力画像请求文件的最大提取长度，按 UTF-16 代码单元计数。 */
-    private static final int REQUEST_FILE_MAX_EXTRACTED_CHARS = 100_000;
-
-    /**
-     * 提取简历或能力画像请求文件中的完整文本。
-     *
-     * @param input 已完成来源校验的请求文件输入流，由调用方关闭
-     * @return 规范化后的完整文本
-     * @throws BusinessException 文本超过限制、文件无法解析或请求文件读取失败
-     */
-    public String extractText(InputStream input) {
-        try {
-            return extractText(input, REQUEST_FILE_MAX_EXTRACTED_CHARS);
-        } catch (IOException exception) {
-            throw new BusinessException(ErrorCode.FILE_READ_FAILED, "请求文件读取失败", exception);
-        }
-    }
 
     /**
      * 按指定容量提取完整文本。

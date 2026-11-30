@@ -6,8 +6,8 @@ import com.zdmj.aiService.api.EmbeddingGateway;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
-import com.zdmj.common.storage.FileUploadService;
-import com.zdmj.common.util.PdfParserUtil;
+import com.zdmj.knowledgeService.service.KnowledgeFileStorageService;
+import com.zdmj.common.document.DocumentTextExtractor;
 import com.zdmj.knowledgeService.config.KnowledgeDocumentConfig;
 import com.zdmj.knowledgeService.entity.KnowledgeDocument;
 import com.zdmj.knowledgeService.entity.KnowledgeVector;
@@ -70,9 +70,9 @@ class KnowledgeEmbeddingServiceImplTest {
     private final EmbeddingGateway embeddingGateway = Mockito.mock(EmbeddingGateway.class);
     private final KnowledgeDocumentMapper knowledgeDocumentMapper = Mockito.mock(KnowledgeDocumentMapper.class);
     private final KnowledgeVectorMapper knowledgeVectorMapper = Mockito.mock(KnowledgeVectorMapper.class);
-    private final FileUploadService fileUploadService = Mockito.mock(FileUploadService.class);
+    private final KnowledgeFileStorageService fileStorageService = Mockito.mock(KnowledgeFileStorageService.class);
     private final InputStream input = Mockito.mock(InputStream.class);
-    private final PdfParserUtil pdfParserUtil = Mockito.mock(PdfParserUtil.class);
+    private final DocumentTextExtractor textExtractor = Mockito.mock(DocumentTextExtractor.class);
     private final KnowledgeDocumentConfig documentConfig = new KnowledgeDocumentConfig(200_000);
 
     @Test
@@ -99,7 +99,7 @@ class KnowledgeEmbeddingServiceImplTest {
 
         assertEquals(ErrorCode.KNOWLEDGE_DOCUMENT_NOT_FOUND.getCode(), vectorize.getCode());
         verify(knowledgeDocumentMapper, never()).update(isNull(), any());
-        Mockito.verifyNoInteractions(pdfParserUtil, textSplitter, embeddingGateway, knowledgeVectorMapper);
+        Mockito.verifyNoInteractions(textExtractor, textSplitter, embeddingGateway, knowledgeVectorMapper);
     }
 
     @Test
@@ -129,11 +129,11 @@ class KnowledgeEmbeddingServiceImplTest {
         when(knowledgeDocumentMapper.selectOwnedForUpdate(110L, 1L)).thenReturn(kd);
         when(knowledgeDocumentMapper.update(isNull(), any())).thenReturn(1);
         AtomicBoolean inWrite = new AtomicBoolean(false);
-        when(fileUploadService.openInputStream(actor, kd.getContent())).thenAnswer(invocation -> {
+        when(fileStorageService.openInputStream(actor, kd.getContent())).thenAnswer(invocation -> {
             assertFalse(inWrite.get());
             return input;
         });
-        when(pdfParserUtil.extractText(input, documentConfig.maxExtractedChars())).thenAnswer(invocation -> {
+        when(textExtractor.extractText(input, documentConfig.maxExtractedChars())).thenAnswer(invocation -> {
             assertFalse(inWrite.get());
             return "项目说明";
         });
@@ -149,9 +149,9 @@ class KnowledgeEmbeddingServiceImplTest {
 
         assertEquals(KnowledgeEmbeddingStatusEnum.SUCCESS.getCode(), kd.getEmbeddingStatus());
         assertEquals(1, kd.getChunkCount());
-        InOrder order = inOrder(fileUploadService, pdfParserUtil, input, embeddingGateway, knowledgeVectorMapper);
-        order.verify(fileUploadService).openInputStream(Mockito.same(actor), Mockito.eq(kd.getContent()));
-        order.verify(pdfParserUtil).extractText(input, documentConfig.maxExtractedChars());
+        InOrder order = inOrder(fileStorageService, textExtractor, input, embeddingGateway, knowledgeVectorMapper);
+        order.verify(fileStorageService).openInputStream(Mockito.same(actor), Mockito.eq(kd.getContent()));
+        order.verify(textExtractor).extractText(input, documentConfig.maxExtractedChars());
         order.verify(input).close();
         order.verify(embeddingGateway).embed(Mockito.same(actor), anyList());
         order.verify(knowledgeVectorMapper).deleteByDocumentIdAndUserId(110L, 1L);
@@ -163,8 +163,8 @@ class KnowledgeEmbeddingServiceImplTest {
         KnowledgeDocument kd = projectDocument(120L, "https://cdn.example.com/b.pdf");
         when(knowledgeDocumentMapper.selectById(120L)).thenReturn(kd);
         when(knowledgeDocumentMapper.update(isNull(), any())).thenReturn(1);
-        when(fileUploadService.openInputStream(actor, kd.getContent())).thenReturn(input);
-        when(pdfParserUtil.extractText(input, documentConfig.maxExtractedChars())).thenReturn("正文");
+        when(fileStorageService.openInputStream(actor, kd.getContent())).thenReturn(input);
+        when(textExtractor.extractText(input, documentConfig.maxExtractedChars())).thenReturn("正文");
         when(textSplitter.apply(any())).thenReturn(IntStream.range(0, 11)
                 .mapToObj(index -> new Document("正文" + index)).toList());
         when(embeddingGateway.embed(any(), anyList()))
@@ -188,8 +188,8 @@ class KnowledgeEmbeddingServiceImplTest {
         when(knowledgeDocumentMapper.selectById(130L)).thenReturn(loaded);
         when(knowledgeDocumentMapper.selectOwnedForUpdate(130L, 1L)).thenReturn(changed);
         when(knowledgeDocumentMapper.update(isNull(), any())).thenReturn(1);
-        when(fileUploadService.openInputStream(actor, loaded.getContent())).thenReturn(input);
-        when(pdfParserUtil.extractText(input, documentConfig.maxExtractedChars())).thenReturn("旧正文");
+        when(fileStorageService.openInputStream(actor, loaded.getContent())).thenReturn(input);
+        when(textExtractor.extractText(input, documentConfig.maxExtractedChars())).thenReturn("旧正文");
         when(textSplitter.apply(any())).thenReturn(List.of(new Document("旧正文")));
         doReturn(List.of(new float[] {0.5f})).when(embeddingGateway).embed(any(), anyList());
         KnowledgeEmbeddingServiceImpl service = newService();
@@ -207,9 +207,9 @@ class KnowledgeEmbeddingServiceImplTest {
         KnowledgeDocument document = projectDocument(140L, "user-1/original.md");
         when(knowledgeDocumentMapper.selectById(140L)).thenReturn(document);
         when(knowledgeDocumentMapper.update(isNull(), any())).thenReturn(1);
-        when(fileUploadService.openInputStream(actor, document.getContent())).thenReturn(input);
+        when(fileStorageService.openInputStream(actor, document.getContent())).thenReturn(input);
         IOException cause = new IOException("read failed");
-        when(pdfParserUtil.extractText(input, documentConfig.maxExtractedChars())).thenThrow(cause);
+        when(textExtractor.extractText(input, documentConfig.maxExtractedChars())).thenThrow(cause);
 
         BusinessException failure = assertThrows(BusinessException.class,
                 () -> newService().vectorizeAndStore(actor, 140L));
@@ -226,9 +226,9 @@ class KnowledgeEmbeddingServiceImplTest {
         KnowledgeDocument document = projectDocument(150L, "user-1/over-limit.md");
         when(knowledgeDocumentMapper.selectById(150L)).thenReturn(document);
         when(knowledgeDocumentMapper.update(isNull(), any())).thenReturn(1);
-        when(fileUploadService.openInputStream(actor, document.getContent())).thenReturn(input);
+        when(fileStorageService.openInputStream(actor, document.getContent())).thenReturn(input);
         BusinessException cause = new BusinessException(ErrorCode.VALIDATION_ERROR, "文档提取文本超过允许长度：200000");
-        when(pdfParserUtil.extractText(input, documentConfig.maxExtractedChars())).thenThrow(cause);
+        when(textExtractor.extractText(input, documentConfig.maxExtractedChars())).thenThrow(cause);
 
         assertEquals(cause, assertThrows(BusinessException.class,
                 () -> newService().vectorizeAndStore(actor, 150L)));
@@ -245,8 +245,8 @@ class KnowledgeEmbeddingServiceImplTest {
         when(knowledgeDocumentMapper.selectById(110L)).thenReturn(document);
         when(knowledgeDocumentMapper.selectOwnedForUpdate(110L, 1L)).thenReturn(document);
         when(knowledgeDocumentMapper.update(isNull(), any())).thenReturn(1);
-        when(fileUploadService.openInputStream(actor, document.getContent())).thenReturn(input);
-        when(pdfParserUtil.extractText(input, documentConfig.maxExtractedChars())).thenReturn("文档");
+        when(fileStorageService.openInputStream(actor, document.getContent())).thenReturn(input);
+        when(textExtractor.extractText(input, documentConfig.maxExtractedChars())).thenReturn("文档");
         when(textSplitter.apply(any())).thenReturn(List.of(new Document("文档")));
         when(embeddingGateway.embed(any(), anyList())).thenReturn(List.of(new float[]{0.25f}));
         when(knowledgeVectorMapper.batchInsert(any())).thenReturn(count);
@@ -277,7 +277,7 @@ class KnowledgeEmbeddingServiceImplTest {
     private KnowledgeEmbeddingServiceImpl newService(TransactionTemplate transactionTemplate) {
         return new KnowledgeEmbeddingServiceImpl(
                 textSplitter, embeddingGateway, knowledgeDocumentMapper, knowledgeVectorMapper,
-                pdfParserUtil, fileUploadService, transactionTemplate, documentConfig, Clock.system(ZoneId.of("Asia/Shanghai")));
+                textExtractor, fileStorageService, transactionTemplate, documentConfig, Clock.system(ZoneId.of("Asia/Shanghai")));
     }
 
     private static TransactionTemplate executingTemplate() {

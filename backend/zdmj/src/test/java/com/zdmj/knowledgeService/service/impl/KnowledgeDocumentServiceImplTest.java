@@ -7,8 +7,8 @@ import com.zdmj.common.config.TimeConfiguration;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
-import com.zdmj.common.storage.FileUploadService;
-import com.zdmj.common.storage.StoredFile;
+import com.zdmj.knowledgeService.service.KnowledgeFileStorageService;
+import com.zdmj.knowledgeService.dto.StoredFile;
 import com.zdmj.knowledgeService.dto.KnowledgeDocumentRequest;
 import com.zdmj.knowledgeService.entity.KnowledgeDocument;
 import com.zdmj.knowledgeService.enums.KnowledgeScopeEnum;
@@ -33,7 +33,7 @@ class KnowledgeDocumentServiceImplTest {
     private final CurrentActor actor = new CurrentActor(1L);
     private final KnowledgeDocumentMapper mapper = mock(KnowledgeDocumentMapper.class);
     private final KnowledgeEmbeddingService embedding = mock(KnowledgeEmbeddingService.class);
-    private final FileUploadService files = mock(FileUploadService.class);
+    private final KnowledgeFileStorageService files = mock(KnowledgeFileStorageService.class);
     private final KnowledgeVectorMapper vectors = mock(KnowledgeVectorMapper.class);
 
     @BeforeAll static void init() {

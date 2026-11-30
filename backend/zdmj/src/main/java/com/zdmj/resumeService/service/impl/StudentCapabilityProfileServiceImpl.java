@@ -9,7 +9,7 @@ import com.zdmj.aiService.api.ModelRequest;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
-import com.zdmj.common.util.PdfParserUtil;
+import com.zdmj.common.document.DocumentTextExtractor;
 import com.zdmj.jobService.api.JobRole;
 import com.zdmj.jobService.api.JobRoleDetectionResult;
 import com.zdmj.jobService.api.JobRoleDetectionService;
@@ -45,6 +45,9 @@ public class StudentCapabilityProfileServiceImpl implements StudentCapabilityPro
 
     private final StudentCapabilityProfileMapper profileMapper;
 
+    /** 上传文件最大提取长度，按 UTF-16 代码单元计数。 */
+    private static final int REQUEST_FILE_MAX_EXTRACTED_CHARS = 100_000;
+
     private static final String PROFILE_PROMPT_DIRECTORY = "resume-analysis/";
 
     /** scoreDetail 五项上限，与 resume-analysis 评分标准（40-20-15-15-10）一致 */
@@ -59,7 +62,7 @@ public class StudentCapabilityProfileServiceImpl implements StudentCapabilityPro
 
     private final ModelGateway modelGateway;
     private final ObjectMapper objectMapper;
-    private final PdfParserUtil pdfParserUtil;
+    private final DocumentTextExtractor textExtractor;
     private final JobRoleDetectionService roleDetectionService;
     private final TransactionTemplate transactionTemplate;
     private final Clock clock;
@@ -160,7 +163,7 @@ public class StudentCapabilityProfileServiceImpl implements StudentCapabilityPro
         log.info("从上传文件提取简历文本");
         String extracted;
         try (InputStream input = file.getInputStream()) {
-            extracted = pdfParserUtil.extractText(input);
+            extracted = textExtractor.extractText(input, REQUEST_FILE_MAX_EXTRACTED_CHARS);
         } catch (IOException exception) {
             throw new BusinessException(ErrorCode.FILE_READ_FAILED, exception);
         }

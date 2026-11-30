@@ -5,7 +5,7 @@ import com.zdmj.aiService.api.ModelRequest;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
-import com.zdmj.common.util.PdfParserUtil;
+import com.zdmj.common.document.DocumentTextExtractor;
 import com.zdmj.resumeService.dto.ResumeContentResponse;
 import com.zdmj.resumeService.dto.ResumeContentSaveRequest;
 import com.zdmj.resumeService.dto.ResumeImportAwardItem;
@@ -80,7 +80,7 @@ class ResumeServiceImplTest {
     @Mock
     private Validator validator;
     @Mock
-    private PdfParserUtil pdfParserUtil;
+    private DocumentTextExtractor textExtractor;
 
     private ResumeServiceImpl resumeService;
 
@@ -88,7 +88,24 @@ class ResumeServiceImplTest {
     void setUp() {
         resumeService = new ResumeServiceImpl(
                 educationService, projectExperienceService, careerService, awardService, skillService, resumeMapper,
-                userService, modelGateway, new ResumeSectionValidator(validator), pdfParserUtil, Jackson2ObjectMapperBuilder.json().build());
+                userService, modelGateway, new ResumeSectionValidator(validator), textExtractor, Jackson2ObjectMapperBuilder.json().build());
+    }
+
+    @Test
+    void 上传文件解析读取失败保留原因并关闭输入流() throws Exception {
+        MultipartFile file = Mockito.mock(MultipartFile.class);
+        InputStream input = Mockito.mock(InputStream.class);
+        doReturn(false).when(file).isEmpty();
+        doReturn(input).when(file).getInputStream();
+        IOException cause = new IOException("request read failed");
+        doThrow(cause).when(textExtractor).extractText(same(input), eq(100_000));
+
+        BusinessException failure = assertThrows(BusinessException.class, () -> resumeService.parseImport(actor, file));
+
+        assertEquals(ErrorCode.FILE_READ_FAILED.getCode(), failure.getCode());
+        assertEquals(cause, failure.getCause());
+        verify(input).close();
+        verify(modelGateway, never()).generateStructured(any(), any(), any());
     }
 
     @Test
@@ -363,7 +380,7 @@ class ResumeServiceImplTest {
         InputStream input = mock(InputStream.class);
         doReturn(false).when(file).isEmpty();
         doReturn(input).when(file).getInputStream();
-        doReturn("简历文本").when(pdfParserUtil).extractText(same(input));
+        doReturn("简历文本").when(textExtractor).extractText(same(input), eq(100_000));
         doReturn(new ResumeImportParseResponse()).when(modelGateway)
                 .generateStructured(same(actor), any(), eq(ResumeImportParseResponse.class));
 
@@ -382,7 +399,7 @@ class ResumeServiceImplTest {
         doReturn(false).when(file).isEmpty();
         doReturn(input).when(file).getInputStream();
         BusinessException failure = new BusinessException(ErrorCode.VALIDATION_ERROR, "文件文本提取失败");
-        doThrow(failure).when(pdfParserUtil).extractText(same(input));
+        doThrow(failure).when(textExtractor).extractText(same(input), eq(100_000));
 
         Assertions.assertSame(failure,
                 assertThrows(BusinessException.class, () -> resumeService.parseImport(actor, file)));

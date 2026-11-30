@@ -8,8 +8,8 @@ import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.common.model.PageDTO;
 import com.zdmj.common.model.PageRequests;
-import com.zdmj.common.storage.FileUploadService;
-import com.zdmj.common.storage.StoredFile;
+import com.zdmj.knowledgeService.service.KnowledgeFileStorageService;
+import com.zdmj.knowledgeService.dto.StoredFile;
 import com.zdmj.knowledgeService.dto.KnowledgeDocumentDownload;
 import com.zdmj.knowledgeService.dto.KnowledgeDocumentPublicResponse;
 import com.zdmj.knowledgeService.dto.KnowledgeDocumentRequest;
@@ -42,7 +42,7 @@ import org.springframework.web.multipart.MultipartFile;
 public class KnowledgeDocumentServiceImpl implements KnowledgeDocumentService {
     private final KnowledgeDocumentMapper knowledgeDocumentMapper;
     private final KnowledgeEmbeddingService knowledgeEmbeddingService;
-    private final FileUploadService fileUploadService;
+    private final KnowledgeFileStorageService fileStorageService;
     private final KnowledgeVectorMapper knowledgeVectorMapper;
     private final TransactionTemplate transactionTemplate;
     private final Clock clock;
@@ -56,7 +56,7 @@ public class KnowledgeDocumentServiceImpl implements KnowledgeDocumentService {
     @Override
     public KnowledgeDocumentResponse upload(CurrentActor actor, KnowledgeDocumentRequest request, MultipartFile file) {
         validateRequest(request);
-        StoredFile target = fileUploadService.prepare(actor, file);
+        StoredFile target = fileStorageService.prepare(actor, file);
         KnowledgeDocument document = new KnowledgeDocument();
         document.setUserId(actor.userId());
         document.setScope(KnowledgeScopeEnum.USER.getCode());
@@ -83,7 +83,7 @@ public class KnowledgeDocumentServiceImpl implements KnowledgeDocumentService {
     @Override
     public KnowledgeDocumentResponse replace(CurrentActor actor, KnowledgeDocumentRequest request, MultipartFile file) {
         validateRequest(request);
-        StoredFile target = fileUploadService.prepare(actor, file);
+        StoredFile target = fileStorageService.prepare(actor, file);
         transactionTemplate.executeWithoutResult(status -> {
             KnowledgeDocument current = locked(actor, request.id());
             requireReady(current);
@@ -107,7 +107,7 @@ public class KnowledgeDocumentServiceImpl implements KnowledgeDocumentService {
 
     private void persist(CurrentActor actor, Long id, StoredFile target, MultipartFile file, boolean replacement) {
         try {
-            String hash = fileUploadService.save(actor, target, file);
+            String hash = fileStorageService.save(actor, target, file);
             transactionTemplate.executeWithoutResult(status -> {
                 KnowledgeDocument current = locked(actor, id);
                 if (!Objects.equals(current.getFileStatus(), KnowledgeFileStatusEnum.WRITING.code())) {
@@ -216,11 +216,11 @@ public class KnowledgeDocumentServiceImpl implements KnowledgeDocumentService {
             }
             return current;
         });
-        fileUploadService.delete(actor, document.getContent());
+        fileStorageService.delete(actor, document.getContent());
         for (String field : List.of("pendingKey", "retiredFile")) {
             Object key = document.getMetadata().get(field);
             if (key != null) {
-                fileUploadService.delete(actor, key.toString());
+                fileStorageService.delete(actor, key.toString());
             }
         }
         transactionTemplate.executeWithoutResult(status -> {
@@ -242,7 +242,7 @@ public class KnowledgeDocumentServiceImpl implements KnowledgeDocumentService {
         String name = Objects.requireNonNull(meta.get("fileName"), "缺少原始文件名").toString();
         String type = Objects.requireNonNull(meta.get("contentType"), "缺少文件类型").toString();
         long size = ((Number) Objects.requireNonNull(meta.get("fileSize"), "缺少文件大小")).longValue();
-        return new KnowledgeDocumentDownload(fileUploadService.openInputStream(actor, document.getContent()), name, size, type);
+        return new KnowledgeDocumentDownload(fileStorageService.openInputStream(actor, document.getContent()), name, size, type);
     }
 
     @Override
@@ -251,7 +251,7 @@ public class KnowledgeDocumentServiceImpl implements KnowledgeDocumentService {
         if (Objects.equals(document.getFileStatus(), KnowledgeFileStatusEnum.FAILED.code())
                 && document.getMetadata().containsKey("pendingKey")) {
             String pending = document.getMetadata().get("pendingKey").toString();
-            fileUploadService.delete(actor, pending);
+            fileStorageService.delete(actor, pending);
             transactionTemplate.executeWithoutResult(status -> {
                 KnowledgeDocument current = locked(actor, id);
                 if (!Objects.equals(current.getFileStatus(), KnowledgeFileStatusEnum.FAILED.code())
@@ -266,7 +266,7 @@ public class KnowledgeDocumentServiceImpl implements KnowledgeDocumentService {
         KnowledgeDocument snapshot = document;
         Object retired = document.getMetadata().get("retiredFile");
         if (retired != null) {
-            fileUploadService.delete(actor, retired.toString());
+            fileStorageService.delete(actor, retired.toString());
             transactionTemplate.executeWithoutResult(status -> {
                 KnowledgeDocument current = locked(actor, id);
                 requireReady(current);

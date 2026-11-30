@@ -1,4 +1,4 @@
-package com.zdmj.common.storage;
+package com.zdmj.knowledgeService.service.impl;
 
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
@@ -19,7 +19,7 @@ import org.springframework.web.multipart.MultipartFile;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-class FileUploadServiceTest {
+class KnowledgeFileStorageServiceImplTest {
     @TempDir Path root;
     @BeforeEach
     void canonicalRoot() throws IOException { root = root.toRealPath(); }
@@ -27,7 +27,7 @@ class FileUploadServiceTest {
 
     @Test
     void 保存原文件并保留下载名称_重复上传生成独立标识_删除幂等() throws Exception {
-        var service = new FileUploadService(root.toString());
+        var service = new KnowledgeFileStorageServiceImpl(root.toString());
         var file = new MockMultipartFile("file", "项目说明.md", "text/markdown", "Java项目".getBytes(StandardCharsets.UTF_8));
         var target = service.prepare(actor, file);
         assertThat(target.key()).matches("user-8/[a-f0-9]{32}\\.md");
@@ -47,7 +47,7 @@ class FileUploadServiceTest {
     @ValueSource(strings = {"../secret", "/etc/passwd", "user-8/../secret.md", "user-8/a.md", "https://evil.example/a.pdf",
             "user-8/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa%2f.md", "user-8/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.exe"})
     void 非法标识拒绝所有文件操作(String key) {
-        var service = new FileUploadService(root.toString());
+        var service = new KnowledgeFileStorageServiceImpl(root.toString());
         assertThatThrownBy(() -> service.openInputStream(actor, key)).isInstanceOf(BusinessException.class)
                 .extracting("code").isEqualTo(ErrorCode.VALIDATION_ERROR.getCode());
         assertThatThrownBy(() -> service.delete(actor, key)).isInstanceOf(BusinessException.class);
@@ -55,7 +55,7 @@ class FileUploadServiceTest {
 
     @Test
     void 跨用户访问与符号链接目录均拒绝() throws Exception {
-        var service = new FileUploadService(root.toString());
+        var service = new KnowledgeFileStorageServiceImpl(root.toString());
         String key = "user-8/" + "a".repeat(32) + ".md";
         assertThatThrownBy(() -> service.openInputStream(new CurrentActor(80L), key))
                 .extracting("code").isEqualTo(ErrorCode.NO_PERMISSION.getCode());
@@ -67,7 +67,7 @@ class FileUploadServiceTest {
 
     @Test
     void 文件符号链接不能用于读取() throws Exception {
-        var service = new FileUploadService(root.toString());
+        var service = new KnowledgeFileStorageServiceImpl(root.toString());
         Path user = Files.createDirectory(root.resolve("user-8"));
         Path source = Files.writeString(root.resolve("secret"), "secret");
         String key = "user-8/" + "a".repeat(32) + ".md";
@@ -77,14 +77,14 @@ class FileUploadServiceTest {
 
     @Test
     void 目录不存在或相对路径_启动失败() {
-        assertThatThrownBy(() -> new FileUploadService(root.resolve("missing").toString()))
+        assertThatThrownBy(() -> new KnowledgeFileStorageServiceImpl(root.resolve("missing").toString()))
                 .isInstanceOf(IllegalStateException.class);
-        assertThatThrownBy(() -> new FileUploadService("data/knowledge")).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> new KnowledgeFileStorageServiceImpl("data/knowledge")).isInstanceOf(IllegalStateException.class);
     }
 
     @Test
     void 空文件_超限_类型与名称非法均拒绝() {
-        var service = new FileUploadService(root.toString());
+        var service = new KnowledgeFileStorageServiceImpl(root.toString());
         assertThatThrownBy(() -> service.prepare(actor, new MockMultipartFile("file", new byte[0])))
                 .extracting("code").isEqualTo(ErrorCode.FILE_EMPTY.getCode());
         assertThatThrownBy(() -> service.prepare(actor, new MockMultipartFile("file", "a.exe", "", new byte[]{1})))
@@ -98,7 +98,7 @@ class FileUploadServiceTest {
 
     @Test
     void 写入失败关闭输入流_保留临时文件可显式清理() throws Exception {
-        var service = new FileUploadService(root.toString());
+        var service = new KnowledgeFileStorageServiceImpl(root.toString());
         MultipartFile file = mock(MultipartFile.class);
         when(file.getOriginalFilename()).thenReturn("a.pdf");
         when(file.getSize()).thenReturn(5L);
@@ -106,7 +106,8 @@ class FileUploadServiceTest {
         when(input.read(any(byte[].class), anyInt(), anyInt())).thenThrow(new IOException("disk"));
         when(file.getInputStream()).thenReturn(input);
         var target = service.prepare(actor, file);
-        assertThatThrownBy(() -> service.save(actor, target, file)).hasCauseInstanceOf(IOException.class);
+        assertThatThrownBy(() -> service.save(actor, target, file)).hasCauseInstanceOf(IOException.class)
+                .extracting("code").isEqualTo(ErrorCode.FILE_READ_FAILED.getCode());
         verify(input).close();
         assertThat(root.resolve(target.key() + ".part")).exists();
         service.delete(actor, target.key());
@@ -115,7 +116,7 @@ class FileUploadServiceTest {
 
     @Test
     void 扩展名和内容不符_拒绝发布正式文件() {
-        var service = new FileUploadService(root.toString());
+        var service = new KnowledgeFileStorageServiceImpl(root.toString());
         for (var file : List.of(
                 new MockMultipartFile("file", "fake.pdf", "application/pdf", "not a pdf".getBytes()),
                 new MockMultipartFile("file", "binary.md", "text/markdown", new byte[]{0, 1, 2}),
@@ -130,7 +131,7 @@ class FileUploadServiceTest {
 
     @Test
     void 已存在的文件不会被覆盖_缺失文件读取立即失败() throws Exception {
-        var service = new FileUploadService(root.toString());
+        var service = new KnowledgeFileStorageServiceImpl(root.toString());
         var file = new MockMultipartFile("file", "a.pdf", "application/pdf", "%PDF-".getBytes());
         var target = service.prepare(actor, file);
         service.save(actor, target, file);

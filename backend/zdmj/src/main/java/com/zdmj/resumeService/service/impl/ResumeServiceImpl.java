@@ -7,7 +7,7 @@ import com.zdmj.aiService.api.ModelRequest;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
-import com.zdmj.common.util.PdfParserUtil;
+import com.zdmj.common.document.DocumentTextExtractor;
 import com.zdmj.resumeService.dto.*;
 import com.zdmj.resumeService.dto.ResumeImportAwardItem;
 import com.zdmj.resumeService.dto.ResumeImportCareerItem;
@@ -50,6 +50,9 @@ import org.springframework.web.multipart.MultipartFile;
 @Service
 public class ResumeServiceImpl implements ResumeService {
 
+    /** 上传文件最大提取长度，按 UTF-16 代码单元计数。 */
+    private static final int REQUEST_FILE_MAX_EXTRACTED_CHARS = 100_000;
+
     private static final String IMPORT_PROMPT = "resume-import-parse";
 
     private static final Pattern PRESENT_END = Pattern.compile("^(至今|现在|present|current|now)$",
@@ -64,7 +67,7 @@ public class ResumeServiceImpl implements ResumeService {
     private final AccountProfileUpdater userService;
     private final ModelGateway modelGateway;
     private final ResumeSectionValidator sectionValidator;
-    private final PdfParserUtil pdfParserUtil;
+    private final DocumentTextExtractor textExtractor;
     private final ObjectMapper objectMapper;
 
     @Override
@@ -214,7 +217,7 @@ public class ResumeServiceImpl implements ResumeService {
         Objects.requireNonNull(actor, "actor 不能为空");
         log.info("开始识别简历结构化字段");
 
-        String sourceText = PdfParserUtil.normalizeExtractedText(resolveImportSourceText(request));
+        String sourceText = DocumentTextExtractor.normalizeExtractedText(resolveImportSourceText(request));
 
         ResumeImportParseResponse parsed;
         try {
@@ -252,7 +255,7 @@ public class ResumeServiceImpl implements ResumeService {
         log.info("简历识别：从上传文件提取文本");
         String extracted;
         try (InputStream input = file.getInputStream()) {
-            extracted = pdfParserUtil.extractText(input);
+            extracted = textExtractor.extractText(input, REQUEST_FILE_MAX_EXTRACTED_CHARS);
         } catch (IOException exception) {
             throw new BusinessException(ErrorCode.FILE_READ_FAILED, exception);
         }

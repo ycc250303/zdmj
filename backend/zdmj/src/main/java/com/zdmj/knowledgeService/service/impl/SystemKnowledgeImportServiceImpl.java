@@ -7,7 +7,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zdmj.aiService.api.EmbeddingGateway;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
-import com.zdmj.common.util.PdfParserUtil;
+import com.zdmj.common.document.DocumentTextExtractor;
 import com.zdmj.knowledgeService.config.KnowledgeDocumentConfig;
 import com.zdmj.knowledgeService.config.SystemKnowledgeImportConfig;
 import com.zdmj.knowledgeService.dto.SystemKnowledgeImportRequest;
@@ -47,7 +47,7 @@ public class SystemKnowledgeImportServiceImpl implements SystemKnowledgeImportSe
     private static final String REPOSITORY = "https://github.com/Snailclimb/JavaGuide";
     private final SystemKnowledgeImportConfig sourceConfig;
     private final ObjectMapper objectMapper;
-    private final PdfParserUtil parser;
+    private final DocumentTextExtractor parser;
     private final KnowledgeDocumentConfig documentConfig;
     private final EmbeddingGateway gateway;
     private final KnowledgeDocumentMapper documents;

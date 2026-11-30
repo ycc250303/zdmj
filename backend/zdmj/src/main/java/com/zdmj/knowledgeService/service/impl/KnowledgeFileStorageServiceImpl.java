@@ -1,9 +1,10 @@
-package com.zdmj.common.storage;
+package com.zdmj.knowledgeService.service.impl;
 
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
-import java.io.FilterInputStream;
+import com.zdmj.knowledgeService.dto.StoredFile;
+import com.zdmj.knowledgeService.service.KnowledgeFileStorageService;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -16,7 +17,6 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
-import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
@@ -27,15 +27,15 @@ import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
-import static com.zdmj.common.storage.StoredFile.MAX_SIZE;
+import static com.zdmj.knowledgeService.dto.StoredFile.MAX_SIZE;
 
-/** 用户原文件存储。路径仅由认证用户编号和服务器生成的 UUID 组成。 */
+/** 知识原文件存储。路径仅由认证用户编号和服务器生成的 UUID 组成。 */
 @Service
-public class FileUploadService {
+public class KnowledgeFileStorageServiceImpl implements KnowledgeFileStorageService {
     private final Path root;
 
     /** 检查已有持久化目录并验证写入、原子移动能力，配置错误立即终止启动。 */
-    public FileUploadService(@Value("${knowledge.storage.root}") String directory) {
+    public KnowledgeFileStorageServiceImpl(@Value("${knowledge.storage.root}") String directory) {
         root = Path.of(directory).toAbsolutePath().normalize();
         try {
             if (!Path.of(directory).isAbsolute() || !Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)
@@ -56,6 +56,7 @@ public class FileUploadService {
     }
 
     /** 校验大小、类型和原始名称，并生成尚未写入的文件描述。 */
+    @Override
     public StoredFile prepare(CurrentActor actor, MultipartFile file) {
         if (file == null || file.isEmpty()) {
             throw new BusinessException(ErrorCode.FILE_EMPTY);
@@ -86,34 +87,44 @@ public class FileUploadService {
      * @return 原文件内容摘要
      * @throws BusinessException 读取失败、文件超限或持久化目录不可用
      */
+    @Override
     public String save(CurrentActor actor, StoredFile target, MultipartFile file) {
+        // 1.校验用户归属与路径，创建同目录临时文件。
         Path destination = resolve(actor, target.key());
         Path temporary = destination.resolveSibling(destination.getFileName() + ".part");
         try {
             Files.createDirectories(destination.getParent());
             requireDirectory(destination.getParent());
+            // 2.边读取上传内容边计算摘要，区分请求读取故障与磁盘写入故障。
             MessageDigest digest = sha256();
-            try (InputStream input = new DigestInputStream(uploadInput(file), digest);
-                    var output = FileChannel.open(temporary, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE,
-                            LinkOption.NOFOLLOW_LINKS)) {
-                byte[] buffer = new byte[8192];
-                long size = 0;
-                int count;
-                while ((count = input.read(buffer)) != -1) {
-                    size += count;
-                    if (size > MAX_SIZE) {
-                        throw new BusinessException(ErrorCode.FILE_SIZE_EXCEEDED);
+            try (InputStream input = uploadInput(file)) {
+                try (var output = FileChannel.open(temporary, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE,
+                        LinkOption.NOFOLLOW_LINKS)) {
+                    byte[] buffer = new byte[8192];
+                    long size = 0;
+                    int count;
+                    while ((count = readUpload(input, buffer)) != -1) {
+                        size += count;
+                        if (size > MAX_SIZE) {
+                            throw new BusinessException(ErrorCode.FILE_SIZE_EXCEEDED);
+                        }
+                        digest.update(buffer, 0, count);
+                        var bytes = ByteBuffer.wrap(buffer, 0, count);
+                        while (bytes.hasRemaining()) {
+                            output.write(bytes);
+                        }
                     }
-                    var bytes = ByteBuffer.wrap(buffer, 0, count);
-                    while (bytes.hasRemaining()) {
-                        output.write(bytes);
+                    if (size != target.fileSize()) {
+                        throw new IOException("文件实际长度与声明不一致");
                     }
+                    output.force(true);
+                } catch (IOException exception) {
+                    throw new BusinessException(ErrorCode.FILE_STORAGE_UNAVAILABLE, exception);
                 }
-                if (size != target.fileSize()) {
-                    throw new IOException("文件实际长度与声明不一致");
-                }
-                output.force(true);
+            } catch (IOException exception) {
+                throw new BusinessException(ErrorCode.FILE_READ_FAILED, exception);
             }
+            // 3.校验内容，原子发布正式文件并刷新目录。
             validateContent(temporary, target.contentType());
             if (Files.exists(destination, LinkOption.NOFOLLOW_LINKS)) {
                 throw new IllegalStateException("原文件标识已被使用");
@@ -129,6 +140,7 @@ public class FileUploadService {
     }
 
     /** 打开已授权原文件，调用方负责关闭；缺失或不可读立即返回存储故障。 */
+    @Override
     public InputStream openInputStream(CurrentActor actor, String key) {
         try {
             Path path = resolve(actor, key);
@@ -140,6 +152,7 @@ public class FileUploadService {
     }
 
     /** 删除原文件及未完成写入的临时文件；已经不存在时视为清理完成。 */
+    @Override
     public void delete(CurrentActor actor, String key) {
         try {
             Path path = resolve(actor, key);
@@ -154,24 +167,16 @@ public class FileUploadService {
     /** 请求输入故障与磁盘写入故障分别保留对应异常语义。 */
     private InputStream uploadInput(MultipartFile file) {
         try {
-            return new FilterInputStream(file.getInputStream()) {
-                @Override
-                public int read(byte[] bytes, int offset, int length) {
-                    try {
-                        return in.read(bytes, offset, length);
-                    } catch (IOException exception) {
-                        throw new BusinessException(ErrorCode.FILE_READ_FAILED, exception);
-                    }
-                }
-                @Override
-                public void close() {
-                    try {
-                        in.close();
-                    } catch (IOException exception) {
-                        throw new BusinessException(ErrorCode.FILE_READ_FAILED, exception);
-                    }
-                }
-            };
+            return file.getInputStream();
+        } catch (IOException exception) {
+            throw new BusinessException(ErrorCode.FILE_READ_FAILED, exception);
+        }
+    }
+
+    /** 上传输入读取失败在发生位置转换，保留原始原因。 */
+    private int readUpload(InputStream input, byte[] buffer) {
+        try {
+            return input.read(buffer, 0, buffer.length);
         } catch (IOException exception) {
             throw new BusinessException(ErrorCode.FILE_READ_FAILED, exception);
         }

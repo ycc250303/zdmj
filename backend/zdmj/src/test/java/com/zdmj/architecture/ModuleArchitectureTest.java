@@ -61,12 +61,26 @@ class ModuleArchitectureTest {
     @ArchTest
     static final ArchRule business_receives_identity_explicitly = noClasses()
             .that().resideInAnyPackage("..service..", "..support..", "..controller..",
-                    "com.zdmj.common.context..", "com.zdmj.common.storage..", "com.zdmj.common.util..")
+                    "com.zdmj.common.context..", "com.zdmj.common.document..")
             .should().dependOnClassesThat().haveFullyQualifiedName(
                     "org.springframework.security.core.context.SecurityContextHolder")
             .orShould().dependOnClassesThat().haveFullyQualifiedName("java.lang.ThreadLocal")
             .orShould().dependOnClassesThat().haveFullyQualifiedName(
                     "org.springframework.web.context.request.RequestContextHolder");
+
+    @ArchTest
+    static final ArchRule knowledge_file_storage_stays_inside_knowledge = noClasses()
+            .that().resideOutsideOfPackage("com.zdmj.knowledgeService..")
+            .should().dependOnClassesThat().haveFullyQualifiedName(
+                    "com.zdmj.knowledgeService.service.KnowledgeFileStorageService")
+            .orShould().dependOnClassesThat().haveFullyQualifiedName(
+                    "com.zdmj.knowledgeService.service.impl.KnowledgeFileStorageServiceImpl")
+            .orShould().dependOnClassesThat().haveFullyQualifiedName(
+                    "com.zdmj.knowledgeService.dto.StoredFile");
+
+    @ArchTest
+    static final ArchRule old_common_storage_and_util_packages_are_empty = classes()
+            .should().resideOutsideOfPackages("com.zdmj.common.storage..", "com.zdmj.common.util..");
 
     @ArchTest
     static final ArchRule user_auth_does_not_depend_on_ai = noClasses()
