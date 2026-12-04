@@ -8,7 +8,6 @@ import org.springframework.ai.embedding.EmbeddingModel;
 import org.springframework.ai.model.openai.autoconfigure.OpenAiChatAutoConfiguration;
 import org.springframework.ai.model.openai.autoconfigure.OpenAiEmbeddingAutoConfiguration;
 import org.springframework.ai.model.openai.autoconfigure.OpenAiEmbeddingProperties;
-import org.springframework.ai.retry.autoconfigure.SpringAiRetryAutoConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
@@ -20,8 +19,7 @@ class PlatformModelConfigurationTest {
     void platformConfiguration_shouldOnlyCreateEmbeddingModel() {
         new ApplicationContextRunner()
                 .withInitializer(new ConfigDataApplicationContextInitializer())
-                .withConfiguration(AutoConfigurations.of(SpringAiRetryAutoConfiguration.class,
-                        OpenAiChatAutoConfiguration.class, OpenAiEmbeddingAutoConfiguration.class))
+                .withConfiguration(AutoConfigurations.of(OpenAiChatAutoConfiguration.class, OpenAiEmbeddingAutoConfiguration.class))
                 .withPropertyValues("spring.config.location=classpath:/application.yml",
                         "spring.config.import=classpath:/empty.env[.properties]",
                         "SPRING_AI_OPENAI_API_KEY=test-platform-key",
@@ -29,7 +27,7 @@ class PlatformModelConfigurationTest {
                 .run(context -> {
                     assertThat(context).hasNotFailed().doesNotHaveBean(ChatModel.class)
                             .hasSingleBean(EmbeddingModel.class);
-                    var options = context.getBean(OpenAiEmbeddingProperties.class).getOptions();
+                    var options = context.getBean(OpenAiEmbeddingProperties.class).toOptions();
                     assertThat(options.getModel()).isEqualTo("text-embedding-v4");
                     assertThat(options.getDimensions()).isEqualTo(1024);
                 });

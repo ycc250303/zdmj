@@ -5,7 +5,7 @@ import java.util.List;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 
@@ -71,6 +71,6 @@ public record KnowledgeRetrievalRequest(
                 parsedIds.add(id.longValue());
             }
         }
-        return new KnowledgeRetrievalRequest(query.textValue(), parsedIds, flag != null && flag.booleanValue());
+        return new KnowledgeRetrievalRequest(query.textValue(), parsedIds, flag != null && !flag.isNull() && flag.booleanValue());
     }
 }

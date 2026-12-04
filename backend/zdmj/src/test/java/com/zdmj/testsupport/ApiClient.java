@@ -9,7 +9,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
-import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.test.web.servlet.request.AbstractMockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 
 import com.jayway.jsonpath.JsonPath;
@@ -43,7 +43,7 @@ public final class ApiClient {
         return exchange(MockMvcRequestBuilders.delete(PREFIX + path), token, null);
     }
 
-    public MvcResult exchange(MockHttpServletRequestBuilder builder, String token, String json) throws Exception {
+    public MvcResult exchange(AbstractMockHttpServletRequestBuilder<?> builder, String token, String json) throws Exception {
         builder.header(HttpHeaders.AUTHORIZATION, "Bearer " + token);
         if (json != null) {
             builder.contentType(MediaType.APPLICATION_JSON).content(json);
@@ -51,7 +51,7 @@ public final class ApiClient {
         return mockMvc.perform(builder).andReturn();
     }
 
-    public ResultActions perform(MockHttpServletRequestBuilder builder) throws Exception {
+    public ResultActions perform(AbstractMockHttpServletRequestBuilder<?> builder) throws Exception {
         return mockMvc.perform(builder);
     }
 

@@ -25,7 +25,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import com.zdmj.aiService.api.ModelGateway;
 import com.zdmj.aiService.support.ModelClientFactory;
-import com.zdmj.aiService.support.UserModelConfigurationReader;
+import com.zdmj.aiService.service.UserLlmConfigService;
 import com.zdmj.aiService.service.impl.ModelGatewayImpl;
 import com.zdmj.common.prompt.PromptLoader;
 import com.zdmj.common.context.CurrentActor;
@@ -133,7 +133,7 @@ public class ExternalAiStubConfig {
      */
     @Bean
     @Primary
-    ModelGateway testModelGateway(PromptLoader promptLoader, UserModelConfigurationReader configurationReader,
+    ModelGateway testModelGateway(PromptLoader promptLoader, UserLlmConfigService configurationReader,
             ModelClientFactory clients, ChatModel chatModel) {
         return new StubModelGateway(promptLoader, configurationReader, clients, chatModel);
     }
@@ -255,7 +255,7 @@ public class ExternalAiStubConfig {
 
         private final ChatClient plain;
 
-        StubModelGateway(PromptLoader promptLoader, UserModelConfigurationReader configurationReader,
+        StubModelGateway(PromptLoader promptLoader, UserLlmConfigService configurationReader,
                 ModelClientFactory clients, ChatModel chatModel) {
             super(promptLoader, configurationReader, clients);
             this.plain = ChatClient.builder(chatModel).build();

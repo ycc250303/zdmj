@@ -1,9 +1,9 @@
 package com.zdmj.resumeService.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
 import com.zdmj.aiService.api.ModelGateway;
 import com.zdmj.aiService.api.ModelRequest;
 import com.zdmj.common.context.CurrentActor;
@@ -452,7 +452,7 @@ public class StudentCapabilityProfileServiceImpl implements StudentCapabilityPro
         }
         try {
             return objectMapper.writeValueAsString(value);
-        } catch (JsonProcessingException exception) {
+        } catch (JacksonException exception) {
             throw new IllegalStateException("能力画像结果无法序列化", exception);
         }
     }
@@ -460,7 +460,7 @@ public class StudentCapabilityProfileServiceImpl implements StudentCapabilityPro
     private <T> T readJson(String raw, Class<T> type) {
         try {
             return objectMapper.readValue(raw, type);
-        } catch (JsonProcessingException exception) {
+        } catch (JacksonException exception) {
             throw new IllegalStateException("能力画像结果无法读取", exception);
         }
     }
@@ -468,7 +468,7 @@ public class StudentCapabilityProfileServiceImpl implements StudentCapabilityPro
     private <T> T readJson(String raw, TypeReference<T> type) {
         try {
             return objectMapper.readValue(raw, type);
-        } catch (JsonProcessingException exception) {
+        } catch (JacksonException exception) {
             throw new IllegalStateException("能力画像结果无法读取", exception);
         }
     }

@@ -1,12 +1,16 @@
 package com.zdmj.aiService.service.impl;
 
-import com.zdmj.aiService.dto.ResolvedModelConfiguration;
+import org.springframework.ai.chat.prompt.ChatOptions;
+import com.openai.errors.OpenAIException;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import com.zdmj.aiService.dto.ResolvedModelConfig;
 import com.zdmj.aiService.dto.UserLlmConfigRequest;
 import com.zdmj.aiService.enums.ModelCode;
 import com.zdmj.aiService.mapper.UserLlmConfigMapper;
 import com.zdmj.aiService.support.ModelClientFactory;
-import com.zdmj.aiService.support.UserApiKeyCipher;
-import com.zdmj.aiService.support.UserModelConfigurationReader;
+import org.springframework.security.crypto.encrypt.TextEncryptor;
+import com.zdmj.aiService.entity.UserLlmConfig;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
@@ -16,7 +20,6 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Optional;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -48,51 +51,48 @@ class UserLlmConfigServiceImplTest {
     @Mock
     private UserLlmConfigMapper mapper;
     @Mock
-    private UserApiKeyCipher cipher;
+    private TextEncryptor cipher;
     @Mock
     private ModelClientFactory clients;
     @Mock
     private ChatModel probe;
-    @Mock
-    private UserModelConfigurationReader reader;
 
     private UserLlmConfigServiceImpl service;
 
     @BeforeEach
     void setUp() {
-        service = new UserLlmConfigServiceImpl(mapper, cipher, clients, reader,
+        service = new UserLlmConfigServiceImpl(mapper, cipher, clients,
                 Clock.fixed(Instant.parse("2026-11-09T00:00:00Z"), ZoneOffset.UTC),
                 new TransactionTemplate(mock(PlatformTransactionManager.class)));
     }
 
     @Test
-    void getMyConfig_shouldUseSharedReaderAndOnlyExposeMaskedKey() {
+    void getMyConfig_shouldReadConfigurationAndOnlyExposeMaskedKey() {
         CurrentActor actor = new CurrentActor(7L);
-        when(reader.find(actor)).thenReturn(Optional.of(
-                new ResolvedModelConfiguration(ModelCode.DEEPSEEK_FLASH, "sk-secret-key")));
+        when(mapper.selectById(7L)).thenReturn(config("deepseek-flash", "ciphertext"));
+        when(cipher.decrypt("ciphertext")).thenReturn("sk-secret-key");
 
         var response = service.getMyConfig(actor);
 
         assertEquals(true, response.configured());
         assertEquals("deepseek-flash", response.modelCode());
         assertEquals(ModelCode.DEEPSEEK_FLASH.displayName(), response.modelDisplayName());
-        assertEquals(UserApiKeyCipher.mask("sk-secret-key"), response.apiKeyMasked());
+        assertEquals("sk-****-key", response.apiKeyMasked());
         assertEquals(Arrays.stream(ModelCode.values()).map(ModelCode::code).toList(),
                 response.models().stream().map(option -> option.code()).toList());
-        verifyNoInteractions(mapper, cipher);
+        verify(mapper).selectById(7L);
+        verify(cipher).decrypt("ciphertext");
     }
 
     @Test
     void getMyConfig_whenNoRecord_shouldReturnUnconfigured() {
-        when(reader.find(new CurrentActor(7L))).thenReturn(Optional.empty());
-
         var response = service.getMyConfig(new CurrentActor(7L));
 
         assertEquals(false, response.configured());
         assertEquals(ModelCode.values().length, response.models().size());
         Assertions.assertNull(response.apiKeyMasked());
         Assertions.assertNull(response.modelCode());
-        verifyNoInteractions(mapper, cipher);
+        verifyNoInteractions(cipher);
     }
 
     @Test
@@ -107,13 +107,14 @@ class UserLlmConfigServiceImplTest {
     @Test
     void save_whenWriteCountInvalid_shouldExposeImplementationFailure() {
         when(clients.buildProbe(ModelCode.DEEPSEEK_FLASH, "secret")).thenReturn(probe);
+        when(probe.getOptions()).thenReturn(ChatOptions.builder().build());
         when(probe.call(any(Prompt.class)))
                 .thenReturn(new ChatResponse(List.of(new Generation(new AssistantMessage("pong")))));
         when(cipher.encrypt("secret")).thenReturn("ciphertext");
         when(mapper.upsert(any())).thenReturn(0);
 
         assertThrows(IllegalStateException.class,
-                () -> service.saveMyConfig(new CurrentActor(7L), request(" DEEPSEEK-V4-FLASH ", " secret ")));
+                () -> service.saveMyConfig(new CurrentActor(7L), request(" DEEPSEEK-FLASH ", " secret ")));
 
         verify(mapper).upsert(ArgumentMatchers.argThat(config ->
                 config.getUserId().equals(7L) && config.getModelCode().equals("deepseek-flash")
@@ -132,11 +133,13 @@ class UserLlmConfigServiceImplTest {
         verifyNoInteractions(mapper, cipher);
     }
 
-    @Test
-    void save_whenProbeFails_shouldPreserveCauseAndReturnExistingError() {
-        ResourceAccessException failure =
-                new ResourceAccessException("probe unavailable");
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void save_whenProbeFails_shouldPreserveCauseAndReturnExistingError(boolean sdkFailure) {
+        RuntimeException failure = sdkFailure ? new OpenAIException("probe unavailable")
+                : new ResourceAccessException("probe unavailable");
         when(clients.buildProbe(ModelCode.DEEPSEEK_FLASH, "key")).thenReturn(probe);
+        when(probe.getOptions()).thenReturn(ChatOptions.builder().build());
         when(probe.call(any(Prompt.class))).thenThrow(failure);
 
         BusinessException exception = assertThrows(BusinessException.class,
@@ -171,5 +174,148 @@ class UserLlmConfigServiceImplTest {
         UserLlmConfigRequest request = new UserLlmConfigRequest(modelCode, apiKey);
 
         return request;
+    }
+
+    @Test
+    void find_whenActorMissing_shouldRejectWithoutReadingStorage() {
+        assertEquals(ErrorCode.USER_NOT_LOGIN,
+                assertThrows(BusinessException.class, () -> service.findConfig(null)).getErrorCode());
+
+        verifyNoInteractions(mapper, cipher);
+    }
+
+    @Test
+    void find_whenConfigMissing_shouldReturnEmpty() {
+        when(mapper.selectById(7L)).thenReturn(null);
+
+        Assertions.assertTrue(service.findConfig(new CurrentActor(7L)).isEmpty());
+        verify(cipher, never()).decrypt(ArgumentMatchers.any());
+    }
+
+    @Test
+    void find_whenConfigExists_shouldParseModelAndTrimDecryptedKey() {
+        UserLlmConfig config = config("qwen3.8-flash", "ciphertext");
+        when(mapper.selectById(7L)).thenReturn(config);
+        when(cipher.decrypt("ciphertext")).thenReturn("  secret-key  ");
+
+        ResolvedModelConfig resolved = service.findConfig(new CurrentActor(7L)).orElseThrow();
+        assertEquals(ModelCode.QWEN_PLUS, resolved.model());
+        assertEquals("secret-key", resolved.apiKey());
+        Assertions.assertFalse(resolved.toString().contains("secret-key"));
+    }
+
+    @Test
+    void find_whenDecryptedKeyBlank_shouldRejectInvalidConfig() {
+        UserLlmConfig config = config("deepseek-flash", "ciphertext");
+        when(mapper.selectById(7L)).thenReturn(config);
+        when(cipher.decrypt("ciphertext")).thenReturn("  ");
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> service.findConfig(new CurrentActor(7L)));
+
+        assertEquals(ErrorCode.USER_LLM_CONFIG_INVALID, exception.getErrorCode());
+    }
+
+    @Test
+    void find_whenStorageFails_shouldPropagateFailure() {
+        IllegalStateException storageFailure = new IllegalStateException("storage unavailable");
+        when(mapper.selectById(7L)).thenThrow(storageFailure);
+        Assertions.assertSame(storageFailure,
+                assertThrows(IllegalStateException.class, () -> service.findConfig(new CurrentActor(7L))));
+        verifyNoInteractions(cipher);
+    }
+
+    @Test
+    void resolvedConfiguration_shouldRejectIncompleteValuesAndHideKey() {
+        assertThrows(NullPointerException.class, () -> new ResolvedModelConfig(null, "secret"));
+        assertThrows(IllegalArgumentException.class,
+                () -> new ResolvedModelConfig(ModelCode.DEEPSEEK_FLASH, null));
+        assertThrows(IllegalArgumentException.class,
+                () -> new ResolvedModelConfig(ModelCode.DEEPSEEK_FLASH, "  "));
+        ResolvedModelConfig config = new ResolvedModelConfig(ModelCode.DEEPSEEK_FLASH, "  secret  ");
+        assertEquals("secret", config.apiKey());
+        Assertions.assertFalse(config.toString().contains("secret"));
+    }
+
+    private static UserLlmConfig config(String modelCode, String ciphertext) {
+        UserLlmConfig config = new UserLlmConfig();
+        config.setUserId(7L);
+        config.setModelCode(modelCode);
+        config.setApiKeyCiphertext(ciphertext);
+        return config;
+    }
+
+    @Test
+    void encryptor_whenPasswordMissingOrInvalid_shouldRejectStartup() {
+        for (String password : new String[] {null, "  ", "abc", "not-hex-zz"}) {
+            BusinessException failure = assertThrows(BusinessException.class,
+                    () -> UserLlmConfigServiceImpl.userModelKeyEncryptor(password));
+            assertEquals(ErrorCode.USER_LLM_API_KEY_DECRYPT_FAILED, failure.getErrorCode());
+        }
+    }
+
+    @Test
+    void saveAndFind_shouldEncryptAtRestAndReadHistoricalCiphertext() {
+        var encryptor = UserLlmConfigServiceImpl.userModelKeyEncryptor(" 0123456789abcdef0123456789abcdef ");
+        service = new UserLlmConfigServiceImpl(mapper, encryptor, clients, Clock.systemUTC(),
+                new TransactionTemplate(mock(PlatformTransactionManager.class)));
+        when(clients.buildProbe(ModelCode.DEEPSEEK_FLASH, "sk-test-secret")).thenReturn(probe);
+        when(probe.getOptions()).thenReturn(ChatOptions.builder().build());
+        when(probe.call(any(Prompt.class)))
+                .thenReturn(new ChatResponse(List.of(new Generation(new AssistantMessage("pong")))));
+        var saved = org.mockito.ArgumentCaptor.forClass(UserLlmConfig.class);
+        when(mapper.upsert(saved.capture())).thenReturn(1);
+
+        service.saveMyConfig(new CurrentActor(7L), request("deepseek-flash", "sk-test-secret"));
+
+        Assertions.assertNotEquals("sk-test-secret", saved.getValue().getApiKeyCiphertext());
+        when(mapper.selectById(7L)).thenReturn(saved.getValue());
+        assertEquals("sk-test-secret", service.findConfig(new CurrentActor(7L)).orElseThrow().apiKey());
+        // 使用既有算法和盐产生的密文验证兼容性。
+        String historical = org.springframework.security.crypto.encrypt.Encryptors.text(
+                "0123456789abcdef0123456789abcdef", "7a646d6a757365726c6c6d00").encrypt("historical-key");
+        when(mapper.selectById(7L)).thenReturn(config("deepseek-flash", historical));
+        assertEquals("historical-key", service.findConfig(new CurrentActor(7L)).orElseThrow().apiKey());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"short", "12345678", "123456789", "sk-abcdefghijklmn"})
+    void getMyConfig_shouldMaskKeyAccordingToLength(String key) {
+        when(mapper.selectById(7L)).thenReturn(config("deepseek-flash", "ciphertext"));
+        when(cipher.decrypt("ciphertext")).thenReturn("  " + key + "  ");
+
+        String expected = key.length() <= 8 ? "****"
+                : key.substring(0, 3) + "****" + key.substring(key.length() - 4);
+        assertEquals(expected, service.getMyConfig(new CurrentActor(7L)).apiKeyMasked());
+    }
+
+    @Test
+    void find_whenDecryptFails_shouldPreserveCause() {
+        when(mapper.selectById(7L)).thenReturn(config("deepseek-flash", "ciphertext"));
+        var failure = new IllegalArgumentException("invalid ciphertext");
+        when(cipher.decrypt("ciphertext")).thenThrow(failure);
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> service.findConfig(new CurrentActor(7L)));
+
+        assertEquals(ErrorCode.USER_LLM_API_KEY_DECRYPT_FAILED, exception.getErrorCode());
+        assertSame(failure, exception.getCause());
+    }
+
+    @Test
+    void save_whenEncryptFails_shouldPreserveCauseAndAvoidStorage() {
+        when(clients.buildProbe(ModelCode.DEEPSEEK_FLASH, "key")).thenReturn(probe);
+        when(probe.getOptions()).thenReturn(ChatOptions.builder().build());
+        when(probe.call(any(Prompt.class)))
+                .thenReturn(new ChatResponse(List.of(new Generation(new AssistantMessage("pong")))));
+        var failure = new IllegalStateException("encrypt unavailable");
+        when(cipher.encrypt("key")).thenThrow(failure);
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> service.saveMyConfig(new CurrentActor(7L), request("deepseek-flash", "key")));
+
+        assertEquals(ErrorCode.USER_LLM_API_KEY_ENCRYPT_FAILED, exception.getErrorCode());
+        assertSame(failure, exception.getCause());
+        verifyNoInteractions(mapper);
     }
 }

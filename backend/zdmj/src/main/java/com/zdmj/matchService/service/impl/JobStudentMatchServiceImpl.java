@@ -2,9 +2,9 @@ package com.zdmj.matchService.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
 import com.zdmj.aiService.api.ModelGateway;
 import com.zdmj.aiService.api.ModelRequest;
 import com.zdmj.common.context.CurrentActor;
@@ -543,7 +543,7 @@ public class JobStudentMatchServiceImpl implements JobStudentMatchService, JobMa
         try {
             byte[] input = objectMapper.writeValueAsBytes(List.of(job, profile, weights));
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(input));
-        } catch (NoSuchAlgorithmException | JsonProcessingException exception) {
+        } catch (NoSuchAlgorithmException | JacksonException exception) {
             throw new IllegalStateException("人岗匹配输入摘要无法生成", exception);
         }
     }
@@ -570,7 +570,7 @@ public class JobStudentMatchServiceImpl implements JobStudentMatchService, JobMa
     private String writeJson(Object value) {
         try {
             return objectMapper.writeValueAsString(value);
-        } catch (JsonProcessingException exception) {
+        } catch (JacksonException exception) {
             throw new IllegalStateException("人岗匹配结果无法序列化", exception);
         }
     }
@@ -602,7 +602,7 @@ public class JobStudentMatchServiceImpl implements JobStudentMatchService, JobMa
         }
         try {
             return objectMapper.readValue(raw, typeRef);
-        } catch (JsonProcessingException exception) {
+        } catch (JacksonException exception) {
             throw new IllegalStateException("人岗匹配结果无法读取", exception);
         }
     }

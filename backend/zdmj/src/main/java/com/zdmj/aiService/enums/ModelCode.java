@@ -1,6 +1,11 @@
 package com.zdmj.aiService.enums;
 
 import java.util.Map;
+import com.fasterxml.jackson.annotation.JsonFormat;
+import com.fasterxml.jackson.annotation.JsonIncludeProperties;
+import com.fasterxml.jackson.annotation.JsonProperty;
+import lombok.Getter;
+import lombok.experimental.Accessors;
 
 import org.springframework.util.StringUtils;
 
@@ -10,6 +15,10 @@ import com.zdmj.common.exception.ErrorCode;
 /**
  * 可选对话模型。{@code code} 为配置与接口中的模型码，{@code apiModelName} 为供应商模型名。
  */
+@Getter
+@Accessors(fluent = true)
+@JsonFormat(shape = JsonFormat.Shape.OBJECT)
+@JsonIncludeProperties({"code", "displayName"})
 public enum ModelCode {
 
     QWEN_PLUS("qwen3.8-flash", "通义千问 3.8 Flash",
@@ -21,15 +30,52 @@ public enum ModelCode {
     DEEPSEEK_PRO("deepseek-v4-pro", "DeepSeek V4 Pro (2026-04-24)",
             "https://api.deepseek.com", "deepseek-v4-pro");
 
-    /** 配置与接口使用的模型码 */
+    /**
+     * 获取配置保存与接口传递使用的规范模型编号。
+     *
+     * <p>输入参数：无。
+     *
+     * @return 规范模型编号
+     */
+    @JsonProperty("code")
     private final String code;
-    /** 展示名称 */
+
+    /**
+     * 获取用户选择模型时展示的名称。
+     *
+     * <p>输入参数：无。
+     *
+     * @return 模型展示名称
+     */
+    @JsonProperty("displayName")
     private final String displayName;
-    /** OpenAI 兼容接口根地址；不包含版本后缀或末尾斜线，对话统一追加 /v1/chat/completions。 */
+
+    /**
+     * 获取供应商模型服务的根地址。
+     *
+     * <p>输入参数：无。
+     *
+     * @return 不包含版本后缀和末尾斜线的根地址
+     */
     private final String baseUrl;
-    /** 发给供应商的模型名 */
+
+    /**
+     * 获取模型调用请求使用的实际模型名称。
+     *
+     * <p>输入参数：无。
+     *
+     * @return 供应商识别的模型名称
+     */
     private final String apiModelName;
 
+    /**
+     * 定义用户可选模型及其供应商调用信息。
+     *
+     * @param code 配置持久化和接口传递使用的规范模型编号
+     * @param displayName 设置页面展示名称
+     * @param baseUrl 不包含版本后缀和末尾斜线的供应商根地址
+     * @param apiModelName 发送给供应商的实际模型名称
+     */
     ModelCode(String code, String displayName, String baseUrl, String apiModelName) {
         this.code = code;
         this.displayName = displayName;
@@ -37,23 +83,11 @@ public enum ModelCode {
         this.apiModelName = apiModelName;
     }
 
-    public String code() {
-        return code;
-    }
-
-    public String displayName() {
-        return displayName;
-    }
-
-    public String baseUrl() {
-        return baseUrl;
-    }
-
-    public String apiModelName() {
-        return apiModelName;
-    }
-
-    /** 返回该目录项关闭思考模式所需的供应商请求参数。 */
+    /**
+     * 获取当前模型关闭思考模式所需的供应商扩展参数。
+     *
+     * @return 当前目录项对应的不可修改参数映射
+     */
     public Map<String, Object> thinkingDisabledExtraBody() {
         return switch (this) {
             case QWEN_PLUS, QWEN_MAX -> Map.of("enable_thinking", false);
@@ -62,11 +96,10 @@ public enum ModelCode {
     }
 
     /**
-     * 按模型码解析目录项。旧码 {@code qwen3.6-plus}、{@code qwen3.7-max} 分别对应通义 Flash 与 Max，
-     * {@code deepseek-v4-flash} 对应 DeepSeek V4.1 Flash。
+     * 按当前模型目录的编号解析模型，忽略大小写和首尾空白。
      *
-     * @param modelCode 模型码
-     * @return 目录项
+     * @param modelCode 当前目录中的模型编号
+     * @return 与模型编号对应的目录项
      * @throws BusinessException 模型码为空或不在目录内时抛出 {@link ErrorCode#USER_LLM_CONFIG_INVALID}
      */
     public static ModelCode fromCode(String modelCode) {
@@ -74,15 +107,6 @@ public enum ModelCode {
             throw new BusinessException(ErrorCode.USER_LLM_CONFIG_INVALID);
         }
         String normalized = modelCode.trim();
-        if ("qwen3.6-plus".equalsIgnoreCase(normalized)) {
-            return QWEN_PLUS;
-        }
-        if ("qwen3.7-max".equalsIgnoreCase(normalized)) {
-            return QWEN_MAX;
-        }
-        if ("deepseek-v4-flash".equalsIgnoreCase(normalized)) {
-            return DEEPSEEK_FLASH;
-        }
         for (ModelCode value : values()) {
             if (value.code.equalsIgnoreCase(normalized)) {
                 return value;

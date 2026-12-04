@@ -9,7 +9,7 @@ import java.sql.DriverManager;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.support.EncodedResource;
 import org.springframework.jdbc.datasource.init.ScriptUtils;
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 
 /**
  * 用仓库根目录的 sql/pgsql.sql 初始化测试库，不复制第二份 Schema。
@@ -21,7 +21,7 @@ public final class SchemaInitializer {
     private SchemaInitializer() {
     }
 
-    public static void apply(PostgreSQLContainer<?> postgres) {
+    public static void apply(PostgreSQLContainer postgres) {
         if (applied) {
             return;
         }

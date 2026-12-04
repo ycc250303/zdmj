@@ -28,9 +28,10 @@ import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -96,6 +97,7 @@ class UserLlmConfigFlowIT extends IntegrationTestBase {
         actor = new CurrentActor(user.getId());
         token = testJwt.authorize(user);
         probe = mock(ChatModel.class);
+        when(probe.getOptions()).thenReturn(ChatOptions.builder().build());
         when(clients.buildProbe(any(), any())).thenAnswer(invocation -> {
             assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
             return probe;
@@ -113,6 +115,9 @@ class UserLlmConfigFlowIT extends IntegrationTestBase {
         assertThat(JsonPath.<List<String>>read(absent, "$.data.models[*].code"))
                 .containsExactly(Arrays.stream(ModelCode.values()).map(ModelCode::code).toArray(String[]::new));
 
+        for (var option : JsonPath.<List<java.util.Map<String, Object>>>read(absent, "$.data.models")) {
+            assertThat(option).containsOnlyKeys("code", "displayName");
+        }
         ChatModel original = modelReplying("原配置回复");
         ChatModel updated = modelReplying("更新配置回复");
         when(clients.buildUserModel(ModelCode.DEEPSEEK_FLASH, "sk-original-secret")).thenReturn(original);
@@ -182,6 +187,9 @@ class UserLlmConfigFlowIT extends IntegrationTestBase {
         ApiClient.assertProblem(api.put("", "/users/llm-config", config("deepseek-flash", "secret")), 401, 1002);
         ApiClient.assertProblem(api.delete("", "/users/llm-config"), 401, 1002);
         ApiClient.assertProblem(api.put(token, "/users/llm-config", config("invalid", "secret")), 400, 2011);
+        for (String modelCode : List.of("qwen3.6-plus", "qwen3.7-max", "deepseek-v4-flash")) {
+            ApiClient.assertProblem(api.put(token, "/users/llm-config", config(modelCode, "secret")), 400, 2011);
+        }
         ApiClient.assertProblem(api.put(token, "/users/llm-config", config("deepseek-flash", " ")), 400, 1001);
         assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM user_llm_config", Integer.class)).isZero();
     }
@@ -220,7 +228,7 @@ class UserLlmConfigFlowIT extends IntegrationTestBase {
 
     @Test
     void 配置保存_规范化模型编号并保留创建时间() throws Exception {
-        ApiClient.requireOk(api.put(token, "/users/llm-config", config(" DEEPSEEK-V4-FLASH ", "  secret  ")));
+        ApiClient.requireOk(api.put(token, "/users/llm-config", config(" DEEPSEEK-FLASH ", "  secret  ")));
         assertThat(jdbcTemplate.queryForObject("SELECT model_code FROM user_llm_config WHERE user_id = ?",
                 String.class, actor.userId())).isEqualTo("deepseek-flash");
         jdbcTemplate.update("UPDATE user_llm_config SET created_at = '2020-01-01', updated_at = '2020-01-01' WHERE user_id = ?",
@@ -342,6 +350,7 @@ class UserLlmConfigFlowIT extends IntegrationTestBase {
 
     private static ChatModel modelReplying(String reply) {
         ChatModel model = mock(ChatModel.class);
+        when(model.getOptions()).thenReturn(ChatOptions.builder().build());
         ChatResponse response = new ChatResponse(List.of(new Generation(new AssistantMessage(reply))));
         when(model.call(any(Prompt.class))).thenReturn(response);
         when(model.stream(any(Prompt.class))).thenReturn(Flux.just(response));

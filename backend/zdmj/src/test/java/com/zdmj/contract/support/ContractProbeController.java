@@ -63,7 +63,7 @@ public class ContractProbeController {
 
     @GetMapping("/no-resource")
     void noResource() throws NoResourceFoundException {
-        throw new NoResourceFoundException(HttpMethod.GET, "/missing");
+        throw new NoResourceFoundException(HttpMethod.GET, "/missing", "missing");
     }
 
     @GetMapping("/uncaught")

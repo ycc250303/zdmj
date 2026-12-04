@@ -1,8 +1,8 @@
 package com.zdmj.jobService.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.common.model.PageDTO;
@@ -114,7 +114,7 @@ public class JobServiceImpl implements JobService, JobReader {
         if (cachedJson != null) {
             try {
                 return objectMapper.readValue(cachedJson, JobListItemResponse.class);
-            } catch (JsonProcessingException exception) {
+            } catch (JacksonException exception) {
                 throw new IllegalStateException("岗位详情缓存无法解析: " + detailKey, exception);
             }
         }
@@ -127,7 +127,7 @@ public class JobServiceImpl implements JobService, JobReader {
         }
         try {
             cacheIfUnchanged(version, detailKey, objectMapper.writeValueAsString(dto), DETAIL_TTL_SECONDS);
-        } catch (JsonProcessingException exception) {
+        } catch (JacksonException exception) {
             throw new IllegalStateException("岗位详情无法写入缓存: " + detailKey, exception);
         }
         return dto;

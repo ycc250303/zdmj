@@ -1,6 +1,6 @@
 package com.zdmj.integration.resume;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.jayway.jsonpath.JsonPath;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.ErrorCode;
@@ -33,9 +33,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
+import tools.jackson.databind.json.JsonMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -262,7 +262,7 @@ class ResumeFlowIT extends IntegrationTestBase {
         second.put(field, "失败条目");
         var items = List.of(first, second);
         var actor = new CurrentActor(user.getId());
-        var mapper = Jackson2ObjectMapperBuilder.json().build();
+        var mapper = JsonMapper.builder().build();
         jdbcTemplate.execute("ALTER TABLE " + table + " ADD CONSTRAINT test_reject_resume_section CHECK (" + field + " <> '失败条目')");
         try {
             Assertions.assertThatThrownBy(() -> {

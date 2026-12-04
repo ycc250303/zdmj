@@ -24,6 +24,9 @@ import jakarta.validation.Valid;
 
 import lombok.RequiredArgsConstructor;
 
+/**
+ * 提供当前用户模型配置的查询、校验保存和删除接口，负责请求校验、身份传递与响应包装。
+ */
 @RestController
 @RequestMapping("/users/llm-config")
 @RequiredArgsConstructor

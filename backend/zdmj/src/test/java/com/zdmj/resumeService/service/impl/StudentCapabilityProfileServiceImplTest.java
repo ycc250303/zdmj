@@ -2,9 +2,10 @@ package com.zdmj.resumeService.service.impl;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import com.zdmj.aiService.api.ModelGateway;
 import com.zdmj.aiService.api.ModelRequest;
 import com.zdmj.common.context.CurrentActor;
@@ -91,7 +92,7 @@ class StudentCapabilityProfileServiceImplTest {
         initMybatisPlusLambdaCache();
         clock.setInstant(Instant.parse("2026-11-29T02:00:00Z"));
         lenient().when(transactionManager.getTransaction(any())).thenReturn(transactionStatus);
-        service = spy(new StudentCapabilityProfileServiceImpl(studentCapabilityProfileMapper, modelGateway, new ObjectMapper(),
+        service = spy(new StudentCapabilityProfileServiceImpl(studentCapabilityProfileMapper, modelGateway, JsonMapper.builder().configureForJackson2().build(),
                 textExtractor, new JobRoleDetectionServiceImpl(modelGateway), new TransactionTemplate(transactionManager), clock));
     }
 
@@ -414,7 +415,7 @@ class StudentCapabilityProfileServiceImplTest {
         IllegalStateException ex = assertThrows(IllegalStateException.class,
                 () -> service.getCurrentUserProfileOrNull(actor));
 
-        assertInstanceOf(JsonProcessingException.class, ex.getCause());
+        assertInstanceOf(JacksonException.class, ex.getCause());
         verify(studentCapabilityProfileMapper, never()).insertIfAbsent(any(StudentCapabilityProfile.class));
         verify(studentCapabilityProfileMapper, never()).replaceIfRevision(any(StudentCapabilityProfile.class), anyLong());
     }
@@ -486,7 +487,7 @@ class StudentCapabilityProfileServiceImplTest {
         IllegalStateException ex = assertThrows(IllegalStateException.class,
                 () -> ReflectionTestUtils.invokeMethod(service, "toJson", invalid));
 
-        assertInstanceOf(JsonProcessingException.class, ex.getCause());
+        assertInstanceOf(JacksonException.class, ex.getCause());
     }
 
     @Test
@@ -495,7 +496,7 @@ class StudentCapabilityProfileServiceImplTest {
 
         ReflectionTestUtils.setField(service, "objectMapper", new ObjectMapper() {
             @Override
-            public String writeValueAsString(Object value) throws JsonProcessingException {
+            public String writeValueAsString(Object value) throws JacksonException {
                 if (value instanceof StudentCapabilityScoreDetail) {
                     throw new JsonWriteFailure("score");
                 }
@@ -513,7 +514,7 @@ class StudentCapabilityProfileServiceImplTest {
 
         IllegalStateException ex = assertThrows(IllegalStateException.class, () -> service.generateProfile(actor, req));
 
-        assertInstanceOf(JsonProcessingException.class, ex.getCause());
+        assertInstanceOf(JacksonException.class, ex.getCause());
         verify(studentCapabilityProfileMapper, never()).insertIfAbsent(any(StudentCapabilityProfile.class));
         verify(studentCapabilityProfileMapper, never()).replaceIfRevision(any(StudentCapabilityProfile.class), anyLong());
     }
@@ -546,7 +547,7 @@ class StudentCapabilityProfileServiceImplTest {
         verify(modelGateway, never()).generateStructured(any(), any(), any());
     }
 
-    private static final class JsonWriteFailure extends JsonProcessingException {
+    private static final class JsonWriteFailure extends JacksonException {
         private JsonWriteFailure(String message) {
             super(message);
         }

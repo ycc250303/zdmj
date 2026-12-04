@@ -40,7 +40,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
+import tools.jackson.databind.json.JsonMapper;
 import org.springframework.web.multipart.MultipartFile;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -88,7 +88,7 @@ class ResumeServiceImplTest {
     void setUp() {
         resumeService = new ResumeServiceImpl(
                 educationService, projectExperienceService, careerService, awardService, skillService, resumeMapper,
-                userService, modelGateway, new ResumeSectionValidator(validator), textExtractor, Jackson2ObjectMapperBuilder.json().build());
+                userService, modelGateway, new ResumeSectionValidator(validator), textExtractor, JsonMapper.builder().build());
     }
 
     @Test

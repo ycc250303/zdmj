@@ -52,19 +52,22 @@ spring:
       max-file-size: 20MB
       max-request-size: 25MB
    
+  # 保留现有接口的 JSON 序列化规则
+  jackson:
+    use-jackson2-defaults: true
+
   # 对话使用用户配置；平台密钥只用于嵌入
   ai:
-    retry:
-      max-attempts: 1
     model:
       chat: none
     openai:
       base-url: ${SPRING_AI_OPENAI_BASE_URL:https://dashscope.aliyuncs.com/compatible-mode}
       api-key: ${SPRING_AI_OPENAI_API_KEY:${DASHSCOPE_API_KEY:}}
+      max-retries: 0
       embedding:
-        options:
-          model: text-embedding-v4
-          dimensions: 1024
+        model: text-embedding-v4
+        dimensions: 1024
+        max-retries: 0
 
 # MyBatis-Plus 配置
 mybatis-plus:

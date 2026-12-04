@@ -1,6 +1,6 @@
 package com.zdmj.knowledgeService.service.impl;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.zdmj.aiService.api.EmbeddingGateway;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.document.DocumentTextExtractor;

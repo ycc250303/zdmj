@@ -23,8 +23,8 @@ import static org.mockito.Mockito.when;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import com.zdmj.aiService.api.ModelGateway;
 import com.zdmj.aiService.api.ModelRequest;
 import com.zdmj.careerReportService.dto.CareerReportCheckResponse;
@@ -172,7 +172,7 @@ class CareerDevelopmentReportServiceImplTest {
         lenient().doReturn(input).when(jobStudentMatchService).lockReportInput(actor, jobId);
         ReflectionTestUtils.setField(service, "objectMapper", new ObjectMapper() {
             @Override
-            public String writeValueAsString(Object value) throws JsonProcessingException {
+            public String writeValueAsString(Object value) throws JacksonException {
                 if (value instanceof Map<?, ?>) {
                     throw new JsonWriteFailure("report");
                 }
@@ -191,7 +191,7 @@ class CareerDevelopmentReportServiceImplTest {
         IllegalStateException ex = assertThrows(IllegalStateException.class,
                 () -> service.generate(actor, jobId, new CareerReportGenerateRequest(null, null)));
 
-        assertInstanceOf(JsonProcessingException.class, ex.getCause());
+        assertInstanceOf(JacksonException.class, ex.getCause());
         verify(reportMapper, never()).insertIfAbsent(any(CareerDevelopmentReport.class));
 
     }
@@ -222,7 +222,7 @@ class CareerDevelopmentReportServiceImplTest {
 
         IllegalStateException ex = assertThrows(IllegalStateException.class, () -> service.getLatestOrNull(actor, 10L));
 
-        assertInstanceOf(JsonProcessingException.class, ex.getCause());
+        assertInstanceOf(JacksonException.class, ex.getCause());
         verify(reportMapper, never()).insertIfAbsent(any(CareerDevelopmentReport.class));
         verify(reportMapper, never()).replaceIfRevision(any(CareerDevelopmentReport.class), anyLong());
     }
@@ -396,7 +396,7 @@ class CareerDevelopmentReportServiceImplTest {
         return new TransactionTemplate(manager);
     }
 
-    private static final class JsonWriteFailure extends JsonProcessingException {
+    private static final class JsonWriteFailure extends JacksonException {
         private JsonWriteFailure(String message) {
             super(message);
         }
