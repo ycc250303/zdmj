@@ -1,7 +1,7 @@
 package com.zdmj.conversationService.service.impl;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import com.zdmj.aiService.api.ModelHistoryMessage;
 import com.zdmj.aiService.api.ModelMessageRole;
 import com.zdmj.aiService.api.ModelRequest;
@@ -369,7 +369,7 @@ public class MessageServiceImpl implements MessageService {
                                     Map.of(
                                             "delta",
                                             Map.of("content", content)))));
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new IllegalStateException("流式增量无法序列化", e);
         }
     }

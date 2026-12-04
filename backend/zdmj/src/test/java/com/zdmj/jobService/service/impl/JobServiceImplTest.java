@@ -3,8 +3,8 @@ package com.zdmj.jobService.service.impl;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.common.model.PageDTO;
@@ -107,7 +107,7 @@ class JobServiceImplTest {
     }
 
     @Test
-    void getDetail_cache_hit_shouldReturnCachedAndSkipDb() throws JsonProcessingException {
+    void getDetail_cache_hit_shouldReturnCachedAndSkipDb() throws JacksonException {
         Long jobId = 103L;
         JobListItemResponse cached = new JobListItemResponse(null, "cached-java", null, null, null, null, null,
                 null, null, null, null, null, null, null, null);
@@ -123,7 +123,7 @@ class JobServiceImplTest {
     }
 
     @Test
-    void getDetail_db_hit_shouldCacheAndReturnDbValue() throws JsonProcessingException {
+    void getDetail_db_hit_shouldCacheAndReturnDbValue() throws JacksonException {
         Long jobId = 104L;
         JobListItemResponse dbValue = new JobListItemResponse(null, "db-java", null, "ACME", null, null, null, null,
                 null, null, null, null, null, null, null);

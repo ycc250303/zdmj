@@ -14,6 +14,11 @@ public record UserLlmConfigRequest(
         @NotBlank(message = "API Key 不能为空")
         String apiKey) {
 
+    /**
+     * 提供隐藏用户明文密钥的请求文本表示。
+     *
+     * @return 仅包含模型编号的请求文本
+     */
     @Override
     public String toString() {
         return "UserLlmConfigRequest[modelCode=" + modelCode + "]";

@@ -1,6 +1,6 @@
 package com.zdmj.integration.knowledge;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import com.zdmj.knowledgeService.config.SystemKnowledgeImportApplication;
 import com.zdmj.knowledgeService.dto.SystemKnowledgeImportRequest;

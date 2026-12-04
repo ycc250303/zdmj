@@ -2,9 +2,9 @@ package com.zdmj.matchService.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import com.zdmj.aiService.api.ModelGateway;
 import com.zdmj.aiService.api.ModelRequest;
 import com.zdmj.common.context.CurrentActor;
@@ -279,7 +279,7 @@ class JobStudentMatchServiceImplTest {
 
         IllegalStateException ex = assertThrows(IllegalStateException.class, () -> matchService.getOrNull(actor, 99L));
 
-        assertInstanceOf(JsonProcessingException.class, ex.getCause());
+        assertInstanceOf(JacksonException.class, ex.getCause());
     }
 
     @Test
@@ -289,7 +289,7 @@ class JobStudentMatchServiceImplTest {
         doReturn(buildAiResult()).when(modelGateway).generateStructured(any(), any(ModelRequest.class), any());
         ReflectionTestUtils.setField(matchService, "objectMapper", new ObjectMapper() {
             @Override
-            public String writeValueAsString(Object value) throws JsonProcessingException {
+            public String writeValueAsString(Object value) throws JacksonException {
                 if (value instanceof Map<?, ?>) {
                     throw new JsonWriteFailure("dimension");
                 }
@@ -300,7 +300,7 @@ class JobStudentMatchServiceImplTest {
         IllegalStateException ex = assertThrows(IllegalStateException.class,
                 () -> matchService.generate(actor, jobId, null));
 
-        assertInstanceOf(JsonProcessingException.class, ex.getCause());
+        assertInstanceOf(JacksonException.class, ex.getCause());
         verify(matchMapper, never()).insertIfAbsent(any(JobStudentMatch.class));
         verify(matchMapper, never()).updateById(any(JobStudentMatch.class));
     }
@@ -435,7 +435,7 @@ class JobStudentMatchServiceImplTest {
                 .when(roleDetectionService).detect(any(), any());
     }
 
-    private static final class JsonWriteFailure extends JsonProcessingException {
+    private static final class JsonWriteFailure extends JacksonException {
         private JsonWriteFailure(String message) {
             super(message);
         }

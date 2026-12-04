@@ -4,6 +4,9 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.zdmj.aiService.entity.UserLlmConfig;
 import org.apache.ibatis.annotations.Mapper;
 
+/**
+ * 访问当前用户的模型配置记录，提供按用户编号查询、删除及原子插入或覆盖能力。
+ */
 @Mapper
 public interface UserLlmConfigMapper extends BaseMapper<UserLlmConfig> {
     /**

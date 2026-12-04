@@ -3,6 +3,7 @@ package com.zdmj.aiService.dto;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import com.zdmj.aiService.enums.ModelCode;
 
 /**
  * 模型设置页面数据，包含当前配置、密钥掩码与可选模型目录。
@@ -18,9 +19,17 @@ public record UserLlmConfigResponse(
         String modelCode,
         String modelDisplayName,
         String apiKeyMasked,
-        List<ModelOption> models) {
+        List<ModelCode> models) {
 
-    /** 复制集合结构，保留既有空值和元素语义。 */
+    /**
+     * 创建模型设置页面响应，固定可选模型目录的集合结构。
+     *
+     * @param configured 当前用户是否存在模型配置
+     * @param modelCode 当前模型的规范编号，未配置时为空
+     * @param modelDisplayName 当前模型展示名称，未配置时为空
+     * @param apiKeyMasked 仅用于展示的密钥掩码，未配置时为空
+     * @param models 按模型枚举顺序排列的可选目录
+     */
     public UserLlmConfigResponse {
         models = models == null ? null
                 : Collections.unmodifiableList(new ArrayList<>(models));

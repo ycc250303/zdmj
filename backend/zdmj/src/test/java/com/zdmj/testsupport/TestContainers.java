@@ -1,7 +1,7 @@
 package com.zdmj.testsupport;
 
 import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
 /**
@@ -14,7 +14,7 @@ public final class TestContainers {
     /** 偶数位 hex，仅用于测试进程内的 API Key 加密。 */
     public static final String ENCRYPTION_KEY = "0123456789abcdef0123456789abcdef";
 
-    public static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>(
+    public static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(
             DockerImageName.parse("pgvector/pgvector:pg15").asCompatibleSubstituteFor("postgres"));
 
     public static final GenericContainer<?> REDIS = new GenericContainer<>("redis:7")

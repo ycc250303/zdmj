@@ -1,12 +1,13 @@
 package com.zdmj.aiService.service.impl;
 
+import org.springframework.ai.chat.prompt.ChatOptions;
 import com.zdmj.aiService.api.ModelHistoryMessage;
 import com.zdmj.aiService.api.ModelMessageRole;
 import com.zdmj.aiService.api.ModelRequest;
-import com.zdmj.aiService.dto.ResolvedModelConfiguration;
+import com.zdmj.aiService.dto.ResolvedModelConfig;
 import com.zdmj.aiService.enums.ModelCode;
 import com.zdmj.aiService.support.ModelClientFactory;
-import com.zdmj.aiService.support.UserModelConfigurationReader;
+import com.zdmj.aiService.service.UserLlmConfigService;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
@@ -46,13 +47,13 @@ class ModelGatewayImplTest {
     @Mock
     private PromptLoader promptLoader;
     @Mock
-    private UserModelConfigurationReader configurationReader;
+    private UserLlmConfigService configurationReader;
     @Mock
     private ModelClientFactory clients;
 
     @Test
     void generate_whenUserNotConfigured_shouldThrowAndNotBuildClient() {
-        when(configurationReader.find(any())).thenReturn(Optional.empty());
+        when(configurationReader.findConfig(any())).thenReturn(Optional.empty());
         ModelGatewayImpl gateway = gateway();
 
         BusinessException ex = assertThrows(BusinessException.class,
@@ -64,7 +65,7 @@ class ModelGatewayImplTest {
 
     @Test
     void generateStructured_whenUserNotConfigured_shouldThrowAndNotBuildClient() {
-        when(configurationReader.find(any())).thenReturn(Optional.empty());
+        when(configurationReader.findConfig(any())).thenReturn(Optional.empty());
         ModelGatewayImpl gateway = gateway();
 
         BusinessException ex = assertThrows(BusinessException.class,
@@ -91,13 +92,14 @@ class ModelGatewayImplTest {
     @Test
     void calls_shouldReadCurrentConfigurationAndUseExplicitHistoryWithoutLeaking() {
         CurrentActor actor = new CurrentActor(1L);
-        var first = new ResolvedModelConfiguration(
+        var first = new ResolvedModelConfig(
                 ModelCode.DEEPSEEK_FLASH, "first-key");
-        var updated = new ResolvedModelConfiguration(
+        var updated = new ResolvedModelConfig(
                 ModelCode.QWEN_PLUS, "updated-key");
-        when(configurationReader.find(actor)).thenReturn(Optional.of(first), Optional.of(updated),
+        when(configurationReader.findConfig(actor)).thenReturn(Optional.of(first), Optional.of(updated),
                 Optional.of(updated), Optional.empty());
         var model = Mockito.mock(ChatModel.class);
+        when(model.getOptions()).thenReturn(ChatOptions.builder().build());
         var reply = new ChatResponse(List.of(
                 new Generation(
                         new AssistantMessage("reply"))));

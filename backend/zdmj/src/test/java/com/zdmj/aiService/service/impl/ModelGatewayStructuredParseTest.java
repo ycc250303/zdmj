@@ -14,6 +14,9 @@ import static org.mockito.Mockito.when;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -23,11 +26,11 @@ import org.springframework.ai.chat.client.ChatClient.ChatClientRequestSpec;
 import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.ai.converter.StructuredOutputConverter;
 import org.springframework.ai.openai.OpenAiChatOptions;
-import org.springframework.ai.openai.api.ResponseFormat;
+import org.springframework.ai.openai.OpenAiChatModel.ResponseFormat;
 
 import com.zdmj.aiService.api.ModelRequest;
 import com.zdmj.aiService.support.ModelClientFactory;
-import com.zdmj.aiService.support.UserModelConfigurationReader;
+import com.zdmj.aiService.service.UserLlmConfigService;
 import com.zdmj.common.prompt.PromptLoader;
 import com.zdmj.common.context.CurrentActor;
 
@@ -54,7 +57,7 @@ class ModelGatewayStructuredParseTest {
     void setUp() {
         gateway = new FixedClientGateway(promptLoader, chatClient);
         lenient().when(chatClient.prompt()).thenReturn(spec);
-        lenient().when(spec.options(any(ChatOptions.class))).thenReturn(spec);
+        lenient().when(spec.options(any(OpenAiChatOptions.Builder.class))).thenReturn(spec);
         lenient().when(spec.user(anyString())).thenReturn(spec);
         lenient().when(spec.call()).thenReturn(callSpec);
     }
@@ -70,6 +73,19 @@ class ModelGatewayStructuredParseTest {
         assertEquals(4, parsed.getScore());
     }
 
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {" \t\n"})
+    void generateStructured_whenModelTextMissing_shouldFailAtConverter(String modelText) {
+        stubEntityConvert(modelText);
+
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                () -> gateway.generateStructured(
+                        new CurrentActor(1L), new ModelRequest("msg", null, null), SampleOut.class));
+
+        assertEquals("模型结构化响应不能为空", exception.getMessage());
+    }
+
     @Test
     void generateStructured_shouldEnableJsonObjectModeAndKeepJsonWordInUserMessage() {
         stubEntityConvert("{\"name\":\"Cara\",\"score\":1}");
@@ -80,9 +96,9 @@ class ModelGatewayStructuredParseTest {
         assertEquals("Cara", parsed.getName());
         assertEquals(1, parsed.getScore());
 
-        ArgumentCaptor<ChatOptions> optionsCaptor = ArgumentCaptor.forClass(ChatOptions.class);
+        ArgumentCaptor<OpenAiChatOptions.Builder> optionsCaptor = ArgumentCaptor.forClass(OpenAiChatOptions.Builder.class);
         verify(spec).options(optionsCaptor.capture());
-        OpenAiChatOptions options = (OpenAiChatOptions) optionsCaptor.getValue();
+        OpenAiChatOptions options = optionsCaptor.getValue().build();
         assertEquals(ResponseFormat.Type.JSON_OBJECT, options.getResponseFormat().getType());
 
         ArgumentCaptor<String> userCaptor = ArgumentCaptor.forClass(String.class);
@@ -123,7 +139,7 @@ class ModelGatewayStructuredParseTest {
         private final ChatClient fixedClient;
 
         private FixedClientGateway(PromptLoader promptLoader, ChatClient fixedClient) {
-            super(promptLoader, mock(UserModelConfigurationReader.class), mock(ModelClientFactory.class));
+            super(promptLoader, mock(UserLlmConfigService.class), mock(ModelClientFactory.class));
             this.fixedClient = fixedClient;
         }
 

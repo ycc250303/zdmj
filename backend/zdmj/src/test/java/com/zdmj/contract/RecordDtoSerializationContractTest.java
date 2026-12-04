@@ -12,9 +12,9 @@ import java.math.BigDecimal;
 
 import org.junit.jupiter.api.Test;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.zdmj.conversationService.dto.ConversationRequest;
-import com.zdmj.aiService.dto.ModelOption;
+import com.zdmj.aiService.enums.ModelCode;
 import com.zdmj.aiService.dto.UserLlmConfigResponse;
 import com.zdmj.jobService.dto.JobRoleModelResponse;
 import com.zdmj.knowledgeService.api.KnowledgeHit;
@@ -128,10 +128,11 @@ class RecordDtoSerializationContractTest {
         assertThat(referenceJson.has("downloadPath")).isFalse();
 
         var config = new UserLlmConfigResponse(false, null, null, null,
-                List.of(new ModelOption("deepseek-flash", "DeepSeek")));
+                List.of(ModelCode.DEEPSEEK_FLASH));
         var configJson = mapper.valueToTree(config);
         assertThat(configJson.at("/models/0/code").asText()).isEqualTo("deepseek-flash");
-        assertThat(configJson.at("/models/0/displayName").asText()).isEqualTo("DeepSeek");
+        assertThat(configJson.at("/models/0/displayName").asText()).isEqualTo(ModelCode.DEEPSEEK_FLASH.displayName());
+        assertThat(configJson.at("/models/0").size()).isEqualTo(2);
     }
 
     @Test

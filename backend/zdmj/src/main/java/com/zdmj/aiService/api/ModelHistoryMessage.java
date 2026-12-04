@@ -9,6 +9,16 @@ import java.util.Objects;
  * @param content 非空白的历史原文
  */
 public record ModelHistoryMessage(ModelMessageRole role, String content) {
+    /**
+     * 创建具有有效角色和正文的历史消息。
+     *
+     * <p>构造结果：保留原始正文的不可变历史消息。
+     *
+     * @param role 非空的用户或助手角色
+     * @param content 非空白的历史消息原文
+     * @throws NullPointerException 历史角色为空时抛出
+     * @throws IllegalArgumentException 正文为空或空白时抛出
+     */
     public ModelHistoryMessage {
         Objects.requireNonNull(role, "历史角色不能为空");
         if (content == null || content.isBlank()) {

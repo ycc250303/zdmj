@@ -4,6 +4,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import java.util.Locale;
 
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
@@ -20,12 +24,10 @@ class ModelCodeTest {
         assertEquals("qwen3.8-max", ModelCode.values()[1].code());
     }
 
-    @Test
-    void fromCode_shouldMapLegacyQwenCodes() {
-        assertEquals(ModelCode.QWEN_PLUS, ModelCode.fromCode("qwen3.6-plus"));
-        assertEquals(ModelCode.QWEN_MAX, ModelCode.fromCode("qwen3.7-max"));
-        assertEquals("qwen3.8-flash", ModelCode.fromCode("QWEN3.6-PLUS").code());
-        assertEquals("qwen3.8-max", ModelCode.fromCode(" qwen3.7-max ").code());
+    @ParameterizedTest
+    @EnumSource(ModelCode.class)
+    void fromCode_shouldAcceptCurrentCodesIgnoringCaseAndSurroundingWhitespace(ModelCode model) {
+        assertEquals(model, ModelCode.fromCode("  " + model.code().toUpperCase(Locale.ROOT) + "  "));
     }
 
     @Test
@@ -39,11 +41,12 @@ class ModelCodeTest {
         assertEquals("deepseek-v4-pro", ModelCode.values()[3].code());
     }
 
-    @Test
-    void fromCode_shouldMapLegacyDeepSeekFlashCode() {
-        assertEquals(ModelCode.DEEPSEEK_FLASH, ModelCode.fromCode("deepseek-v4-flash"));
-        assertEquals("deepseek-flash", ModelCode.fromCode("DEEPSEEK-V4-FLASH").code());
-        assertEquals("deepseek-flash", ModelCode.fromCode(" deepseek-v4-flash ").code());
+    @ParameterizedTest
+    @ValueSource(strings = {"qwen3.6-plus", "QWEN3.6-PLUS", " qwen3.7-max ",
+            "deepseek-v4-flash", "DEEPSEEK-V4-FLASH", " deepseek-v4-flash "})
+    void fromCode_whenCodeOutsideCurrentCatalog_shouldReject(String modelCode) {
+        assertEquals(ErrorCode.USER_LLM_CONFIG_INVALID,
+                assertThrows(BusinessException.class, () -> ModelCode.fromCode(modelCode)).getErrorCode());
     }
 
     @Test

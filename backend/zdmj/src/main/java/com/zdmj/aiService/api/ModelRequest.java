@@ -18,6 +18,16 @@ import java.util.Objects;
 public record ModelRequest(String message, String promptName, Map<String, Object> promptVars,
         List<ModelHistoryMessage> history, String historyNotice) {
 
+    /**
+     * 创建一次模型调用的输入快照，固定变量映射和历史消息的集合结构。
+     *
+     * @param message 当前问题，由模型网关单独追加一次
+     * @param promptName 提示词资源名称，允许为空
+     * @param promptVars 提示词变量，允许为空，映射内的空值保持原样
+     * @param history 非空且不含空元素的历史消息列表，顺序由调用方保证
+     * @param historyNotice 非空的历史状态说明，无需说明时使用空字符串
+     * @throws NullPointerException 历史列表、历史元素或历史状态说明为空时抛出
+     */
     public ModelRequest {
         promptVars = promptVars == null ? null
                 : Collections.unmodifiableMap(new LinkedHashMap<>(promptVars));
@@ -25,7 +35,13 @@ public record ModelRequest(String message, String promptName, Map<String, Object
         Objects.requireNonNull(historyNotice, "历史状态说明不能为空");
     }
 
-    /** 单次请求显式使用空历史。 */
+    /**
+     * 创建无需历史消息的单次模型请求。
+     *
+     * @param message 本次用户输入
+     * @param promptName 提示词资源名称，允许为空
+     * @param promptVars 提示词变量，允许为空
+     */
     public ModelRequest(String message, String promptName, Map<String, Object> promptVars) {
         this(message, promptName, promptVars, List.of(), "");
     }
