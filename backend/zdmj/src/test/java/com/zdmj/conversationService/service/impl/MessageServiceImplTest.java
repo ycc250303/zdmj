@@ -9,6 +9,7 @@ import reactor.core.scheduler.Schedulers;
 
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.zdmj.aiService.api.ModelRequest;
+import com.zdmj.common.context.AiObservations;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
@@ -22,6 +23,10 @@ import com.zdmj.conversationService.enums.MessageGenerationStatusEnum;
 import com.zdmj.conversationService.mapper.ConversationMapper;
 import com.zdmj.conversationService.mapper.MessageMapper;
 import com.zdmj.knowledgeService.api.KnowledgeRagService;
+import io.micrometer.observation.Observation;
+import io.micrometer.observation.ObservationHandler;
+import io.micrometer.observation.ObservationRegistry;
+import io.micrometer.observation.contextpropagation.ObservationThreadLocalAccessor;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -57,6 +62,7 @@ import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionTemplate;
 import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
+import tools.jackson.databind.ObjectMapper;
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -93,6 +99,8 @@ class MessageServiceImplTest {
     private TransactionTemplate transactionTemplate;
 
     private MessageServiceImpl messageService;
+    private final ObservationRegistry observationRegistry = ObservationRegistry.create();
+    private final AiObservations aiObservations = new AiObservations(new ObjectMapper(), true, "test", 20000);
 
     @BeforeEach
     void setUp() {
@@ -113,7 +121,7 @@ class MessageServiceImplTest {
                 conversationService,
                 conversationMapper,
                 knowledgeRagService,
-                transactionTemplate, Clock.system(ZoneId.of("Asia/Shanghai")));
+                transactionTemplate, Clock.system(ZoneId.of("Asia/Shanghai")), observationRegistry, aiObservations);
         lenient().doReturn(2).when(conversationMapper).incrementMessageCountAndGet(anyLong(), anyLong(), anyInt(), any(LocalDateTime.class));
         lenient().doReturn(1).when(conversationMapper).updateTitleByIdAndUserId(anyLong(), anyLong(), anyString(), any(LocalDateTime.class));
     }
@@ -172,6 +180,164 @@ class MessageServiceImplTest {
         messageService.createStream(actor, new ChatStreamRequest(500L, "问题"));
         Mockito.verifyNoInteractions(conversationService, conversationMapper, messageMapper,
                 knowledgeRagService, transactionTemplate);
+    }
+
+    @Test
+    void createStream_httpParent_shouldPropagateObservationAndCaptureTurnInputOutput() {
+        var request = prepareStream(505L);
+        var stopped = recordObservations();
+        Observation httpObservation = Observation.start("http.server.requests", observationRegistry);
+        Observation securityObservation = Observation.createNotStarted("spring.security.http.secured.requests",
+                observationRegistry).parentObservation(httpObservation).start();
+        var active = new AtomicReference<Observation>();
+        doReturn(Flux.deferContextual(context -> {
+            Observation current = context.get(ObservationThreadLocalAccessor.KEY);
+            active.set(current);
+            Assertions.assertThat(current.getContextView().getParentObservation()).isNull();
+            return Flux.just("回复").delayElements(Duration.ofMillis(10));
+        })).when(knowledgeRagService).streamAnswer(eq(actor), eq(505L), any(), isNull(), eq(false));
+        try {
+            var events = messageService.createStream(actor, request)
+                    .contextWrite(context -> context.put(ObservationThreadLocalAccessor.KEY, securityObservation))
+                    .collectList().block(Duration.ofSeconds(5));
+
+            Assertions.assertThat(events).hasSize(1);
+            await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> Assertions.assertThat(stopped).hasSize(1));
+            assertEquals("answer-conversation", stopped.getFirst().getName());
+            assertEquals("\"任务\"", stopped.getFirst().getHighCardinalityKeyValue("langfuse.observation.input").getValue());
+            assertEquals("\"回复\"", stopped.getFirst().getHighCardinalityKeyValue("langfuse.observation.output").getValue());
+            assertEquals("conversation:505", stopped.getFirst().getHighCardinalityKeyValue("langfuse.session.id").getValue());
+            Assertions.assertThat(httpObservation.isNoop()).isTrue();
+            Assertions.assertThat(securityObservation.isNoop()).isTrue();
+            Assertions.assertThat(active.get().getContext()).isSameAs(stopped.getFirst());
+            verify(messageMapper).finishAssistant(anyLong(), eq(1L), eq(505L), eq("回复"), eq(2));
+        } finally {
+            securityObservation.stop();
+            httpObservation.stop();
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = MessageGenerationStatusEnum.class, names = {"COMPLETED", "FAILED", "CANCELLED"})
+    void createStream_terminalObservation_shouldRemainOpenUntilSaveCommits(MessageGenerationStatusEnum state)
+            throws Exception {
+        var request = prepareStream(506L);
+        var stopped = recordObservations();
+        var saving = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var firstDelta = new CountDownLatch(1);
+        var transactions = new AtomicInteger();
+        var sourceFailure = new IllegalStateException("模型异常");
+        var receivedFailure = new AtomicReference<Throwable>();
+        Mockito.doAnswer(invocation -> {
+            TransactionCallback<?> callback = invocation.getArgument(0);
+            Object result = callback.doInTransaction(new SimpleTransactionStatus());
+            if (transactions.incrementAndGet() == 2) {
+                saving.countDown();
+                if (!release.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("等待保存释放超时");
+            }
+            return result;
+        }).when(transactionTemplate).execute(any());
+        Flux<String> tail = switch (state) {
+            case COMPLETED -> Flux.empty();
+            case FAILED -> Flux.error(sourceFailure);
+            case CANCELLED -> Flux.never();
+            default -> throw new IllegalArgumentException("不支持的终态");
+        };
+        doReturn(Flux.just("部分内容").concatWith(tail)).when(knowledgeRagService)
+                .streamAnswer(eq(actor), eq(506L), any(), isNull(), eq(false));
+        var subscription = messageService.createStream(actor, request)
+                .subscribe(event -> firstDelta.countDown(), receivedFailure::set);
+        try {
+            assertTrue(firstDelta.await(5, TimeUnit.SECONDS));
+            if (state == MessageGenerationStatusEnum.CANCELLED) subscription.dispose();
+            assertTrue(saving.await(5, TimeUnit.SECONDS));
+            assertTrue(stopped.isEmpty());
+            release.countDown();
+            await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> Assertions.assertThat(stopped).hasSize(1));
+            var context = stopped.getFirst();
+            assertEquals(state.name(), context.getHighCardinalityKeyValue("langfuse.observation.metadata.status").getValue());
+            assertEquals("\"部分内容\"", context.getHighCardinalityKeyValue("langfuse.observation.output").getValue());
+            Assertions.assertThat(context.getParentObservation()).isNull();
+            if (state == MessageGenerationStatusEnum.FAILED) {
+                Assertions.assertThat(context.getError()).isSameAs(sourceFailure);
+                Assertions.assertThat(receivedFailure.get()).isSameAs(sourceFailure);
+            } else {
+                Assertions.assertThat(context.getError()).isNull();
+            }
+            verify(messageMapper).finishAssistant(anyLong(), eq(1L), eq(506L), eq("部分内容"), eq(state.getCode()));
+        } finally {
+            release.countDown();
+            subscription.dispose();
+        }
+    }
+
+    @Test
+    void createStream_preparationFailure_shouldCloseObservationAndPreserveFailure() {
+        var stopped = recordObservations();
+        Observation http = Observation.start("http.server.requests", observationRegistry);
+        var failure = new BusinessException(ErrorCode.CONVERSATION_NOT_FOUND);
+        doThrow(failure).when(conversationService).requireOwned(actor, 507L);
+
+        var actual = assertThrows(BusinessException.class, () -> messageService
+                .createStream(actor, new ChatStreamRequest(507L, "问题"))
+                .contextWrite(context -> context.put(ObservationThreadLocalAccessor.KEY, http))
+                .collectList().block(Duration.ofSeconds(5)));
+
+        Assertions.assertThat(actual).isSameAs(failure);
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> Assertions.assertThat(stopped).hasSize(1));
+        Assertions.assertThat(stopped.getFirst().getError()).isSameAs(failure);
+        assertEquals("UNPREPARED", stopped.getFirst().getHighCardinalityKeyValue("langfuse.observation.metadata.status").getValue());
+        Assertions.assertThat(http.getContext().getHighCardinalityKeyValue("langfuse.session.id")).isNull();
+        Assertions.assertThat(http.getContext().getHighCardinalityKeyValue("langfuse.user.id")).isNull();
+        verify(messageMapper, never()).insert(any(Message.class));
+        http.stop();
+    }
+
+    @Test
+    void createStream_cancellation_shouldKeepPartialOutputOnTurnWithoutUpdatingEndedHttpObservation() throws Exception {
+        var request = prepareStream(509L);
+        var stopped = recordObservations();
+        var http = Observation.start("http.server.requests", observationRegistry);
+        var firstDelta = new CountDownLatch(1);
+        doReturn(Flux.just("部分回复").concatWith(Flux.never())).when(knowledgeRagService)
+                .streamAnswer(eq(actor), eq(509L), any(), isNull(), eq(false));
+        var subscription = messageService.createStream(actor, request)
+                .contextWrite(context -> context.put(ObservationThreadLocalAccessor.KEY, http))
+                .subscribe(event -> firstDelta.countDown());
+        try {
+            assertTrue(firstDelta.await(5, TimeUnit.SECONDS));
+            http.stop();
+            subscription.dispose();
+            await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> Assertions.assertThat(stopped)
+                    .anyMatch(context -> "answer-conversation".equals(context.getName())));
+            var turn = stopped.stream().filter(context -> "answer-conversation".equals(context.getName()))
+                    .findFirst().orElseThrow();
+            assertEquals("CANCELLED", turn.getHighCardinalityKeyValue("langfuse.observation.metadata.status").getValue());
+            assertEquals("\"部分回复\"", turn.getHighCardinalityKeyValue("langfuse.observation.output").getValue());
+            Assertions.assertThat(http.getContext().getHighCardinalityKeyValue("langfuse.observation.output")).isNull();
+            verify(messageMapper).finishAssistant(anyLong(), eq(1L), eq(509L), eq("部分回复"), eq(4));
+        } finally {
+            subscription.dispose();
+        }
+    }
+
+    @Test
+    void createStream_saveFailure_shouldCloseObservationAndPreserveFailure() {
+        var request = prepareStream(508L);
+        var stopped = recordObservations();
+        var failure = new IllegalStateException("保存失败");
+        doReturn(Flux.just("回复")).when(knowledgeRagService)
+                .streamAnswer(eq(actor), eq(508L), any(), isNull(), eq(false));
+        doThrow(failure).when(messageMapper).finishAssistant(anyLong(), eq(1L), eq(508L), eq("回复"), eq(2));
+
+        var actual = assertThrows(IllegalStateException.class, () -> messageService.createStream(actor, request)
+                .collectList().block(Duration.ofSeconds(5)));
+
+        Assertions.assertThat(actual).isSameAs(failure);
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> Assertions.assertThat(stopped).hasSize(1));
+        Assertions.assertThat(stopped.getFirst().getError()).isSameAs(failure);
+        assertEquals("PERSISTENCE_FAILED", stopped.getFirst().getHighCardinalityKeyValue("langfuse.observation.metadata.status").getValue());
     }
 
     @Test
@@ -684,5 +850,23 @@ class MessageServiceImplTest {
         var request = new ChatStreamRequest(id, "任务");
 
         return request;
+    }
+
+    /**
+     * 注册内存观测处理器，记录结束结果并保持测试不访问外部平台。
+     *
+     * @return 按结束顺序记录的观测上下文；无输入参数
+     */
+    @SuppressWarnings("unchecked")
+    private List<Observation.Context> recordObservations() {
+        List<Observation.Context> stopped = new CopyOnWriteArrayList<>();
+        ObservationHandler<Observation.Context> handler = Mockito.mock(ObservationHandler.class);
+        Mockito.when(handler.supportsContext(any())).thenReturn(true);
+        Mockito.doAnswer(invocation -> {
+            stopped.add(invocation.getArgument(0));
+            return null;
+        }).when(handler).onStop(any());
+        observationRegistry.observationConfig().observationPredicate(aiObservations).observationFilter(aiObservations).observationHandler(handler);
+        return stopped;
     }
 }

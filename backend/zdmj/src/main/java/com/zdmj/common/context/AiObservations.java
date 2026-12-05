@@ -1,0 +1,331 @@
+package com.zdmj.common.context;
+
+import io.micrometer.common.KeyValue;
+import io.micrometer.observation.Observation;
+import io.micrometer.observation.Observation.Context;
+import io.micrometer.observation.ObservationFilter;
+import io.micrometer.observation.ObservationPredicate;
+import io.micrometer.observation.ObservationHandler;
+import io.micrometer.observation.ObservationRegistry;
+import io.micrometer.observation.contextpropagation.ObservationThreadLocalAccessor;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
+import org.slf4j.MDC;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
+import org.springframework.ai.chat.observation.ChatModelObservationContext;
+import org.springframework.ai.embedding.observation.EmbeddingModelObservationContext;
+import org.springframework.ai.tool.observation.ToolCallingObservationContext;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+import org.springframework.core.Ordered;
+import org.springframework.util.Assert;
+import tools.jackson.databind.ObjectMapper;
+
+/**
+ * 筛选核心 AI 业务、模型及工具观测，并映射输入输出和公共关联属性。
+ * 内容默认关闭；开启后执行基础脱敏和长度限制，不采集客户端配置及认证信息。
+ */
+@Component
+public final class AiObservations implements ObservationFilter, ObservationPredicate, ObservationHandler<Context>, Ordered {
+
+    private static final Set<String> BUSINESS_OPERATIONS = Set.of(
+            "answer-conversation", "retrieve-knowledge", "retrieve-report-knowledge",
+            "generate-text", "generate-structured", "generate-stream", "test-model-connection");
+
+    // 共享的键值对
+    private static final Set<String> SHARED_KEYS = Set.of(
+            "langfuse.user.id",
+            "langfuse.session.id",
+            "langfuse.trace.name",
+            "langfuse.trace.metadata.requestId",
+            "langfuse.trace.metadata.feature",
+            "langfuse.release",
+            "langfuse.environment");
+
+    // 邮箱正则表达式
+    private static final Pattern EMAIL = Pattern.compile(
+            "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}");
+
+    // 手机号正则表达式
+    private static final Pattern PHONE = Pattern.compile(
+            "(?<!\\d)1[3-9]\\d{9}(?!\\d)");
+
+    // 密钥正则表达式
+    private static final Pattern SECRET = Pattern.compile(
+            "\\b(?:sk|pk)-[A-Za-z0-9_-]{8,}\\b");
+
+    private final ObjectMapper objectMapper;
+    private final boolean captureContent;
+    private final String environment;
+    private final int maxContentChars;
+
+    /**
+     * 构造统一的 AI 观测内容处理组件。
+     *
+     * @param objectMapper 应用统一 JSON 序列化器
+     * @param captureContent 是否采集经过处理的模型和业务正文
+     * @param environment 当前部署环境
+     * @param maxContentChars 单个输入或输出允许保留的最大字符数量
+     * @throws IllegalArgumentException 环境为空或内容长度限制不大于零时抛出
+     */
+    public AiObservations(
+            ObjectMapper objectMapper,
+            @Value("${app.ai.observability.capture-content:false}")
+            boolean captureContent,
+            @Value("${app.ai.observability.environment:development}")
+            String environment,
+            @Value("${app.ai.observability.max-content-chars:20000}")
+            int maxContentChars) {
+        Assert.hasText(environment, "观测环境不能为空");
+        Assert.isTrue(maxContentChars > 0, "观测内容长度限制必须大于零");
+        this.objectMapper = objectMapper;
+        this.captureContent = captureContent;
+        this.environment = environment;
+        this.maxContentChars = maxContentChars;
+    }
+
+    /**
+     * 创建尚未启动的业务观测，由调用方确定父级并管理结束时机。
+     *
+     * @param registry 应用观测注册器
+     * @param name 稳定的业务操作名称
+     * @param type Langfuse 观测类型
+     * @param actor 已通过业务入口校验的操作者
+     * @param input 允许采集的业务输入，不得传入认证信息或客户端配置
+     * @return 尚未启动的业务观测
+     */
+    public Observation create(
+            ObservationRegistry registry,
+            String name,
+            String type,
+            CurrentActor actor,
+            Object input) {
+        Observation observation = Observation.createNotStarted(name, registry)
+                .highCardinalityKeyValue("langfuse.observation.type", type)
+                .highCardinalityKeyValue(
+                        "langfuse.user.id", actor.userId().toString());
+
+        // 1.关联现有业务请求编号，非 HTTP 调用允许没有编号。
+        String requestId = MDC.get(TraceIdAccessor.KEY);
+        if (requestId != null) {
+            observation.highCardinalityKeyValue(
+                    "langfuse.trace.metadata.requestId", requestId);
+        }
+
+        // 2.根据内容采集配置记录经过处理的输入。
+        input(observation.getContext(), input);
+        return observation;
+    }
+
+    /**
+     * 按内容采集配置记录业务输入。
+     *
+     * @param context 当前观测上下文
+     * @param value 明确允许采集的输入，允许为合法的空值
+     */
+    public void input(Context context, Object value) {
+        writeContent(context, "input", value);
+    }
+
+    /**
+     * 按内容采集配置记录业务输出。
+     *
+     * @param context 当前观测上下文
+     * @param value 明确允许采集的结果，允许为合法的空值
+     */
+    public void output(Context context, Object value) {
+        writeContent(context, "output", value);
+    }
+
+    /**
+     * 只创建核心 AI 业务、实际模型调用和实际工具执行的观测。
+     *
+     * @param name 观测创建时的稳定名称
+     * @param context 尚未启动的观测上下文
+     * @return 属于核心 AI 步骤时返回 true
+     */
+    @Override
+    public boolean test(String name, Context context) {
+        return context instanceof ChatModelObservationContext
+                || context instanceof EmbeddingModelObservationContext
+                || context instanceof ToolCallingObservationContext
+                || (name != null && BUSINESS_OPERATIONS.contains(name));
+    }
+
+    /**
+     * 判断当前上下文是否属于需要维护父级的核心 AI 观测。
+     *
+     * @param context 即将启动的观测上下文
+     * @return 核心 AI 观测返回 true
+     */
+    @Override
+    public boolean supportsContext(Context context) {
+        return test(context.getName(), context);
+    }
+
+    /**
+     * 在追踪处理器创建步骤前恢复被框架空操作作用域遮住的业务父级。
+     *
+     * @param context 即将启动的核心 AI 观测上下文
+     */
+    @Override
+    public void onStart(Context context) {
+        if (!(context.getParentObservation() instanceof Observation parent) || !parent.isNoop()) {
+            return;
+        }
+        var scope = ObservationThreadLocalAccessor.getInstance().getObservationRegistry().getCurrentObservationScope();
+        while (scope != null && scope.getCurrentObservation().isNoop()) {
+            scope = scope.getPreviousObservationScope();
+        }
+        context.setParentObservation(scope == null ? null : scope.getCurrentObservation());
+    }
+
+    /**
+     * 指定父级恢复先于框架追踪处理器执行，无输入参数。
+     *
+     * @return 最高处理优先级
+     */
+    @Override
+    public int getOrder() {
+        return Ordered.HIGHEST_PRECEDENCE;
+    }
+
+    /**
+     * 在观测结束前补充公共属性及 Spring AI 的模型输入输出。
+     *
+     * @param context 即将结束的观测上下文
+     * @return 已补充 Langfuse 属性的原上下文
+     */
+    @Override
+    public Context map(Context context) {
+        // 1.从最近的父级继承公共关联字段，不继承步骤类型和正文。
+        var parent = context.getParentObservation();
+        while (parent != null) {
+            for (KeyValue value : parent.getContextView().getHighCardinalityKeyValues()) {
+                if (SHARED_KEYS.contains(value.getKey())
+                        && context.getHighCardinalityKeyValue(value.getKey()) == null) {
+                    context.addHighCardinalityKeyValue(value);
+                }
+            }
+            parent = parent.getContextView().getParentObservation();
+        }
+        context.addHighCardinalityKeyValue(
+                KeyValue.of("langfuse.environment", environment));
+
+        // 2.保留 Spring AI 原生模型、参数及用量，补充类型和消息正文。
+        if (context instanceof ChatModelObservationContext model) {
+            context.addHighCardinalityKeyValue(
+                    KeyValue.of("langfuse.observation.type", "generation"));
+            if (captureContent) {
+                input(context, messages(model.getRequest().getInstructions()));
+                // 失败或取消时，框架允许没有最终响应。
+                if (model.getResponse() != null) {
+                    output(context, messages(model.getResponse().getResults()
+                            .stream()
+                            .map(result -> result.getOutput())
+                            .toList()));
+                }
+            }
+        } else if (context instanceof EmbeddingModelObservationContext embedding) {
+            context.addHighCardinalityKeyValue(
+                    KeyValue.of("langfuse.observation.type", "embedding"));
+            input(context, embedding.getRequest().getInstructions());
+            if (captureContent && embedding.getResponse() != null) {
+                output(context, Map.of(
+                        "count", embedding.getResponse().getResults().size(),
+                        "dimensions", embedding.getResponse().getResults().stream()
+                                .map(result -> result.getOutput().length).toList()));
+            }
+        } else if (context instanceof ToolCallingObservationContext tool) {
+            context.addHighCardinalityKeyValue(
+                    KeyValue.of("langfuse.observation.type", "tool"));
+            input(context, tool.getToolCallArguments());
+            if (tool.getToolCallResult() != null) {
+                output(context, tool.getToolCallResult());
+            }
+        }
+        return context;
+    }
+
+    /**
+     * 将消息转换为明确的角色、正文及工具调用字段。
+     *
+     * @param source Spring AI 已构造的有序消息
+     * @return 保持原顺序的消息表示，工具结果按调用编号分别展开
+     */
+    private List<Map<String, Object>> messages(List<? extends Message> source) {
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (Message message : source) {
+            // 1.展开工具结果，保留其与模型工具调用的对应关系。
+            if (message instanceof ToolResponseMessage tool) {
+                for (var response : tool.getResponses()) {
+                    result.add(Map.of(
+                            "role", "tool",
+                            "tool_call_id", response.id(),
+                            "content", response.responseData()));
+                }
+                continue;
+            }
+
+            // 2.仅采集消息白名单字段，正文允许在工具调用消息中为空。
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("role", message.getMessageType()
+                    .name().toLowerCase(Locale.ROOT));
+            item.put("content", message.getText());
+            if (message instanceof AssistantMessage assistant
+                    && !assistant.getToolCalls().isEmpty()) {
+                item.put("tool_calls", assistant.getToolCalls().stream()
+                        .map(call -> Map.of(
+                                "id", call.id(),
+                                "type", call.type(),
+                                "function", Map.of(
+                                        "name", call.name(),
+                                        "arguments", call.arguments())))
+                        .toList());
+            }
+            result.add(item);
+        }
+        return result;
+    }
+
+    /**
+     * 序列化允许采集的内容，并执行基础脱敏和显式截断。
+     *
+     * @param context 当前观测上下文
+     * @param field 输入或输出字段名称
+     * @param value 允许采集的正文或结果
+     */
+    private void writeContent(Context context, String field, Object value) {
+        if (!captureContent) {
+            return;
+        }
+
+        // 1.对明确传入的内容执行基础脱敏，序列化错误直接传播。
+        String json = objectMapper.writeValueAsString(value);
+        json = EMAIL.matcher(json).replaceAll("[邮箱已隐藏]");
+        json = PHONE.matcher(json).replaceAll("[手机号已隐藏]");
+        json = SECRET.matcher(json).replaceAll("[密钥已隐藏]");
+
+        // 2.超过限制时保留合法 JSON，并明确标记内容已经截断。
+        int length = json.codePointCount(0, json.length());
+        if (length > maxContentChars) {
+            int end = json.offsetByCodePoints(0, maxContentChars);
+            json = objectMapper.writeValueAsString(Map.of(
+                    "truncated", true,
+                    "preview", json.substring(0, end)));
+            context.addHighCardinalityKeyValue(KeyValue.of(
+                    "langfuse.observation.metadata."
+                            + field + "_truncated",
+                    "true"));
+        }
+        context.addHighCardinalityKeyValue(KeyValue.of(
+                "langfuse.observation." + field, json));
+    }
+}

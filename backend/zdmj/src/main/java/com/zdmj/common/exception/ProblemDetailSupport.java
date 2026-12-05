@@ -3,6 +3,7 @@ package com.zdmj.common.exception;
 import org.slf4j.MDC;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
+import com.zdmj.common.context.TraceIdAccessor;
 
 /**
  * RFC 9457 Problem Details 构建。业务码 {@code code} 写入 properties，由
@@ -27,11 +28,15 @@ public final class ProblemDetailSupport {
         return problem;
     }
 
-    /** 为业务、鉴权和框架错误响应附加当前请求的日志关联编号。 */
+    /**
+     * 为错误响应附加现有业务请求编号。
+     *
+     * @param problem 待补充关联编号的错误响应
+     */
     public static void attachTraceId(ProblemDetail problem) {
-        String traceId = MDC.get("traceId");
-        if (traceId != null) {
-            problem.setProperty("traceId", traceId);
+        String requestId = MDC.get(TraceIdAccessor.KEY);
+        if (requestId != null) {
+            problem.setProperty("traceId", requestId);
         }
     }
 }

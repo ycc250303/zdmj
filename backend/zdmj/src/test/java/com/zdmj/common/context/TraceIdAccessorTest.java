@@ -20,22 +20,26 @@ class TraceIdAccessorTest {
         assertThat(ContextRegistry.getInstance().getThreadLocalAccessors())
                 .filteredOn(accessor -> accessor.key().equals(TraceIdAccessor.KEY))
                 .singleElement().isInstanceOf(TraceIdAccessor.class);
-        MDC.put("traceId", "request-trace");
+        MDC.put(TraceIdAccessor.KEY, "request-trace");
         var snapshot = ContextSnapshotFactory.builder().build().captureAll();
-        MDC.put("traceId", "worker-trace");
+        MDC.put(TraceIdAccessor.KEY, "worker-trace");
         MDC.put("other", "preserved");
+        MDC.put("traceId", "otel-trace");
+        MDC.put("spanId", "otel-span");
 
         try (var scope = snapshot.setThreadLocals()) {
-            assertThat(MDC.get("traceId")).isEqualTo("request-trace");
+            assertThat(MDC.get(TraceIdAccessor.KEY)).isEqualTo("request-trace");
             assertThat(MDC.get("other")).isEqualTo("preserved");
+            assertThat(MDC.get("traceId")).isEqualTo("otel-trace");
+            assertThat(MDC.get("spanId")).isEqualTo("otel-span");
         }
 
-        assertThat(MDC.get("traceId")).isEqualTo("worker-trace");
+        assertThat(MDC.get(TraceIdAccessor.KEY)).isEqualTo("worker-trace");
         assertThat(MDC.get("other")).isEqualTo("preserved");
-        MDC.remove("traceId");
+        MDC.remove(TraceIdAccessor.KEY);
         try (var scope = snapshot.setThreadLocals()) {
-            assertThat(MDC.get("traceId")).isEqualTo("request-trace");
+            assertThat(MDC.get(TraceIdAccessor.KEY)).isEqualTo("request-trace");
         }
-        assertThat(MDC.get("traceId")).isNull();
+        assertThat(MDC.get(TraceIdAccessor.KEY)).isNull();
     }
 }

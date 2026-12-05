@@ -11,21 +11,25 @@ import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.openai.OpenAiChatModel.ResponseFormat;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
-import com.zdmj.aiService.api.ModelGateway;
-import com.zdmj.aiService.api.ModelRequest;
-import com.zdmj.aiService.support.ModelClientFactory;
 import org.springframework.ai.converter.BeanOutputConverter;
 import org.springframework.ai.converter.CompositeResponseTextCleaner;
 import org.springframework.ai.converter.WhitespaceCleaner;
 import org.springframework.ai.converter.ThinkingTagCleaner;
 import org.springframework.ai.converter.MarkdownCodeBlockCleaner;
 import org.springframework.util.Assert;
+import com.zdmj.aiService.api.ModelGateway;
+import com.zdmj.aiService.api.ModelRequest;
+import com.zdmj.aiService.support.ModelClientFactory;
 import com.zdmj.aiService.dto.ResolvedModelConfig;
 import com.zdmj.aiService.service.UserLlmConfigService;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.common.prompt.PromptLoader;
+import com.zdmj.common.context.AiObservations;
+import io.micrometer.observation.Observation;
+import io.micrometer.observation.ObservationRegistry;
+import io.micrometer.observation.contextpropagation.ObservationThreadLocalAccessor;
 import reactor.core.publisher.Flux;
 
 /**
@@ -44,19 +48,29 @@ public class ModelGatewayImpl implements ModelGateway {
     private final PromptLoader promptLoader;
     private final UserLlmConfigService userLlmConfigService;
     private final ModelClientFactory clients;
+    private final ObservationRegistry observationRegistry;
+    private final AiObservations aiObservations;
 
     /**
-     * 装配提示词、用户配置查询和供应商客户端。
+     * 装配模型调用、提示词和业务观测所需组件。
      *
-     * @param promptLoader         提示词加载
-     * @param userLlmConfigService 用户模型配置读取与解密
-     * @param clients              供应商客户端参数
+     * @param promptLoader         提示词加载组件
+     * @param userLlmConfigService 用户模型配置服务
+     * @param clients              供应商客户端工厂
+     * @param observationRegistry  应用观测注册器
+     * @param aiObservations       AI 观测内容及公共属性处理组件
      */
-    public ModelGatewayImpl(PromptLoader promptLoader, UserLlmConfigService userLlmConfigService,
-            ModelClientFactory clients) {
+    public ModelGatewayImpl(
+            PromptLoader promptLoader,
+            UserLlmConfigService userLlmConfigService,
+            ModelClientFactory clients,
+            ObservationRegistry observationRegistry,
+            AiObservations aiObservations) {
         this.promptLoader = promptLoader;
         this.userLlmConfigService = userLlmConfigService;
         this.clients = clients;
+        this.observationRegistry = observationRegistry;
+        this.aiObservations = aiObservations;
     }
 
     /**
@@ -69,10 +83,23 @@ public class ModelGatewayImpl implements ModelGateway {
      */
     @Override
     public String generate(CurrentActor actor, ModelRequest request) {
-        return prepare(actor, request)
-                .user(request.message())
-                .call()
-                .content();
+        // 1.准备模型请求
+        ChatClientRequestSpec spec = prepare(actor, request);
+        // 2.创建业务观测
+        Observation observation = aiObservations.create(
+                observationRegistry,
+                "generate-text",
+                "chain",
+                actor,
+                request.message());
+        return observation.observe(() -> {
+            // 1.调用模型，取得完整回答
+            String result = spec.user(request.message()).call().content();
+            // 2.将回答写入当前业务观测
+            aiObservations.output(observation.getContext(), result);
+            // 3.将同一份回答返回给调用方
+            return result;
+        });
     }
 
     /**
@@ -91,10 +118,20 @@ public class ModelGatewayImpl implements ModelGateway {
         if (outputType == null) {
             throw new IllegalArgumentException("结构化结果类型不能为空");
         }
-        return invokeStructured(
-                prepare(actor, request),
-                request.message(),
-                outputType);
+        // 1.准备模型请求
+        ChatClientRequestSpec spec = prepare(actor, request);
+        // 2.创建业务观测
+        Observation observation = aiObservations.create(
+                observationRegistry,
+                "generate-structured",
+                "chain",
+                actor,
+                request.message());
+        return observation.observe(() -> {
+            T result = invokeStructured(spec, request.message(), outputType);
+            aiObservations.output(observation.getContext(), result);
+            return result;
+        });
     }
 
     /**
@@ -106,7 +143,40 @@ public class ModelGatewayImpl implements ModelGateway {
      */
     @Override
     public Flux<String> stream(CurrentActor actor, ModelRequest request) {
-        return prepare(actor, request).user(request.message()).stream().content();
+        ChatClientRequestSpec spec = prepare(actor, request).user(request.message());
+
+        return Flux.deferContextual(context -> {
+            Observation parent = context.getOrDefault(
+                    ObservationThreadLocalAccessor.KEY,
+                    observationRegistry.getCurrentObservation());
+            Observation observation = aiObservations.create(
+                            observationRegistry,
+                            "generate-stream",
+                            "chain",
+                            actor,
+                            request.message())
+                    .parentObservation(parent)
+                    .start();
+
+            // 1.每次订阅独立累计回复，失败或取消时保留实际已发出的片段。
+            StringBuilder output = new StringBuilder();
+            return Flux.defer(() -> spec.stream().content())
+                    .doOnNext(output::append)
+                    .doOnError(observation::error)
+                    .doFinally(signal -> {
+                        try {
+                            observation.highCardinalityKeyValue(
+                                    "langfuse.observation.metadata.status", signal.name());
+                            if (signal == reactor.core.publisher.SignalType.ON_COMPLETE || !output.isEmpty()) {
+                                aiObservations.output(observation.getContext(), output.toString());
+                            }
+                        } finally {
+                            observation.stop();
+                        }
+                    })
+                    .contextWrite(current -> current.put(
+                            ObservationThreadLocalAccessor.KEY, observation));
+        });
     }
 
     /**
@@ -121,7 +191,12 @@ public class ModelGatewayImpl implements ModelGateway {
         ResolvedModelConfig resolved = userLlmConfigService.findConfig(actor)
                 .orElseThrow(() -> new BusinessException(ErrorCode.USER_LLM_NOT_CONFIGURED));
         // 2.本次客户端固定使用已解析的模型与密钥，网络资源由工厂共享管理。
-        return ChatClient.builder(clients.buildUserModel(resolved.model(), resolved.apiKey())).build();
+        return ChatClient.builder(
+                clients.buildUserModel(resolved.model(), resolved.apiKey()),
+                observationRegistry,
+                null,
+                null)
+                .build();
     }
 
     /**

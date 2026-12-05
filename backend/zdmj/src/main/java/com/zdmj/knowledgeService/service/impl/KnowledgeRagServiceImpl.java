@@ -3,6 +3,7 @@ package com.zdmj.knowledgeService.service.impl;
 import com.zdmj.aiService.api.EmbeddingGateway;
 import com.zdmj.aiService.api.ModelGateway;
 import com.zdmj.aiService.api.ModelRequest;
+import com.zdmj.common.context.AiObservations;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
@@ -16,6 +17,8 @@ import com.zdmj.knowledgeService.dto.KnowledgeRetrivalDTO;
 import com.zdmj.knowledgeService.enums.KnowledgeScopeEnum;
 import com.zdmj.knowledgeService.mapper.KnowledgeDocumentMapper;
 import com.zdmj.knowledgeService.mapper.KnowledgeVectorMapper;
+import io.micrometer.observation.Observation;
+import io.micrometer.observation.ObservationRegistry;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -34,6 +37,9 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
+/**
+ * 组织知识检索、问答上下文和报告来源，统一检索范围、排序规则及检索过程观测。
+ */
 @Slf4j
 @Service
 @RequiredArgsConstructor
@@ -55,13 +61,16 @@ public class KnowledgeRagServiceImpl implements KnowledgeRagService {
     private final KnowledgeVectorMapper knowledgeVectorMapper;
     private final ModelGateway modelGateway;
 
-    /** 
+    private final ObservationRegistry observationRegistry;
+    private final AiObservations aiObservations;
+
+    /**
      * 检索知识并生成回复，三个检索分支使用同一份历史。
      *
-     * @param actor 已认证操作者
-     * @param conversationId 会话编号
-     * @param request 模型请求
-     * @param ragDocumentIds 私有文档范围，空列表关闭私有检索，null 表示全部
+     * @param actor              已认证操作者
+     * @param conversationId     会话编号
+     * @param request            模型请求
+     * @param ragDocumentIds     私有文档范围，空列表关闭私有检索，null 表示全部
      * @param useSystemKnowledge 是否检索系统知识库
      * @return 模型增量文本，检索及生成错误立即传播
      */
@@ -69,20 +78,31 @@ public class KnowledgeRagServiceImpl implements KnowledgeRagService {
     public Flux<String> streamAnswer(CurrentActor actor, Long conversationId, ModelRequest request,
             List<Long> ragDocumentIds, boolean useSystemKnowledge) {
         return Mono.fromCallable(() -> prepareAnswerRequest(actor, conversationId, request,
-                        ragDocumentIds, useSystemKnowledge))
+                ragDocumentIds, useSystemKnowledge))
                 .subscribeOn(Schedulers.boundedElastic())
                 .flatMapMany(prepared -> modelGateway.stream(actor, prepared));
     }
 
-    /** 在可取消的订阅内准备检索上下文，取消后不再启动回答模型。 */
+    /**
+     * 为本轮回答准备受预算限制的知识上下文，保留当前问题及历史消息。
+     *
+     * @param actor 已认证操作者
+     * @param conversationId 用于关联检索日志的会话编号
+     * @param request 当前问题、历史及提示词变量
+     * @param ragDocumentIds 私有文档范围，null 表示全部，空集合表示关闭私有检索
+     * @param useSystemKnowledge 是否检索系统知识库
+     * @return 已选择提示词并装配检索资料的模型请求
+     */
     private ModelRequest prepareAnswerRequest(CurrentActor actor, Long conversationId, ModelRequest request,
             List<Long> ragDocumentIds, boolean useSystemKnowledge) {
         String prompt = SYSTEM_PROMPT;
         Map<String, Object> variables = request.promptVars() == null
-                ? null : new HashMap<>(request.promptVars());
+                ? null
+                : new HashMap<>(request.promptVars());
         // null 表示不限用户文档，系统知识库由独立开关控制
         if (ragDocumentIds == null || !ragDocumentIds.isEmpty() || useSystemKnowledge) {
-            KnowledgeRetrievalResponse ranked = retrieveRanked(actor, request.message(), ragDocumentIds, useSystemKnowledge, conversationId);
+            KnowledgeRetrievalResponse ranked = retrieveRanked(actor, request.message(), ragDocumentIds,
+                    useSystemKnowledge, conversationId);
             String context = buildContext(ranked.hits(), ragConfig.getSearch().getContextBudget());
             if (!context.isEmpty()) {
                 variables = variables == null ? new HashMap<>() : variables;
@@ -97,26 +117,70 @@ public class KnowledgeRagServiceImpl implements KnowledgeRagService {
     }
 
     /**
-     * 排序层：改写 → 每句一次 embed → 双库 ANN → 去重留高分 → 截断 topK。
+     * 追踪知识检索全过程，并记录实际返回给生成流程的命中结果。
      *
-     * @param actor 已认证操作者，包含用户编号
-     * @param userMessage 用户问题
-     * @param ragDocumentIds 私有文档范围，空列表关闭私有检索，null 表示全部
+     * @param actor              已认证操作者
+     * @param userMessage        用户问题
+     * @param ragDocumentIds     私有文档范围，空列表关闭私有检索，null 表示全部
+     * @param useSystemKnowledge 是否检索系统知识库
+     * @param conversationId     会话编号，独立检索时允许为空
+     * @return 经过排序和数量限制的检索结果
+     */
+    private KnowledgeRetrievalResponse retrieveRanked(
+            CurrentActor actor,
+            String userMessage,
+            List<Long> ragDocumentIds,
+            boolean useSystemKnowledge,
+            Long conversationId) {
+        Observation observation = aiObservations.create(
+                observationRegistry,
+                "retrieve-knowledge",
+                "retriever",
+                actor,
+                userMessage);
+
+        return observation.observe(() -> {
+            KnowledgeRetrievalResponse result = executeRankedRetrieval(
+                    actor, userMessage, ragDocumentIds,
+                    useSystemKnowledge, conversationId);
+            recordRetrievedHits(observation, result.hits());
+            return result;
+        });
+    }
+
+    /**
+     * 为独立检索入口提供与知识问答相同的排序结果及观测信息。
+     *
+     * @param actor              已认证操作者，包含用户编号
+     * @param userMessage        用户问题
+     * @param ragDocumentIds     私有文档范围，空列表关闭私有检索，null 表示全部
      * @param useSystemKnowledge 是否检索系统知识库
      * @return 知识检索响应
      */
     @Override
-    public KnowledgeRetrievalResponse retrieveRanked(CurrentActor actor, String userMessage, List<Long> ragDocumentIds,
+    public KnowledgeRetrievalResponse retrieveRanked(CurrentActor actor, String userMessage,
+            List<Long> ragDocumentIds,
             boolean useSystemKnowledge) {
         return retrieveRanked(actor, userMessage, ragDocumentIds, useSystemKnowledge, null);
     }
 
-    private KnowledgeRetrievalResponse retrieveRanked(CurrentActor actor, String userMessage,
+    /**
+     * 执行知识排序检索并记录结果概况，检索异常保留原始原因向调用方传播。
+     *
+     * @param actor 已认证操作者
+     * @param userMessage 用户问题
+     * @param ragDocumentIds 私有文档范围，null 表示全部，空集合表示关闭私有检索
+     * @param useSystemKnowledge 是否检索系统知识库
+     * @param conversationId 会话编号，独立检索时允许为空
+     * @return 包含查询信息和已授权命中的检索结果
+     */
+    private KnowledgeRetrievalResponse executeRankedRetrieval(CurrentActor actor, String userMessage,
             List<Long> ragDocumentIds, boolean useSystemKnowledge, Long conversationId) {
         long started = System.nanoTime();
         try {
             KnowledgeRetrievalResponse result = search(actor, userMessage, ragDocumentIds, useSystemKnowledge);
-            log.info("RAG 检索完成 userId={} conversationId={} userKnowledge={} systemKnowledge={} rewriteUsed={} topK={} hitCount={} elapsedMs={}",
+            log.info(
+                    "RAG 检索完成 userId={} conversationId={} userKnowledge={} systemKnowledge={} rewriteUsed={} topK={} hitCount={} elapsedMs={}",
                     actor.userId(), conversationId, ragDocumentIds == null || !ragDocumentIds.isEmpty(),
                     useSystemKnowledge, result.rewriteUsed(), result.topK(), result.hits().size(),
                     (System.nanoTime() - started) / 1_000_000);
@@ -181,15 +245,54 @@ public class KnowledgeRagServiceImpl implements KnowledgeRagService {
     }
 
     /**
+     * 检索报告所需资料，记录检索过程和经过范围过滤的来源快照。
+     *
+     * @param actor 已认证操作者
+     * @param query 报告模块构造的检索文本
+     * @return 最多八条已授权命中，检索故障立即传播
+     */
+    @Override
+    public List<KnowledgeHit> retrieveLearningPaths(CurrentActor actor, String query) {
+        Objects.requireNonNull(actor, "操作者不能为空");
+        Observation observation = aiObservations.create(
+                observationRegistry, "retrieve-report-knowledge", "retriever", actor, query);
+        return observation.observe(() -> {
+            List<KnowledgeHit> result = searchLearningPaths(actor, query);
+            recordRetrievedHits(observation, result);
+            return result;
+        });
+    }
+
+    /**
+     * 记录检索命中数量及来源白名单，正文采集由公共观测配置控制。
+     *
+     * @param observation 当前检索观测
+     * @param hits 已完成范围过滤和排序的命中
+     */
+    private void recordRetrievedHits(Observation observation, List<KnowledgeHit> hits) {
+        // 1.记录命中数量，无命中属于有效检索结果。
+        observation.highCardinalityKeyValue(
+                "langfuse.observation.metadata.hitCount", Integer.toString(hits.size()));
+        // 2.只传递检索来源和正文，保留合法的可选字段值，不输出原始元数据。
+        aiObservations.output(observation.getContext(), hits.stream().map(hit -> {
+            Map<String, Object> snapshot = new LinkedHashMap<>();
+            snapshot.put("id", hit.id());
+            snapshot.put("documentId", hit.documentId());
+            snapshot.put("chunkIndex", hit.chunkIndex());
+            snapshot.put("score", hit.score());
+            snapshot.put("content", hit.content());
+            return snapshot;
+        }).toList());
+    }
+
+    /**
      * 检索本人私有资料及学习路线资料；合并截取后执行分类偏好，远程调用位于事务外。
      *
      * @param actor 已认证操作者
      * @param query 报告模块构造的检索文本
      * @return 最多八条已授权命中；检索故障立即传播
      */
-    @Override
-    public List<KnowledgeHit> retrieveLearningPaths(CurrentActor actor, String query) {
-        Objects.requireNonNull(actor, "操作者不能为空");
+    private List<KnowledgeHit> searchLearningPaths(CurrentActor actor, String query) {
         long started = System.nanoTime();
         try {
             String vector = toPgVector(actor, query);
@@ -218,28 +321,33 @@ public class KnowledgeRagServiceImpl implements KnowledgeRagService {
     /**
      * 重新核对来源可见范围；片段和得分保留生成快照，标题及分类缺省时取授权文档。
      *
-     * @param actor 已认证操作者
+     * @param actor     已认证操作者
      * @param snapshots 已解析并校验的历史来源
      * @return 按原顺序返回可见引用，缺失或越权文档不参与展示；数据库异常直接传播
      */
     @Override
     public List<KnowledgeReference> resolveReportReferences(CurrentActor actor, List<KnowledgeReference> snapshots) {
         Objects.requireNonNull(actor, "操作者不能为空");
-        if (snapshots.isEmpty()) { return List.of(); }
+        if (snapshots.isEmpty()) {
+            return List.of();
+        }
         Map<Long, KnowledgeReference> visible = knowledgeDocumentMapper.selectReportReferences(actor.userId(),
-                        snapshots.stream().map(KnowledgeReference::documentId).distinct().toList())
+                snapshots.stream().map(KnowledgeReference::documentId).distinct().toList())
                 .stream().collect(Collectors.toMap(KnowledgeReference::documentId, reference -> reference));
         List<KnowledgeReference> result = new ArrayList<>();
         for (KnowledgeReference snapshot : snapshots) {
             KnowledgeReference current = visible.get(snapshot.documentId());
-            if (current == null) { continue; }
+            if (current == null) {
+                continue;
+            }
             String title = snapshot.title();
             if (!StringUtils.hasText(title) || title.matches("文档\\s*#\\d+")
                     || title.matches("(?s).*(?:user-\\d+/|[/\\\\]|pendingKey|retiredFile).*")) {
                 title = displayTitle(current.title(), current.documentId());
             }
             result.add(new KnowledgeReference(snapshot.documentId(), snapshot.chunkIndex(), snapshot.score(),
-                    title, snapshot.snippet(), snapshot.docCategory() == null ? current.docCategory() : snapshot.docCategory(),
+                    title, snapshot.snippet(),
+                    snapshot.docCategory() == null ? current.docCategory() : snapshot.docCategory(),
                     current.downloadPath()));
         }
         return List.copyOf(result);
@@ -272,7 +380,7 @@ public class KnowledgeRagServiceImpl implements KnowledgeRagService {
     /**
      * 把用户问题改写成更可检索的单句。改写失败或没有返回文本时终止本次检索。
      *
-     * @param actor 已认证操作者，包含用户编号
+     * @param actor   已认证操作者，包含用户编号
      * @param rawText 原始问题，调用前已确认为非空
      * @return 改写后的问题
      */
@@ -299,7 +407,7 @@ public class KnowledgeRagServiceImpl implements KnowledgeRagService {
     /**
      * 为检索文本生成向量字面量。文本为空时返回 null，表示这一路没有查询；嵌入失败时终止本次检索。
      *
-     * @param actor 已认证操作者，包含用户编号
+     * @param actor     已认证操作者，包含用户编号
      * @param queryText 待嵌入的问题
      * @return pgvector 字面量；文本为空时返回 null
      */
@@ -385,7 +493,7 @@ public class KnowledgeRagServiceImpl implements KnowledgeRagService {
     /**
      * 过滤空块并按原文顺序拼接资料，所有输出共同占用 UTF-16 预算，截断保留完整代理对。
      *
-     * @param list 排序层选出的命中
+     * @param list   排序层选出的命中
      * @param budget 正数资料预算，包含正文、分隔符及省略号
      * @return 长度不超过预算的上下文，没有可容纳正文时为空
      */

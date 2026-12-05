@@ -1,5 +1,7 @@
 package com.zdmj.aiService.service.impl;
 
+import com.zdmj.common.context.AiObservations;
+import io.micrometer.observation.ObservationRegistry;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -139,7 +141,8 @@ class ModelGatewayStructuredParseTest {
         private final ChatClient fixedClient;
 
         private FixedClientGateway(PromptLoader promptLoader, ChatClient fixedClient) {
-            super(promptLoader, mock(UserLlmConfigService.class), mock(ModelClientFactory.class));
+            super(promptLoader, mock(UserLlmConfigService.class), mock(ModelClientFactory.class),
+                    ObservationRegistry.NOOP, new AiObservations(new tools.jackson.databind.ObjectMapper(), false, "test", 20000));
             this.fixedClient = fixedClient;
         }
 

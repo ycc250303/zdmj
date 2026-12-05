@@ -20,6 +20,9 @@ import com.zdmj.testsupport.ExternalAiStubConfig;
 import com.zdmj.testsupport.IntegrationTestBase;
 import com.zdmj.testsupport.TestJwt;
 import com.zdmj.testsupport.TestUsers;
+import io.micrometer.observation.Observation;
+import io.micrometer.observation.ObservationHandler;
+import io.micrometer.observation.ObservationRegistry;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -31,6 +34,7 @@ import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -136,7 +140,59 @@ class ConversationFlowIT extends IntegrationTestBase {
     @Autowired
     private JdbcTemplate jdbc;
     @Autowired
+    private ObservationRegistry observationRegistry;
+    @Autowired
     private SqlSessionTemplate sqlSession;
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void 真实HTTP回复_核心观测以会话为根且保存后结束() throws Exception {
+        var user = testUsers.createPair().userA();
+        String token = testJwt.authorize(user);
+        long id = ApiClient.dataId(api.post(token, "/conversations",
+                "{\"config\":{\"useSystemKnowledge\":true,\"ragDocumentIds\":[]}}"));
+        List<Observation.Context> stopped = new CopyOnWriteArrayList<>();
+        var recording = new AtomicBoolean(true);
+        ObservationHandler<Observation.Context> handler = Mockito.mock(ObservationHandler.class);
+        Mockito.when(handler.supportsContext(Mockito.any())).thenAnswer(invocation -> recording.get());
+        Mockito.doAnswer(invocation -> {
+            stopped.add(invocation.getArgument(0));
+            return null;
+        }).when(handler).onStop(Mockito.any());
+        observationRegistry.observationConfig().observationHandler(handler);
+        try {
+            assertThat(send(token, id, "观测测试")).contains("event:delta", "固定回复");
+            await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertThat(stopped)
+                    .anyMatch(context -> "answer-conversation".equals(context.getName())));
+            var turn = stopped.stream().filter(context -> "answer-conversation".equals(context.getName()))
+                    .findFirst().orElseThrow();
+            assertThat(turn.getParentObservation()).isNull();
+            assertThat(stopped).allSatisfy(context -> assertThat(context.getName()).isIn(
+                    "answer-conversation", "retrieve-knowledge", "generate-text", "generate-stream"));
+            assertThat(turn.getHighCardinalityKeyValue("langfuse.session.id").getValue())
+                    .isEqualTo("conversation:" + id);
+            assertThat(turn.getHighCardinalityKeyValue("langfuse.user.id").getValue())
+                    .isEqualTo(user.getId().toString());
+            assertThat(turn.getHighCardinalityKeyValue("langfuse.observation.metadata.status").getValue())
+                    .isEqualTo("COMPLETED");
+            assertThat(turn.getHighCardinalityKeyValue("langfuse.observation.input")).isNull();
+            assertThat(turn.getHighCardinalityKeyValue("langfuse.observation.output")).isNull();
+            assertThat(stopped).anyMatch(context -> "retrieve-knowledge".equals(context.getName())
+                    && context.getParentObservation() != null
+                    && context.getParentObservation().getContextView() == turn);
+            var generation = stopped.stream().filter(context -> "generate-stream".equals(context.getName()))
+                    .findFirst().orElseThrow();
+            assertThat(generation.getParentObservation().getContextView()).isSameAs(turn);
+            assertThat(generation.getHighCardinalityKeyValue("langfuse.session.id").getValue())
+                    .isEqualTo("conversation:" + id);
+            assertThat(generation.getHighCardinalityKeyValue("langfuse.user.id").getValue())
+                    .isEqualTo(user.getId().toString());
+            assertThat(jdbc.queryForObject("SELECT generation_status FROM messages WHERE conversation_id=? AND role=2",
+                    Integer.class, id)).isEqualTo(2);
+        } finally {
+            recording.set(false);
+        }
+    }
 
     @Test
     void 已保存的失败问答_下一轮继续任务时进入真实模型输入() throws Exception {

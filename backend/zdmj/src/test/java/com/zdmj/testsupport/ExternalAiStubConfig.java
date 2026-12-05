@@ -1,5 +1,7 @@
 package com.zdmj.testsupport;
 
+import com.zdmj.common.context.AiObservations;
+import io.micrometer.observation.ObservationRegistry;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -134,8 +136,8 @@ public class ExternalAiStubConfig {
     @Bean
     @Primary
     ModelGateway testModelGateway(PromptLoader promptLoader, UserLlmConfigService configurationReader,
-            ModelClientFactory clients, ChatModel chatModel) {
-        return new StubModelGateway(promptLoader, configurationReader, clients, chatModel);
+            ModelClientFactory clients, ChatModel chatModel, ObservationRegistry registry, AiObservations observations) {
+        return new StubModelGateway(promptLoader, configurationReader, clients, chatModel, registry, observations);
     }
 
     @Bean
@@ -256,9 +258,9 @@ public class ExternalAiStubConfig {
         private final ChatClient plain;
 
         StubModelGateway(PromptLoader promptLoader, UserLlmConfigService configurationReader,
-                ModelClientFactory clients, ChatModel chatModel) {
-            super(promptLoader, configurationReader, clients);
-            this.plain = ChatClient.builder(chatModel).build();
+                ModelClientFactory clients, ChatModel chatModel, ObservationRegistry registry, AiObservations observations) {
+            super(promptLoader, configurationReader, clients, registry, observations);
+            this.plain = ChatClient.builder(chatModel, registry, null, null).build();
         }
 
         @Override

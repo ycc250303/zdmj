@@ -1,5 +1,7 @@
 package com.zdmj.aiService.service.impl;
 
+import com.zdmj.common.context.AiObservations;
+import io.micrometer.observation.ObservationRegistry;
 import org.springframework.ai.chat.prompt.ChatOptions;
 import com.zdmj.aiService.api.ModelHistoryMessage;
 import com.zdmj.aiService.api.ModelMessageRole;
@@ -107,7 +109,8 @@ class ModelGatewayImplTest {
         when(model.stream(any(Prompt.class)))
                 .thenReturn(Flux.just(reply));
         when(clients.buildUserModel(any(), any())).thenReturn(model);
-        var gateway = new ModelGatewayImpl(promptLoader, configurationReader, clients);
+        var gateway = new ModelGatewayImpl(promptLoader, configurationReader, clients,
+                ObservationRegistry.NOOP, new AiObservations(new tools.jackson.databind.ObjectMapper(), false, "test", 20000));
 
         assertEquals("reply", gateway.stream(actor, new ModelRequest("first", null, null,
                 List.of(new ModelHistoryMessage(ModelMessageRole.USER, "previous"),
@@ -137,7 +140,8 @@ class ModelGatewayImplTest {
     }
 
     private ModelGatewayImpl gateway() {
-        return new ModelGatewayImpl(promptLoader, configurationReader, clients);
+        return new ModelGatewayImpl(promptLoader, configurationReader, clients,
+                ObservationRegistry.NOOP, new AiObservations(new tools.jackson.databind.ObjectMapper(), false, "test", 20000));
     }
 
     private static final class Sample {

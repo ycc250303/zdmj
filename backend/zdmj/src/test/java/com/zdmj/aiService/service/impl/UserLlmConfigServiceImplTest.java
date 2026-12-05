@@ -1,5 +1,11 @@
 package com.zdmj.aiService.service.impl;
 
+import com.zdmj.common.context.AiObservations;
+import io.micrometer.observation.ObservationRegistry;
+import io.micrometer.observation.Observation;
+import io.micrometer.observation.ObservationHandler;
+import java.util.concurrent.CopyOnWriteArrayList;
+import tools.jackson.databind.ObjectMapper;
 import org.springframework.ai.chat.prompt.ChatOptions;
 import com.openai.errors.OpenAIException;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -46,6 +52,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
+/** 验证模型配置校验、探测观测、凭据保护、加解密及保存失败的业务规则。 */
 class UserLlmConfigServiceImplTest {
 
     @Mock
@@ -63,7 +70,52 @@ class UserLlmConfigServiceImplTest {
     void setUp() {
         service = new UserLlmConfigServiceImpl(mapper, cipher, clients,
                 Clock.fixed(Instant.parse("2026-11-09T00:00:00Z"), ZoneOffset.UTC),
-                new TransactionTemplate(mock(PlatformTransactionManager.class)));
+                new TransactionTemplate(mock(PlatformTransactionManager.class)),
+                ObservationRegistry.NOOP, new AiObservations(new ObjectMapper(), false, "test", 20000));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    @SuppressWarnings("unchecked")
+    void 保存配置_探测成功或失败_观测关联操作者且不暴露供应商密钥(boolean failed) {
+        var registry = ObservationRegistry.create();
+        var stopped = new CopyOnWriteArrayList<Observation.Context>();
+        ObservationHandler<Observation.Context> handler =
+                mock(ObservationHandler.class);
+        when(handler.supportsContext(any())).thenReturn(true);
+        org.mockito.Mockito.doAnswer(invocation -> {
+            stopped.add(invocation.getArgument(0));
+            return null;
+        }).when(handler).onStop(any());
+        var helper = new AiObservations(new ObjectMapper(), true, "test", 20000);
+        registry.observationConfig().observationFilter(helper).observationHandler(handler);
+        service = new UserLlmConfigServiceImpl(mapper, cipher, clients, Clock.systemUTC(),
+                new TransactionTemplate(mock(PlatformTransactionManager.class)), registry, helper);
+        when(clients.buildProbe(ModelCode.DEEPSEEK_FLASH, "sk-test_secret123")).thenReturn(probe);
+        when(probe.getOptions()).thenReturn(ChatOptions.builder().build());
+        var failure = new ResourceAccessException("provider failed");
+        if (failed) {
+            when(probe.call(any(Prompt.class))).thenThrow(failure);
+            assertSame(failure, assertThrows(BusinessException.class, () -> service.saveMyConfig(new CurrentActor(7L),
+                    request("deepseek-flash", "sk-test_secret123"))).getCause());
+            verifyNoInteractions(cipher, mapper);
+        } else {
+            when(probe.call(any(Prompt.class))).thenReturn(new ChatResponse(List.of(new Generation(new AssistantMessage("pong")))));
+            when(cipher.encrypt("sk-test_secret123")).thenReturn("encrypted");
+            when(mapper.upsert(any())).thenReturn(1);
+            service.saveMyConfig(new CurrentActor(7L), request("deepseek-flash", "sk-test_secret123"));
+        }
+        var observation = stopped.stream().filter(context -> "test-model-connection".equals(context.getName()))
+                .findFirst().orElseThrow();
+        assertEquals("7", observation.getHighCardinalityKeyValue("langfuse.user.id").getValue());
+        assertEquals("model-connection-test", observation.getHighCardinalityKeyValue("langfuse.trace.metadata.feature").getValue());
+        assertEquals("\"ping\"", observation.getHighCardinalityKeyValue("langfuse.observation.input").getValue());
+        if (failed) assertSame(failure, observation.getError().getCause());
+        else assertEquals("\"pong\"", observation.getHighCardinalityKeyValue("langfuse.observation.output").getValue());
+        org.assertj.core.api.Assertions.assertThat(stopped).allSatisfy(context ->
+                org.assertj.core.api.Assertions.assertThat(context.getHighCardinalityKeyValues().toString())
+                        .doesNotContain("sk-test_secret123", "encrypted"));
+        org.assertj.core.api.Assertions.assertThat(registry.getCurrentObservation()).isNull();
     }
 
     @Test
@@ -258,7 +310,8 @@ class UserLlmConfigServiceImplTest {
     void saveAndFind_shouldEncryptAtRestAndReadHistoricalCiphertext() {
         var encryptor = UserLlmConfigServiceImpl.userModelKeyEncryptor(" 0123456789abcdef0123456789abcdef ");
         service = new UserLlmConfigServiceImpl(mapper, encryptor, clients, Clock.systemUTC(),
-                new TransactionTemplate(mock(PlatformTransactionManager.class)));
+                new TransactionTemplate(mock(PlatformTransactionManager.class)),
+                ObservationRegistry.NOOP, new AiObservations(new ObjectMapper(), false, "test", 20000));
         when(clients.buildProbe(ModelCode.DEEPSEEK_FLASH, "sk-test-secret")).thenReturn(probe);
         when(probe.getOptions()).thenReturn(ChatOptions.builder().build());
         when(probe.call(any(Prompt.class)))
