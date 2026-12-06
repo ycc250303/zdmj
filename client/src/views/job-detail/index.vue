@@ -11,9 +11,12 @@ import {
   fetchPolishCareerReport
 } from '@/service/api/career-report';
 import { parseApiErrorBody } from '@/service/request/api-error';
+import { useLlmConfigGuard } from '@/composables/useLlmConfigGuard';
 import { formatJobLocation } from '@/utils/job-display';
 import CapabilityScoreCard, { type Dimension } from '@/components/common/CapabilityScoreCard.vue';
 import { $t } from '@/locales';
+
+const { ensureLlmConfigured, handleLlmConfigError, checkingLlmConfig } = useLlmConfigGuard();
 
 const router = useRouter();
 const route = useRoute();
@@ -140,10 +143,12 @@ async function loadCareerReport() {
 
 async function handleGenerateMatch() {
   if (!jobId.value || !jobDetail.value || generatingMatch.value) return;
+  if (checkingLlmConfig.value || !(await ensureLlmConfigured())) return;
   generatingMatch.value = true;
   window.$message?.info($t('page.jobs.matchAnalyzing') as string, { duration: 5000 });
   try {
     const { data, error } = await fetchGenerateJobStudentMatch(jobId.value);
+    if (handleLlmConfigError(error)) return;
     if (error || !data) {
       window.$message?.error(extractApiError(error, $t('page.jobs.matchFailed') as string), { duration: 6000 });
       return;
@@ -226,6 +231,7 @@ function openCareerReportDrawer() {
 
 async function handleGenerateCareerReport() {
   if (!jobId.value || !jobDetail.value || generatingCareerReport.value) return;
+  if (checkingLlmConfig.value || !(await ensureLlmConfigured())) return;
   generatingCareerReport.value = true;
   window.$message?.info($t('page.jobs.careerReport.generating') as string, { duration: 6000 });
   try {
@@ -234,6 +240,7 @@ async function handleGenerateCareerReport() {
       focus: careerReportGenerateForm.value.focus?.trim() || undefined
     };
     const { data, error } = await fetchGenerateCareerReport(jobId.value, payload);
+    if (handleLlmConfigError(error)) return;
     if (error || !data) {
       window.$message?.error(extractApiError(error, $t('page.jobs.careerReport.generateFailed') as string), {
         duration: 6000
@@ -253,12 +260,14 @@ async function handleGenerateCareerReport() {
 
 async function handlePolishCareerReport() {
   if (!careerReport.value?.id) return;
+  if (checkingLlmConfig.value || !(await ensureLlmConfigured())) return;
   polishingCareerReport.value = true;
   window.$message?.info($t('page.jobs.careerReport.polishing') as string, { duration: 5000 });
   try {
     const { data, error } = await fetchPolishCareerReport(careerReport.value.id, {
       instruction: careerReportPolishInstruction.value?.trim() || undefined
     });
+    if (handleLlmConfigError(error)) return;
     if (error || !data) {
       window.$message?.error(extractApiError(error, $t('page.jobs.careerReport.polishFailed') as string), {
         duration: 6000
@@ -279,10 +288,12 @@ async function handlePolishCareerReport() {
 
 async function handleCheckCareerReportIntegrity() {
   if (!careerReport.value?.id) return;
+  if (checkingLlmConfig.value || !(await ensureLlmConfigured())) return;
   checkingCareerReport.value = true;
   window.$message?.info($t('page.jobs.careerReport.checking') as string, { duration: 4000 });
   try {
     const { data, error } = await fetchCheckCareerReportIntegrity(careerReport.value.id);
+    if (handleLlmConfigError(error)) return;
     if (error || !data) {
       window.$message?.error(extractApiError(error, $t('page.jobs.careerReport.checkFailed') as string), {
         duration: 6000

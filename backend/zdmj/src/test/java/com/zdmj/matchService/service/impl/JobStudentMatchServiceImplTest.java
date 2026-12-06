@@ -99,6 +99,19 @@ class JobStudentMatchServiceImplTest {
     }
 
     @Test
+    void generate_modelNotConfigured_shouldRejectBeforeRoleDetection() {
+        doReturn(buildJobDetail()).when(jobService).findAnalysisInput(10L);
+        doReturn(new VersionedStudentProfile(1L, 1L, buildStudentProfile()))
+                .when(studentCapabilityProfileService).findVersionedProfile(actor);
+        var failure = new BusinessException(ErrorCode.USER_LLM_NOT_CONFIGURED);
+        Mockito.doThrow(failure).when(modelGateway).requireConfig(actor);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> matchService.generate(actor, 10L, null)).isSameAs(failure);
+        Mockito.verifyNoInteractions(roleDetectionService);
+        verify(modelGateway, never()).generateStructured(any(), any(), any());
+        verify(matchMapper, never()).insert(any(JobStudentMatch.class));
+    }
+
+    @Test
     void 公开匹配读取_保留完整JSON并复制可变维度与权重() {
         var modelResult = buildAiResult();
         var weights = new MatchWeightConfigResponse(

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import type { FormInst, FormRules, SelectOption } from 'naive-ui';
 import {
   type UserLlmConfig,
@@ -8,6 +9,18 @@ import {
   fetchSaveUserLlmConfig
 } from '@/service/api/user-llm-config';
 import { $t } from '@/locales';
+
+const route = useRoute();
+const router = useRouter();
+const returnTo = computed(() => {
+  const path = route.query.returnTo;
+  return typeof path === 'string' &&
+    path.startsWith('/') &&
+    !path.startsWith('//') &&
+    router.resolve(path).matched.length
+    ? path
+    : null;
+});
 
 const formRef = ref<FormInst | null>(null);
 const loading = ref(false);
@@ -114,6 +127,12 @@ onMounted(() => {
           <p class="mt-8px text-sm text-gray-500 dark:text-gray-400">{{ $t('page.userSettings.desc') }}</p>
         </div>
 
+        <NAlert v-if="route.query.llmRequired === '1'" type="warning" class="mb-16px">
+          {{ $t('page.userSettings.llmRequired') }}
+        </NAlert>
+        <NButton v-if="returnTo" class="mb-16px" @click="router.push(returnTo!)">
+          {{ $t('page.userSettings.backToFeature') }}
+        </NButton>
         <NCard>
           <div v-if="statusTag" class="mb-20px flex flex-wrap items-center gap-12px">
             <NTag :type="statusTag.type" round>{{ statusTag.label }}</NTag>

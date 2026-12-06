@@ -19,6 +19,8 @@ import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
@@ -52,6 +54,46 @@ class ModelGatewayImplTest {
     private UserLlmConfigService configurationReader;
     @Mock
     private ModelClientFactory clients;
+
+    @Test
+    void requireConfig_missingUser_shouldRejectBeforeReadingConfiguration() {
+        var failure = assertThrows(BusinessException.class, () -> gateway().requireConfig(null));
+        assertEquals(ErrorCode.USER_NOT_LOGIN, failure.getErrorCode());
+        verifyNoInteractions(configurationReader, clients, promptLoader);
+    }
+
+    @Test
+    void requireConfig_absentConfiguration_shouldRejectWithoutBuildingClient() {
+        when(configurationReader.findConfig(any())).thenReturn(Optional.empty());
+        var failure = assertThrows(BusinessException.class, () -> gateway().requireConfig(new CurrentActor(1L)));
+        assertEquals(ErrorCode.USER_LLM_NOT_CONFIGURED, failure.getErrorCode());
+        verifyNoInteractions(clients, promptLoader);
+    }
+
+    @Test
+    void requireConfig_successThenConfigurationRemoved_shouldRecheckOnActualCall() {
+        var actor = new CurrentActor(1L);
+        when(configurationReader.findConfig(actor)).thenReturn(
+                Optional.of(new ResolvedModelConfig(ModelCode.DEEPSEEK_FLASH, "test-key")), Optional.empty());
+        var gateway = gateway();
+        gateway.requireConfig(actor);
+        verifyNoInteractions(clients, promptLoader);
+        assertEquals(ErrorCode.USER_LLM_NOT_CONFIGURED, assertThrows(BusinessException.class,
+                () -> gateway.generate(actor, new ModelRequest("hi", null, null))).getErrorCode());
+        verify(configurationReader, Mockito.times(2)).findConfig(actor);
+        verifyNoInteractions(clients, promptLoader);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ErrorCode.class,
+            names = {"USER_LLM_CONFIG_INVALID", "USER_LLM_API_KEY_DECRYPT_FAILED"})
+    void requireConfig_invalidConfiguration_shouldPreserveOriginalFailure(ErrorCode code) {
+        var actor = new CurrentActor(1L);
+        var failure = new BusinessException(code);
+        when(configurationReader.findConfig(actor)).thenThrow(failure);
+        Assertions.assertSame(failure, assertThrows(BusinessException.class, () -> gateway().requireConfig(actor)));
+        verifyNoInteractions(clients, promptLoader);
+    }
 
     @Test
     void generate_whenUserNotConfigured_shouldThrowAndNotBuildClient() {

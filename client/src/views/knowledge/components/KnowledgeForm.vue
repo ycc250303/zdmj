@@ -171,7 +171,6 @@ async function handleSubmit() {
         <h2 class="text-2xl text-gray-800 font-bold">
           {{ props.initialData ? $t('page.profile.common.edit') : $t('page.profile.common.add') }}
         </h2>
-        <p class="mt-1 text-sm text-gray-500">{{ $t('page.profile.common.requiredDesc') }}</p>
       </div>
       <NButton quaternary circle @click="emit('cancel')">
         <template #icon>

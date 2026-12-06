@@ -192,6 +192,8 @@ public class JobStudentMatchServiceImpl implements JobStudentMatchService, JobMa
             throw new BusinessException(ErrorCode.MATCH_PRECONDITION_MISSING);
         }
 
+        // 2.前置资料齐全后检查模型配置，避免进入岗位识别与匹配生成。
+        modelGateway.requireConfig(actor);
         StudentProfileSnapshot studentProfile = profileInput.profile();
 
         // 2. 按当前岗位描述识别方向，并解析权重。

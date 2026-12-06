@@ -92,6 +92,15 @@ public class CareerDevelopmentReportServiceImpl
         return entity == null ? null : toResponse(actor, entity);
     }
 
+    /**
+     * 检查生成依据与用户模型配置，检索资料并生成和保存职业发展报告。
+     *
+     * @param actor 已认证操作者
+     * @param jobId 目标岗位编号
+     * @param req 报告生成要求，允许为空
+     * @return 保存后的职业发展报告
+     * @throws BusinessException 前置资料缺失、报告不属于本人、模型配置不可用或生成失败时抛出
+     */
     @Override
     @Transactional(propagation = Propagation.NEVER)
     public CareerReportResponse generate(CurrentActor actor, Long jobId, CareerReportGenerateRequest req) {
@@ -101,6 +110,8 @@ public class CareerDevelopmentReportServiceImpl
         }
         CareerDevelopmentReport expected = reportMapper.selectOne(new LambdaQueryWrapper<CareerDevelopmentReport>()
                 .eq(CareerDevelopmentReport::getUserId, userId).eq(CareerDevelopmentReport::getJobId, jobId));
+        // 1.在自动生成匹配依据及检索报告资料之前检查用户模型配置。
+        modelGateway.requireConfig(actor);
         MatchReportInput input = prepareInput(actor, jobId);
         JobListItemResponse jobDetail = input.job();
         StudentProfileSnapshot studentProfile = input.profile().profile();
@@ -127,10 +138,20 @@ public class CareerDevelopmentReportServiceImpl
         return toResponse(actor, saveReport(actor, draft, reportContent, GENERATE_PROMPT, expected, input));
     }
 
+    /**
+     * 确认报告归属与用户模型配置后，润色并保存职业发展报告。
+     *
+     * @param actor 已认证操作者
+     * @param reportId 本人报告编号
+     * @param req 润色要求，允许为空
+     * @return 保存后的职业发展报告
+     * @throws BusinessException 前置资料缺失、报告不属于本人、模型配置不可用或生成失败时抛出
+     */
     @Override
     @Transactional(propagation = Propagation.NEVER)
     public CareerReportResponse polish(CurrentActor actor, Long reportId, CareerReportPolishRequest req) {
         CareerDevelopmentReport current = requireOwnedReport(actor, reportId);
+        modelGateway.requireConfig(actor);
         Map<String, Object> currentContent = readJson(current.getReportContent(), MAP_TYPE, Map.of());
 
         Map<String, Object> vars = new LinkedHashMap<>();
@@ -147,10 +168,19 @@ public class CareerDevelopmentReportServiceImpl
         return toResponse(actor, saveReport(actor, draftFromCurrent(current), polished, POLISH_PROMPT, current, null));
     }
 
+    /**
+     * 确认报告归属与用户模型配置后，检查完整性并保存检查结果。
+     *
+     * @param actor 已认证操作者
+     * @param reportId 本人报告编号
+     * @return 报告完整性检查结果
+     * @throws BusinessException 前置资料缺失、报告不属于本人、模型配置不可用或生成失败时抛出
+     */
     @Override
     @Transactional(propagation = Propagation.NEVER)
     public CareerReportCheckResponse checkIntegrity(CurrentActor actor, Long reportId) {
         CareerDevelopmentReport report = requireOwnedReport(actor, reportId);
+        modelGateway.requireConfig(actor);
         Map<String, Object> reportContent = readJson(report.getReportContent(), MAP_TYPE, Map.of());
         CareerReportCheckResponse local = checkContentIntegrity(reportContent);
 

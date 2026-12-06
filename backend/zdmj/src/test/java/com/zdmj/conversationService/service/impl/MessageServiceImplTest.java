@@ -9,6 +9,7 @@ import reactor.core.scheduler.Schedulers;
 
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.zdmj.aiService.api.ModelRequest;
+import com.zdmj.aiService.api.ModelGateway;
 import com.zdmj.common.context.AiObservations;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
@@ -96,6 +97,8 @@ class MessageServiceImplTest {
     @Mock
     private KnowledgeRagService knowledgeRagService;
     @Mock
+    private ModelGateway modelGateway;
+    @Mock
     private TransactionTemplate transactionTemplate;
 
     private MessageServiceImpl messageService;
@@ -121,9 +124,27 @@ class MessageServiceImplTest {
                 conversationService,
                 conversationMapper,
                 knowledgeRagService,
-                transactionTemplate, Clock.system(ZoneId.of("Asia/Shanghai")), observationRegistry, aiObservations);
+                transactionTemplate, Clock.system(ZoneId.of("Asia/Shanghai")), observationRegistry, aiObservations, modelGateway);
         lenient().doReturn(2).when(conversationMapper).incrementMessageCountAndGet(anyLong(), anyLong(), anyInt(), any(LocalDateTime.class));
         lenient().doReturn(1).when(conversationMapper).updateTitleByIdAndUserId(anyLong(), anyLong(), anyString(), any(LocalDateTime.class));
+    }
+
+    @Test
+    void createStream_missingModelConfig_shouldRejectBeforeWritingMessagesOrRetrieving() {
+        var conversation = new Conversation();
+        conversation.setId(510L);
+        doReturn(conversation).when(conversationService).requireOwned(actor, 510L);
+        var failure = new BusinessException(ErrorCode.USER_LLM_NOT_CONFIGURED);
+        doThrow(failure).when(modelGateway).requireConfig(actor);
+
+        Assertions.assertThat(assertThrows(BusinessException.class, () -> messageService
+                .createStream(actor, new ChatStreamRequest(510L, "问题"))
+                .collectList().block(Duration.ofSeconds(5)))).isSameAs(failure);
+
+        var order = Mockito.inOrder(conversationService, modelGateway);
+        order.verify(conversationService).requireOwned(actor, 510L);
+        order.verify(modelGateway).requireConfig(actor);
+        Mockito.verifyNoInteractions(messageMapper, knowledgeRagService, transactionTemplate);
     }
 
     @Test

@@ -92,6 +92,18 @@ class ResumeServiceImplTest {
     }
 
     @Test
+    void 上传简历_未配置模型_在读取文件前拒绝() throws Exception {
+        var file = mock(MultipartFile.class);
+        var failure = new BusinessException(ErrorCode.USER_LLM_NOT_CONFIGURED);
+        doThrow(failure).when(modelGateway).requireConfig(actor);
+        org.junit.jupiter.api.Assertions.assertSame(failure,
+                assertThrows(BusinessException.class, () -> resumeService.parseImport(actor, file)));
+        verify(file, never()).getInputStream();
+        org.mockito.Mockito.verifyNoInteractions(textExtractor, resumeMapper);
+        verify(modelGateway, never()).generateStructured(any(), any(), any());
+    }
+
+    @Test
     void 上传文件解析读取失败保留原因并关闭输入流() throws Exception {
         MultipartFile file = Mockito.mock(MultipartFile.class);
         InputStream input = Mockito.mock(InputStream.class);

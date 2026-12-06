@@ -15,6 +15,7 @@ import com.zdmj.testsupport.IntegrationTestBase;
 import com.zdmj.testsupport.TestJwt;
 import com.zdmj.testsupport.TestUsers;
 import java.time.Duration;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -22,6 +23,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentMatchers;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.model.ChatModel;
@@ -35,6 +38,12 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.never;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -68,6 +77,7 @@ class UserLlmConfigFlowIT extends IntegrationTestBase {
     private PlatformTransactionManager transactionManager;
 
     private final ApiClient api;
+    private final MockMvc mockMvc;
     private final TestUsers testUsers;
     private final TestJwt testJwt;
     private final JdbcTemplate jdbcTemplate;
@@ -83,6 +93,7 @@ class UserLlmConfigFlowIT extends IntegrationTestBase {
             TestJwt testJwt, JdbcTemplate jdbcTemplate) {
         super(cleaner);
         this.api = new ApiClient(mockMvc);
+        this.mockMvc = mockMvc;
         this.testUsers = testUsers;
         this.testJwt = testJwt;
         this.jdbcTemplate = jdbcTemplate;
@@ -106,6 +117,112 @@ class UserLlmConfigFlowIT extends IntegrationTestBase {
             assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
             return new ChatResponse(List.of(new Generation(new AssistantMessage("pong"))));
         });
+        // 1.业务接口只替换外部模型结果，配置预检查委托生产网关读取真实数据库。
+        doAnswer(invocation -> {
+            gateway.requireConfig(invocation.getArgument(0));
+            return null;
+        }).when(testModelGateway).requireConfig(any());
+    }
+
+    @Test
+    void 未配置模型_文本与文件识别接口拒绝_不生成画像或简历() throws Exception {
+        for (String path : List.of("/resumes/import/parse", "/capability-profile/generate")) {
+            ApiClient.assertProblem(api.post(token, path, "{\"rawText\":\"Java 项目经历\"}"), 428, 2010);
+            // 文件内容刻意无法解析，确认配置检查发生在解析之前。
+            var file = new MockMultipartFile("file", "resume.pdf", "application/pdf", new byte[]{1, 2, 3});
+            ApiClient.assertProblem(api.exchange(MockMvcRequestBuilders.multipart(ApiClient.PREFIX + path)
+                    .file(file), token, null), 428, 2010);
+        }
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM student_capability_profiles", Integer.class)).isZero();
+        assertThat(jdbcTemplate.queryForObject("SELECT (SELECT count(*) FROM educations) + (SELECT count(*) FROM careers)"
+                + " + (SELECT count(*) FROM project_experiences) + (SELECT count(*) FROM awards) + (SELECT count(*) FROM skills)",
+                Integer.class)).isZero();
+        ApiClient.assertProblem(api.post(token, "/career-reports/jobs/1", "{}"), 428, 2010);
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM job_student_matches", Integer.class)).isZero();
+        verify(testModelGateway, never()).generateStructured(any(), any(), any());
+        verify(clients, never()).buildUserModel(any(), any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"missing", "invalid-model", "invalid-ciphertext"})
+    void 会话配置缺失或损坏_返回明确错误_不写入问答及修改标题(String state) throws Exception {
+        int status = 428;
+        int code = 2010;
+        if (!"missing".equals(state)) {
+            putConfig("deepseek-flash", "configured-secret");
+            status = 400;
+            if ("invalid-model".equals(state)) {
+                jdbcTemplate.update("UPDATE user_llm_config SET model_code='unsupported' WHERE user_id=?", actor.userId());
+                code = 2011;
+            } else {
+                jdbcTemplate.update("UPDATE user_llm_config SET api_key_ciphertext='damaged-ciphertext' WHERE user_id=?", actor.userId());
+                code = 2013;
+            }
+        }
+        long id = createConversation(token);
+        var before = jdbcTemplate.queryForMap("SELECT * FROM conversations WHERE id=?", id);
+        var response = sendMessage(token, id);
+        ApiClient.assertProblem(response, status, code);
+        assertThat(response.getResponse().getContentAsString()).doesNotContain("configured-secret", "damaged-ciphertext");
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM messages WHERE conversation_id=?", Integer.class, id)).isZero();
+        assertThat(jdbcTemplate.queryForMap("SELECT * FROM conversations WHERE id=?", id)).isEqualTo(before);
+        verify(testModelGateway, never()).stream(any(), any());
+    }
+
+    @Test
+    void 其他用户已配置_本人仍然拒绝_他人会话先返回归属错误() throws Exception {
+        ApiClient.requireOk(api.put(tokenB, "/users/llm-config", config("deepseek-flash", "other-user-key")));
+        long ownId = createConversation(token);
+        long otherId = createConversation(tokenB);
+        ApiClient.assertProblem(sendMessage(token, ownId), 428, 2010);
+        ApiClient.assertProblem(sendMessage(token, otherId), 403, ErrorCode.NO_PERMISSION.getCode());
+        verify(testModelGateway, times(1)).requireConfig(actor);
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM messages", Integer.class)).isZero();
+        verify(testModelGateway, never()).stream(any(), any());
+    }
+
+    @Test
+    void 配置通过后会话成功_删除配置后下一轮拒绝_保留原问答() throws Exception {
+        putConfig("deepseek-flash", "configured-secret");
+        when(testModelGateway.stream(any(), any())).thenReturn(Flux.just("固定回复"));
+        long id = createConversation(token);
+        var response = sendMessage(token, id);
+        assertThat(response.getResponse().getStatus()).isEqualTo(200);
+        assertThat(response.getResponse().getContentAsString(StandardCharsets.UTF_8)).contains("event:delta", "固定回复");
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM messages WHERE conversation_id=?", Integer.class, id)).isEqualTo(2);
+        ApiClient.requireOk(api.delete(token, "/users/llm-config"));
+        ApiClient.assertProblem(sendMessage(token, id), 428, 2010);
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM messages WHERE conversation_id=?", Integer.class, id)).isEqualTo(2);
+        verify(testModelGateway, times(1)).stream(any(), any());
+        verify(clients, never()).buildUserModel(any(), any());
+    }
+
+    /**
+     * 创建关闭知识检索的测试会话。
+     *
+     * @param userToken 会话所属用户的令牌
+     * @return 持久化的会话编号
+     */
+    private long createConversation(String userToken) throws Exception {
+        return ApiClient.dataId(api.post(userToken, "/conversations",
+                "{\"config\":{\"useSystemKnowledge\":false,\"ragDocumentIds\":[]}}"));
+    }
+
+    /**
+     * 经过真实鉴权与异步分发取得完整会话响应。
+     *
+     * @param userToken 当前请求用户的令牌
+     * @param conversationId 请求会话编号
+     * @return 完成后的成功或 Problem Details 响应
+     */
+    private MvcResult sendMessage(String userToken, long conversationId) throws Exception {
+        var result = api.post(userToken, "/messages/chat",
+                "{\"conversationId\":" + conversationId + ",\"message\":\"配置检查测试\"}");
+        if (result.getRequest().isAsyncStarted()) {
+            result.getAsyncResult(5000);
+            return mockMvc.perform(asyncDispatch(result)).andReturn();
+        }
+        return result;
     }
 
     @Test
@@ -343,6 +460,7 @@ class UserLlmConfigFlowIT extends IntegrationTestBase {
     }
 
     private void assertReplies(String expected) {
+        gateway.requireConfig(actor);
         assertThat(gateway.generate(actor, new ModelRequest("hi", null, null))).isEqualTo(expected);
         assertThat(gateway.stream(actor, new ModelRequest("hi", null, null))
                 .collectList().block(Duration.ofSeconds(10))).containsExactly(expected);

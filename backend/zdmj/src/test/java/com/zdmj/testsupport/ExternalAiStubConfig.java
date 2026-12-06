@@ -1,6 +1,8 @@
 package com.zdmj.testsupport;
 
 import com.zdmj.common.context.AiObservations;
+import com.zdmj.common.exception.BusinessException;
+import com.zdmj.common.exception.ErrorCode;
 import io.micrometer.observation.ObservationRegistry;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -266,6 +268,18 @@ public class ExternalAiStubConfig {
         @Override
         protected ChatClient userChatClient(CurrentActor actor) {
             return plain;
+        }
+
+        /**
+         * 固定模型替身视为已配置；真实配置规则由配置与预检查集成测试验证，无返回值。
+         *
+         * @param actor 测试操作者
+         */
+        @Override
+        public void requireConfig(CurrentActor actor) {
+            if (actor == null) {
+                throw new BusinessException(ErrorCode.USER_NOT_LOGIN);
+            }
         }
     }
 }

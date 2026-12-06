@@ -620,7 +620,6 @@ declare namespace App {
             save: string;
             cancel: string;
             confirmDelete: string;
-            requiredDesc: string;
             visibleInResume: string;
             visible: string;
             hidden: string;
@@ -774,6 +773,8 @@ declare namespace App {
           };
         };
         userSettings: {
+          llmRequired: string;
+          backToFeature: string;
           navTitle: string;
           title: string;
           desc: string;

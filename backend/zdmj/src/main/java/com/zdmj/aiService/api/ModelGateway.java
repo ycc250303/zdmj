@@ -7,9 +7,18 @@ import com.zdmj.common.exception.ErrorCode;
 import reactor.core.publisher.Flux;
 
 /**
- * 模型调用入口。业务模块通过本接口完成文本、结构化和流式调用，不访问用户模型配置表。
+ * 提供用户模型配置预检查及文本、结构化和流式调用，业务模块不访问用户模型配置表。
  */
 public interface ModelGateway {
+
+    /**
+     * 检查当前用户模型配置，在业务写入或耗时准备之前拒绝缺失及不可用配置。
+     * 只读取和解析本地配置，不发送供应商请求；实际模型调用仍重新读取配置。无返回值。
+     *
+     * @param actor 已认证操作者，检查范围限定为其本人
+     * @throws BusinessException 未登录、未配置模型、模型非法或密钥无法解密时抛出
+     */
+    void requireConfig(CurrentActor actor);
 
     /**
      * 按用户配置完成一次文本生成。

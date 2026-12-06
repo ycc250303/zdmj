@@ -5,6 +5,7 @@ import tools.jackson.databind.ObjectMapper;
 import com.zdmj.aiService.api.ModelHistoryMessage;
 import com.zdmj.aiService.api.ModelMessageRole;
 import com.zdmj.aiService.api.ModelRequest;
+import com.zdmj.aiService.api.ModelGateway;
 import com.zdmj.common.context.AiObservations;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.context.TraceIdAccessor;
@@ -66,6 +67,7 @@ public class MessageServiceImpl implements MessageService {
     private final Clock clock;
     private final ObservationRegistry observationRegistry;
     private final AiObservations aiObservations;
+    private final ModelGateway modelGateway;
     private final ConcurrentMap<Long, ConversationGeneration> generations = new ConcurrentHashMap<>();
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
@@ -75,7 +77,7 @@ public class MessageServiceImpl implements MessageService {
      * @param actor   已认证操作者
      * @param request 会话编号和当前问题，当前问题仅由模型网关追加一次
      * @return 保持现有格式的 SSE 增量事件
-     * @throws BusinessException 会话不存在、无权访问、正在生成或写入失败
+     * @throws BusinessException 会话不存在、无权访问、模型配置不可用、正在生成或写入失败
      */
     @Override
     public Flux<ServerSentEvent<String>> createStream(CurrentActor actor, ChatStreamRequest request) {
@@ -129,7 +131,7 @@ public class MessageServiceImpl implements MessageService {
     }
 
     /**
-     * 校验会话归属，准备问答消息并启动检索和生成。
+     * 校验会话归属及模型配置，准备问答消息并启动检索和生成。
      *
      * @param generation      本轮生成状态
      * @param request         会话编号和当前问题
@@ -148,6 +150,8 @@ public class MessageServiceImpl implements MessageService {
             }
             // 3.检查会话归属
             conversationService.requireOwned(generation.getActor(), request.conversationId());
+            // 4.在写入消息和执行知识检索之前检查本人的模型配置。
+            modelGateway.requireConfig(generation.getActor());
             // 4.归属校验通过后关联会话，身份始终使用服务端操作者。
             String sessionId = "conversation:" + generation.getConversationId();
             observation.highCardinalityKeyValue("langfuse.session.id", sessionId);

@@ -143,7 +143,9 @@ public class StudentCapabilityProfileServiceImpl implements StudentCapabilityPro
     @Override
     @Transactional(propagation = Propagation.NEVER)
     public StudentCapabilityProfileResponse generateProfile(CurrentActor actor, CapabilityProfileGenerateRequest reqDTO) {
-        return generateFromText(actor, resolveSourceText(reqDTO));
+        String sourceText = resolveSourceText(reqDTO);
+        modelGateway.requireConfig(actor);
+        return generateFromText(actor, sourceText);
     }
 
     /**
@@ -160,6 +162,8 @@ public class StudentCapabilityProfileServiceImpl implements StudentCapabilityPro
         if (file == null || file.isEmpty()) {
             throw new BusinessException(ErrorCode.FILE_EMPTY);
         }
+        // 1.文件非空后检查模型配置，避免未配置用户开始文件解析。
+        modelGateway.requireConfig(actor);
         log.info("从上传文件提取简历文本");
         String extracted;
         try (InputStream input = file.getInputStream()) {
@@ -170,9 +174,7 @@ public class StudentCapabilityProfileServiceImpl implements StudentCapabilityPro
         if (!StringUtils.hasText(extracted)) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "提取到的文本为空，无法生成画像");
         }
-        CapabilityProfileGenerateRequest request = new CapabilityProfileGenerateRequest(extracted);
-
-        return generateProfile(actor, request);
+        return generateFromText(actor, extracted);
     }
 
     /**

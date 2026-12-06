@@ -97,6 +97,18 @@ class StudentCapabilityProfileServiceImplTest {
     }
 
     @Test
+    void 上传画像_未配置模型_在读取文件前拒绝() throws Exception {
+        var file = Mockito.mock(MultipartFile.class);
+        var failure = new BusinessException(ErrorCode.USER_LLM_NOT_CONFIGURED);
+        doThrow(failure).when(modelGateway).requireConfig(actor);
+        org.junit.jupiter.api.Assertions.assertSame(failure,
+                assertThrows(BusinessException.class, () -> service.generateProfile(actor, file)));
+        verify(file, never()).getInputStream();
+        Mockito.verifyNoInteractions(textExtractor, studentCapabilityProfileMapper);
+        verify(modelGateway, never()).generateStructured(any(), any(), any());
+    }
+
+    @Test
     void 上传文件解析读取失败保留原因并关闭输入流() throws Exception {
         MultipartFile file = Mockito.mock(MultipartFile.class);
         InputStream input = Mockito.mock(InputStream.class);

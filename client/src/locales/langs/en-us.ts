@@ -387,7 +387,6 @@ const local: App.I18n.Schema = {
         save: 'Save Content',
         cancel: 'Cancel',
         confirmDelete: 'Are you sure you want to delete this record?',
-        requiredDesc: 'Fields marked with * are required',
         visibleInResume: 'Show in resume',
         visible: 'Show',
         hidden: 'Hide',
@@ -548,6 +547,8 @@ const local: App.I18n.Schema = {
       }
     },
     userSettings: {
+      llmRequired: 'Configure your model and API key before using this feature.',
+      backToFeature: 'Back to previous page',
       navTitle: 'User Settings',
       title: 'LLM Configuration',
       desc: 'Configure your own model and API Key. Portraits, matching, chat, and resume import cannot call a model until it is configured.',

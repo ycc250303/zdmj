@@ -106,6 +106,31 @@ class CareerDevelopmentReportServiceImplTest {
     }
 
     @Test
+    void generate_modelNotConfigured_shouldRejectBeforeKnowledgeRetrievalAndSave() {
+        var failure = new BusinessException(ErrorCode.USER_LLM_NOT_CONFIGURED);
+        doThrow(failure).when(modelGateway).requireConfig(actor);
+        assertThatThrownBy(() -> service.generate(actor, 10L, new CareerReportGenerateRequest(null, null)))
+                .isSameAs(failure);
+        Mockito.verifyNoInteractions(jobStudentMatchService, knowledgeRagService);
+        verify(reportMapper, never()).insert(any(CareerDevelopmentReport.class));
+        verify(modelGateway, never()).generateStructured(any(), any(), any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void reportMutation_modelNotConfigured_shouldRejectAfterOwnershipCheck(boolean polish) {
+        stubOwnedReport();
+        var failure = new BusinessException(ErrorCode.USER_LLM_NOT_CONFIGURED);
+        doThrow(failure).when(modelGateway).requireConfig(actor);
+        assertThatThrownBy(() -> {
+            if (polish) service.polish(actor, 31L, null);
+            else service.checkIntegrity(actor, 31L);
+        }).isSameAs(failure);
+        verify(modelGateway, never()).generateStructured(any(), any(), any());
+        Mockito.verifyNoInteractions(knowledgeRagService);
+    }
+
+    @Test
     void generate_shouldSaveReport_whenDependenciesReady() throws Exception {
         Long jobId = 10L;
         MatchReportInput input = new MatchReportInput(buildJob(), new VersionedStudentProfile(1L, 1L, buildStudentProfile()), buildMatch(), 1L);

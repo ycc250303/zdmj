@@ -218,7 +218,18 @@ public class ResumeServiceImpl implements ResumeService {
         log.info("开始识别简历结构化字段");
 
         String sourceText = DocumentTextExtractor.normalizeExtractedText(resolveImportSourceText(request));
+        modelGateway.requireConfig(actor);
+        return parseImportText(actor, sourceText);
+    }
 
+    /**
+     * 识别已验证来源且已通过模型配置检查的简历文本，并整理识别结果。
+     *
+     * @param actor 已认证操作者
+     * @param sourceText 规范化后的非空简历文本
+     * @return 供用户预览的简历识别结果
+     */
+    private ResumeImportParseResponse parseImportText(CurrentActor actor, String sourceText) {
         ResumeImportParseResponse parsed;
         try {
             parsed = modelGateway.generateStructured(
@@ -252,6 +263,8 @@ public class ResumeServiceImpl implements ResumeService {
         if (file == null || file.isEmpty()) {
             throw new BusinessException(ErrorCode.FILE_EMPTY);
         }
+        // 1.在读取文件流和解析正文之前检查用户模型配置。
+        modelGateway.requireConfig(actor);
         log.info("简历识别：从上传文件提取文本");
         String extracted;
         try (InputStream input = file.getInputStream()) {
@@ -262,9 +275,7 @@ public class ResumeServiceImpl implements ResumeService {
         if (!StringUtils.hasText(extracted)) {
             throw new BusinessException(ErrorCode.RESUME_IMPORT_TEXT_EMPTY);
         }
-        ResumeImportParseRequest request = new ResumeImportParseRequest(extracted);
-
-        return parseImport(actor, request);
+        return parseImportText(actor, DocumentTextExtractor.normalizeExtractedText(extracted));
     }
 
     /**

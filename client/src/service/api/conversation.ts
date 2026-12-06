@@ -1,4 +1,5 @@
 import { request } from '../request';
+import { type ApiErrorBody, parseApiErrorBody } from '../request/api-error';
 import { getAuthorization } from '../request/shared';
 import type * as ConversationApi from './conversation.types';
 
@@ -144,7 +145,11 @@ export async function fetchChatStream(data: ConversationApi.MessageDTO, handlers
       body: JSON.stringify(data)
     });
     if (!response.ok) {
-      throw new Error(`HTTP error! status: ${response.status}`);
+      const body: ApiErrorBody = await response.json();
+      const { msg } = parseApiErrorBody(body);
+      throw Object.assign(new Error(msg || `HTTP error! status: ${response.status}`), {
+        response: { status: response.status, data: body }
+      });
     }
     const reader = response.body?.getReader();
     if (reader) {
