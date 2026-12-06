@@ -75,6 +75,53 @@ class UserLlmConfigServiceImplTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = {"missing-actor", "missing-config", "invalid-model", "invalid-ciphertext", "blank-key"})
+    void requireConfig_invalidConfiguration_shouldRejectWithoutCallingProvider(String state) {
+        CurrentActor actor = "missing-actor".equals(state) ? null : new CurrentActor(7L);
+        ErrorCode expected;
+        switch (state) {
+            case "missing-actor" -> expected = ErrorCode.USER_NOT_LOGIN;
+            case "missing-config" -> expected = ErrorCode.USER_LLM_NOT_CONFIGURED;
+            case "invalid-model" -> {
+                when(mapper.selectById(7L)).thenReturn(config("unsupported-model", "ciphertext"));
+                expected = ErrorCode.USER_LLM_CONFIG_INVALID;
+            }
+            case "invalid-ciphertext" -> {
+                when(mapper.selectById(7L)).thenReturn(config("deepseek-flash", "ciphertext"));
+                when(cipher.decrypt("ciphertext")).thenThrow(new IllegalArgumentException("invalid ciphertext"));
+                expected = ErrorCode.USER_LLM_API_KEY_DECRYPT_FAILED;
+            }
+            case "blank-key" -> {
+                when(mapper.selectById(7L)).thenReturn(config("deepseek-flash", "ciphertext"));
+                when(cipher.decrypt("ciphertext")).thenReturn("   ");
+                expected = ErrorCode.USER_LLM_CONFIG_INVALID;
+            }
+            default -> throw new IllegalArgumentException("未知测试状态：" + state);
+        }
+
+        BusinessException failure = assertThrows(BusinessException.class, () -> service.requireConfig(actor));
+
+        assertEquals(expected, failure.getErrorCode());
+        verifyNoInteractions(clients);
+        if (actor == null) verifyNoInteractions(mapper, cipher);
+    }
+
+    @Test
+    void requireConfig_configurationDeleted_shouldReadLatestStateWithoutCallingProvider() {
+        var actor = new CurrentActor(7L);
+        when(mapper.selectById(7L)).thenReturn(config("deepseek-flash", "ciphertext"), null);
+        when(cipher.decrypt("ciphertext")).thenReturn("configured-key");
+
+        service.requireConfig(actor);
+
+        assertEquals(ErrorCode.USER_LLM_NOT_CONFIGURED,
+                assertThrows(BusinessException.class, () -> service.requireConfig(actor)).getErrorCode());
+        verify(mapper, org.mockito.Mockito.times(2)).selectById(7L);
+        verify(cipher).decrypt("ciphertext");
+        verifyNoInteractions(clients);
+    }
+
+    @ParameterizedTest
     @ValueSource(booleans = {false, true})
     @SuppressWarnings("unchecked")
     void 保存配置_探测成功或失败_观测关联操作者且不暴露供应商密钥(boolean failed) {

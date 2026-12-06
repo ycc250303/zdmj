@@ -1,6 +1,7 @@
 package com.zdmj.resumeService.service.impl;
 
 import com.zdmj.aiService.api.ModelGateway;
+import com.zdmj.aiService.api.UserLlmConfigChecker;
 import com.zdmj.aiService.api.ModelRequest;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
@@ -78,6 +79,8 @@ class ResumeServiceImplTest {
     @Mock
     private ModelGateway modelGateway;
     @Mock
+    private UserLlmConfigChecker configChecker;
+    @Mock
     private Validator validator;
     @Mock
     private DocumentTextExtractor textExtractor;
@@ -88,14 +91,14 @@ class ResumeServiceImplTest {
     void setUp() {
         resumeService = new ResumeServiceImpl(
                 educationService, projectExperienceService, careerService, awardService, skillService, resumeMapper,
-                userService, modelGateway, new ResumeSectionValidator(validator), textExtractor, JsonMapper.builder().build());
+                userService, modelGateway, configChecker, new ResumeSectionValidator(validator), textExtractor, JsonMapper.builder().build());
     }
 
     @Test
     void 上传简历_未配置模型_在读取文件前拒绝() throws Exception {
         var file = mock(MultipartFile.class);
         var failure = new BusinessException(ErrorCode.USER_LLM_NOT_CONFIGURED);
-        doThrow(failure).when(modelGateway).requireConfig(actor);
+        doThrow(failure).when(configChecker).requireConfig(actor);
         org.junit.jupiter.api.Assertions.assertSame(failure,
                 assertThrows(BusinessException.class, () -> resumeService.parseImport(actor, file)));
         verify(file, never()).getInputStream();

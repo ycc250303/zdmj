@@ -6,6 +6,7 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import com.zdmj.aiService.api.ModelGateway;
+import com.zdmj.aiService.api.UserLlmConfigChecker;
 import com.zdmj.aiService.api.ModelRequest;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
@@ -79,6 +80,8 @@ class JobStudentMatchServiceImplTest {
     @Mock
     private ModelGateway modelGateway;
     @Mock
+    private UserLlmConfigChecker configChecker;
+    @Mock
     private JobStudentMatchMapper matchMapper;
     @Mock
     private PlatformTransactionManager transactionManager;
@@ -92,7 +95,7 @@ class JobStudentMatchServiceImplTest {
                 matchMapper, jobService,
                 roleDetectionService,
                 studentCapabilityProfileService,
-                modelGateway,
+                modelGateway, configChecker,
                 new ObjectMapper(),
                 new TransactionTemplate(transactionManager), Clock.systemUTC()));
         actor = new CurrentActor(USER_ID);
@@ -104,7 +107,7 @@ class JobStudentMatchServiceImplTest {
         doReturn(new VersionedStudentProfile(1L, 1L, buildStudentProfile()))
                 .when(studentCapabilityProfileService).findVersionedProfile(actor);
         var failure = new BusinessException(ErrorCode.USER_LLM_NOT_CONFIGURED);
-        Mockito.doThrow(failure).when(modelGateway).requireConfig(actor);
+        Mockito.doThrow(failure).when(configChecker).requireConfig(actor);
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> matchService.generate(actor, 10L, null)).isSameAs(failure);
         Mockito.verifyNoInteractions(roleDetectionService);
         verify(modelGateway, never()).generateStructured(any(), any(), any());

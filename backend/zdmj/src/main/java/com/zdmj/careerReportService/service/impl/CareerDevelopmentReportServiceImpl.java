@@ -5,6 +5,7 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 import com.zdmj.aiService.api.ModelGateway;
+import com.zdmj.aiService.api.UserLlmConfigChecker;
 import com.zdmj.aiService.api.ModelRequest;
 import com.zdmj.careerReportService.dto.CareerReportCheckResponse;
 import com.zdmj.careerReportService.dto.CareerReportGenerateRequest;
@@ -73,6 +74,7 @@ public class CareerDevelopmentReportServiceImpl
 
     private final ObjectMapper objectMapper;
     private final ModelGateway modelGateway;
+    private final UserLlmConfigChecker configChecker;
     private final JobMatchAnalysis jobStudentMatchService;
     private final KnowledgeRagService knowledgeRagService;
     private final TransactionTemplate transactionTemplate;
@@ -111,7 +113,7 @@ public class CareerDevelopmentReportServiceImpl
         CareerDevelopmentReport expected = reportMapper.selectOne(new LambdaQueryWrapper<CareerDevelopmentReport>()
                 .eq(CareerDevelopmentReport::getUserId, userId).eq(CareerDevelopmentReport::getJobId, jobId));
         // 1.在自动生成匹配依据及检索报告资料之前检查用户模型配置。
-        modelGateway.requireConfig(actor);
+        configChecker.requireConfig(actor);
         MatchReportInput input = prepareInput(actor, jobId);
         JobListItemResponse jobDetail = input.job();
         StudentProfileSnapshot studentProfile = input.profile().profile();
@@ -151,7 +153,7 @@ public class CareerDevelopmentReportServiceImpl
     @Transactional(propagation = Propagation.NEVER)
     public CareerReportResponse polish(CurrentActor actor, Long reportId, CareerReportPolishRequest req) {
         CareerDevelopmentReport current = requireOwnedReport(actor, reportId);
-        modelGateway.requireConfig(actor);
+        configChecker.requireConfig(actor);
         Map<String, Object> currentContent = readJson(current.getReportContent(), MAP_TYPE, Map.of());
 
         Map<String, Object> vars = new LinkedHashMap<>();
@@ -180,7 +182,7 @@ public class CareerDevelopmentReportServiceImpl
     @Transactional(propagation = Propagation.NEVER)
     public CareerReportCheckResponse checkIntegrity(CurrentActor actor, Long reportId) {
         CareerDevelopmentReport report = requireOwnedReport(actor, reportId);
-        modelGateway.requireConfig(actor);
+        configChecker.requireConfig(actor);
         Map<String, Object> reportContent = readJson(report.getReportContent(), MAP_TYPE, Map.of());
         CareerReportCheckResponse local = checkContentIntegrity(reportContent);
 

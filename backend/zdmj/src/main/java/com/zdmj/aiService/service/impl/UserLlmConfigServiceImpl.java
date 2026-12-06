@@ -1,6 +1,7 @@
 package com.zdmj.aiService.service.impl;
 
 import com.openai.errors.OpenAIException;
+import com.zdmj.aiService.api.UserLlmConfigChecker;
 import com.zdmj.aiService.dto.ResolvedModelConfig;
 import java.time.Clock;
 import java.time.LocalDateTime;
@@ -35,12 +36,12 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 /**
- * 管理当前用户的模型配置，统一完成配置读取、密钥保护、展示和保存前的连通性检查。
+ * 管理当前用户的模型配置，统一完成配置预检查与读取、密钥保护、展示和保存前的连通性检查。
  */
 @Slf4j
 @Service
 @RequiredArgsConstructor
-public class UserLlmConfigServiceImpl implements UserLlmConfigService {
+public class UserLlmConfigServiceImpl implements UserLlmConfigService, UserLlmConfigChecker {
     /** 沿用已存储密钥使用的固定十六进制盐，保证历史密文可解密。 */
     private static final String SALT = "7a646d6a757365726c6c6d00";
 
@@ -51,6 +52,17 @@ public class UserLlmConfigServiceImpl implements UserLlmConfigService {
     private final TransactionTemplate transactionTemplate;
     private final ObservationRegistry observationRegistry;
     private final AiObservations aiObservations;
+
+    /**
+     * 在业务准备前检查本人模型配置，不返回配置或密钥，无返回值。
+     *
+     * @param actor 服务端显式传入的当前操作者
+     * @throws BusinessException 身份缺失、未配置、模型非法或密钥无法解析时抛出
+     */
+    @Override
+    public void requireConfig(CurrentActor actor) {
+        findConfig(actor).orElseThrow(() -> new BusinessException(ErrorCode.USER_LLM_NOT_CONFIGURED));
+    }
 
     /**
      * 获取当前用户模型设置及完整的可选模型目录。

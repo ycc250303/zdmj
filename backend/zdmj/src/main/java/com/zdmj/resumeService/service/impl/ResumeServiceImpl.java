@@ -3,6 +3,7 @@ package com.zdmj.resumeService.service.impl;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
 import com.zdmj.aiService.api.ModelGateway;
+import com.zdmj.aiService.api.UserLlmConfigChecker;
 import com.zdmj.aiService.api.ModelRequest;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
@@ -66,6 +67,7 @@ public class ResumeServiceImpl implements ResumeService {
     private final ResumeMapper resumeMapper;
     private final AccountProfileUpdater userService;
     private final ModelGateway modelGateway;
+    private final UserLlmConfigChecker configChecker;
     private final ResumeSectionValidator sectionValidator;
     private final DocumentTextExtractor textExtractor;
     private final ObjectMapper objectMapper;
@@ -218,7 +220,7 @@ public class ResumeServiceImpl implements ResumeService {
         log.info("开始识别简历结构化字段");
 
         String sourceText = DocumentTextExtractor.normalizeExtractedText(resolveImportSourceText(request));
-        modelGateway.requireConfig(actor);
+        configChecker.requireConfig(actor);
         return parseImportText(actor, sourceText);
     }
 
@@ -264,7 +266,7 @@ public class ResumeServiceImpl implements ResumeService {
             throw new BusinessException(ErrorCode.FILE_EMPTY);
         }
         // 1.在读取文件流和解析正文之前检查用户模型配置。
-        modelGateway.requireConfig(actor);
+        configChecker.requireConfig(actor);
         log.info("简历识别：从上传文件提取文本");
         String extracted;
         try (InputStream input = file.getInputStream()) {

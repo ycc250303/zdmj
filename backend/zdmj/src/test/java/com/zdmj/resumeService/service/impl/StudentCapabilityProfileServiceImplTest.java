@@ -7,6 +7,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
 import com.zdmj.aiService.api.ModelGateway;
+import com.zdmj.aiService.api.UserLlmConfigChecker;
 import com.zdmj.aiService.api.ModelRequest;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
@@ -74,6 +75,8 @@ class StudentCapabilityProfileServiceImplTest {
     @Mock
     private ModelGateway modelGateway;
     @Mock
+    private UserLlmConfigChecker configChecker;
+    @Mock
     private DocumentTextExtractor textExtractor;
     @Mock
     private StudentCapabilityProfileMapper studentCapabilityProfileMapper;
@@ -92,7 +95,7 @@ class StudentCapabilityProfileServiceImplTest {
         initMybatisPlusLambdaCache();
         clock.setInstant(Instant.parse("2026-11-29T02:00:00Z"));
         lenient().when(transactionManager.getTransaction(any())).thenReturn(transactionStatus);
-        service = spy(new StudentCapabilityProfileServiceImpl(studentCapabilityProfileMapper, modelGateway, JsonMapper.builder().configureForJackson2().build(),
+        service = spy(new StudentCapabilityProfileServiceImpl(studentCapabilityProfileMapper, modelGateway, configChecker, JsonMapper.builder().configureForJackson2().build(),
                 textExtractor, new JobRoleDetectionServiceImpl(modelGateway), new TransactionTemplate(transactionManager), clock));
     }
 
@@ -100,7 +103,7 @@ class StudentCapabilityProfileServiceImplTest {
     void 上传画像_未配置模型_在读取文件前拒绝() throws Exception {
         var file = Mockito.mock(MultipartFile.class);
         var failure = new BusinessException(ErrorCode.USER_LLM_NOT_CONFIGURED);
-        doThrow(failure).when(modelGateway).requireConfig(actor);
+        doThrow(failure).when(configChecker).requireConfig(actor);
         org.junit.jupiter.api.Assertions.assertSame(failure,
                 assertThrows(BusinessException.class, () -> service.generateProfile(actor, file)));
         verify(file, never()).getInputStream();

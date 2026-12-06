@@ -33,7 +33,7 @@ import io.micrometer.observation.contextpropagation.ObservationThreadLocalAccess
 import reactor.core.publisher.Flux;
 
 /**
- * 提供用户模型配置预检查，并按次读取配置完成提示词渲染、结构化输出和流式调用。
+ * 按次读取用户模型配置，完成提示词渲染、结构化输出和流式调用。
  */
 @Service
 public class ModelGatewayImpl implements ModelGateway {
@@ -197,19 +197,6 @@ public class ModelGatewayImpl implements ModelGateway {
                 null,
                 null)
                 .build();
-    }
-
-    /**
-     * 在业务准备前检查用户模型及密钥是否可用，无返回值。
-     *
-     * @param actor 当前操作者
-     * @throws BusinessException 身份缺失、未配置或已有配置不可用时抛出
-     */
-    @Override
-    public void requireConfig(CurrentActor actor) {
-        requireActor(actor);
-        userLlmConfigService.findConfig(actor)
-                .orElseThrow(() -> new BusinessException(ErrorCode.USER_LLM_NOT_CONFIGURED));
     }
 
     /**

@@ -26,6 +26,7 @@ import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
 import com.zdmj.aiService.api.ModelGateway;
+import com.zdmj.aiService.api.UserLlmConfigChecker;
 import com.zdmj.aiService.api.ModelRequest;
 import com.zdmj.careerReportService.dto.CareerReportCheckResponse;
 import com.zdmj.careerReportService.dto.CareerReportGenerateRequest;
@@ -78,6 +79,8 @@ class CareerDevelopmentReportServiceImplTest {
     @Mock
     private ModelGateway modelGateway;
     @Mock
+    private UserLlmConfigChecker configChecker;
+    @Mock
     private JobMatchAnalysis jobStudentMatchService;
     @Mock
     private KnowledgeRagService knowledgeRagService;
@@ -96,7 +99,7 @@ class CareerDevelopmentReportServiceImplTest {
     void setUp() {
         service = spy(new CareerDevelopmentReportServiceImpl(
                 new ObjectMapper(),
-                modelGateway,
+                modelGateway, configChecker,
                 jobStudentMatchService,
                 knowledgeRagService,
                 executingTemplate(),
@@ -108,7 +111,7 @@ class CareerDevelopmentReportServiceImplTest {
     @Test
     void generate_modelNotConfigured_shouldRejectBeforeKnowledgeRetrievalAndSave() {
         var failure = new BusinessException(ErrorCode.USER_LLM_NOT_CONFIGURED);
-        doThrow(failure).when(modelGateway).requireConfig(actor);
+        doThrow(failure).when(configChecker).requireConfig(actor);
         assertThatThrownBy(() -> service.generate(actor, 10L, new CareerReportGenerateRequest(null, null)))
                 .isSameAs(failure);
         Mockito.verifyNoInteractions(jobStudentMatchService, knowledgeRagService);
@@ -121,7 +124,7 @@ class CareerDevelopmentReportServiceImplTest {
     void reportMutation_modelNotConfigured_shouldRejectAfterOwnershipCheck(boolean polish) {
         stubOwnedReport();
         var failure = new BusinessException(ErrorCode.USER_LLM_NOT_CONFIGURED);
-        doThrow(failure).when(modelGateway).requireConfig(actor);
+        doThrow(failure).when(configChecker).requireConfig(actor);
         assertThatThrownBy(() -> {
             if (polish) service.polish(actor, 31L, null);
             else service.checkIntegrity(actor, 31L);

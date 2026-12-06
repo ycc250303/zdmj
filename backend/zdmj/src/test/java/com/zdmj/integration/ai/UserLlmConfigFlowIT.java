@@ -2,6 +2,7 @@ package com.zdmj.integration.ai;
 
 import com.jayway.jsonpath.JsonPath;
 import com.zdmj.aiService.api.ModelGateway;
+import com.zdmj.aiService.api.UserLlmConfigChecker;
 import com.zdmj.aiService.api.ModelRequest;
 import com.zdmj.aiService.enums.ModelCode;
 import com.zdmj.aiService.service.impl.ModelGatewayImpl;
@@ -69,6 +70,13 @@ class UserLlmConfigFlowIT extends IntegrationTestBase {
     @MockitoBean(name = "testModelGateway")
     private ModelGateway testModelGateway;
 
+    @MockitoBean(name = "testUserLlmConfigChecker")
+    private UserLlmConfigChecker configChecker;
+
+    @Autowired
+    @Qualifier("userLlmConfigServiceImpl")
+    private UserLlmConfigChecker realConfigChecker;
+
     @Autowired
     @Qualifier("modelGatewayImpl")
     private ModelGatewayImpl gateway;
@@ -117,11 +125,66 @@ class UserLlmConfigFlowIT extends IntegrationTestBase {
             assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
             return new ChatResponse(List.of(new Generation(new AssistantMessage("pong"))));
         });
-        // 1.业务接口只替换外部模型结果，配置预检查委托生产网关读取真实数据库。
+        // 1.业务接口只替换外部模型结果，配置预检查委托生产配置管理实现读取真实数据库。
         doAnswer(invocation -> {
-            gateway.requireConfig(invocation.getArgument(0));
+            realConfigChecker.requireConfig(invocation.getArgument(0));
             return null;
-        }).when(testModelGateway).requireConfig(any());
+        }).when(configChecker).requireConfig(any());
+    }
+
+    @Test
+    void 未配置模型_默认权重命中关键词_返回权重且不调用模型() throws Exception {
+        long jobId = ApiClient.dataId(api.post(token, "/jobs", """
+                {"jobName":"Java 后端开发", "companyName":"权重测试公司",
+                 "description":"使用 Java、Spring Boot、MyBatis、MySQL 和 Redis 开发业务接口",
+                 "location":"上海", "salaryMin":10000, "salaryMax":20000, "salaryType":2}
+                """));
+
+        String response = ApiClient.requireOk(api.get(token, "/matches/jobs/" + jobId + "/weights"));
+
+        assertThat(JsonPath.<Number>read(response, "$.data.professionalSkill").doubleValue()).isEqualTo(0.45);
+        verify(testModelGateway, never()).generateStructured(any(), any(), any());
+        verify(clients, never()).buildUserModel(any(), any());
+    }
+
+    @Test
+    void 未配置模型_默认权重需要模型识别_由网关拒绝() throws Exception {
+        long jobId = ApiClient.dataId(api.post(token, "/jobs", """
+                {"jobName":"业务开发", "companyName":"权重测试公司", "description":"负责业务需求开发",
+                 "location":"上海", "salaryMin":10000, "salaryMax":20000, "salaryType":2}
+                """));
+        doAnswer(invocation -> gateway.generateStructured(invocation.getArgument(0), invocation.getArgument(1),
+                invocation.<Class<?>>getArgument(2)))
+                .when(testModelGateway).generateStructured(any(), any(), any());
+
+        ApiClient.assertProblem(api.get(token, "/matches/jobs/" + jobId + "/weights"), 428, 2010);
+
+        verify(testModelGateway).generateStructured(any(), any(), any());
+        verify(clients, never()).buildUserModel(any(), any());
+    }
+
+    @Test
+    void 未配置模型_业务前置条件不满足_保留原有错误且不检查配置() throws Exception {
+        ApiClient.assertProblem(api.post(token, "/matches/jobs/1", "{}"), 404, 10001);
+        ApiClient.assertProblem(api.get(token, "/matches/jobs/1/weights"), 404, 10001);
+        long jobId = ApiClient.dataId(api.post(token, "/jobs", """
+                {"jobName":"Java 后端开发", "companyName":"前置条件测试公司", "description":"负责业务开发",
+                 "location":"上海", "salaryMin":10000, "salaryMax":20000, "salaryType":2}
+                """));
+        ApiClient.assertProblem(api.post(token, "/matches/jobs/" + jobId, "{}"), 400, 11002);
+        ApiClient.assertProblem(api.post(token, "/career-reports/1/polish", "{}"), 404, 12001);
+        ApiClient.assertProblem(api.post(token, "/career-reports/1/integrity-check", "{}"), 404, 12001);
+        for (String path : List.of("/resumes/import/parse", "/capability-profile/generate")) {
+            var file = new MockMultipartFile("file", "resume.pdf", "application/pdf", new byte[0]);
+            ApiClient.assertProblem(api.exchange(MockMvcRequestBuilders.multipart(ApiClient.PREFIX + path)
+                    .file(file), token, null), 400, 1009);
+        }
+
+        verify(configChecker, never()).requireConfig(any());
+        verify(testModelGateway, never()).generateStructured(any(), any(), any());
+        verify(clients, never()).buildUserModel(any(), any());
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM job_student_matches", Integer.class)).isZero();
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM career_development_reports", Integer.class)).isZero();
     }
 
     @Test
@@ -139,6 +202,7 @@ class UserLlmConfigFlowIT extends IntegrationTestBase {
                 Integer.class)).isZero();
         ApiClient.assertProblem(api.post(token, "/career-reports/jobs/1", "{}"), 428, 2010);
         assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM job_student_matches", Integer.class)).isZero();
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM career_development_reports", Integer.class)).isZero();
         verify(testModelGateway, never()).generateStructured(any(), any(), any());
         verify(clients, never()).buildUserModel(any(), any());
     }
@@ -176,7 +240,17 @@ class UserLlmConfigFlowIT extends IntegrationTestBase {
         long otherId = createConversation(tokenB);
         ApiClient.assertProblem(sendMessage(token, ownId), 428, 2010);
         ApiClient.assertProblem(sendMessage(token, otherId), 403, ErrorCode.NO_PERMISSION.getCode());
-        verify(testModelGateway, times(1)).requireConfig(actor);
+        verify(configChecker, times(1)).requireConfig(actor);
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM messages", Integer.class)).isZero();
+        verify(testModelGateway, never()).stream(any(), any());
+    }
+
+    @Test
+    void 已配置模型_访问他人会话仍拒绝_不进入模型调用() throws Exception {
+        putConfig("deepseek-flash", "configured-secret");
+        long otherId = createConversation(tokenB);
+        ApiClient.assertProblem(sendMessage(token, otherId), 403, ErrorCode.NO_PERMISSION.getCode());
+        verify(configChecker, never()).requireConfig(any());
         assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM messages", Integer.class)).isZero();
         verify(testModelGateway, never()).stream(any(), any());
     }
@@ -460,7 +534,7 @@ class UserLlmConfigFlowIT extends IntegrationTestBase {
     }
 
     private void assertReplies(String expected) {
-        gateway.requireConfig(actor);
+        realConfigChecker.requireConfig(actor);
         assertThat(gateway.generate(actor, new ModelRequest("hi", null, null))).isEqualTo(expected);
         assertThat(gateway.stream(actor, new ModelRequest("hi", null, null))
                 .collectList().block(Duration.ofSeconds(10))).containsExactly(expected);
