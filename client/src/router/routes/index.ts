@@ -10,6 +10,17 @@ import { transformElegantRoutesToVueRoutes } from '../elegant/transform';
  */
 const customRoutes: CustomRoute[] = [];
 
+/** 栏目使用本地 SVG 图标，随应用打包并跟随菜单的选中颜色。 */
+const menuIcons: Partial<Record<ElegantRoute['name'], string>> = {
+  home: 'menu-home',
+  'resume-import': 'menu-resume',
+  'capability-profile': 'menu-profile',
+  jobs: 'menu-jobs',
+  matches: 'menu-matches',
+  knowledge: 'menu-knowledge',
+  chat: 'menu-chat'
+};
+
 /** create routes when the auth route mode is static */
 export function createStaticRoutes() {
   const constantRoutes: ElegantRoute[] = [];
@@ -28,6 +39,11 @@ export function createStaticRoutes() {
   }
 
   [...customRoutes, ...generatedRoutes].forEach(item => {
+    const localIcon = menuIcons[item.name];
+    if (localIcon) {
+      item.meta = { title: item.name, ...item.meta, localIcon };
+    }
+
     if (item.meta?.constant) {
       constantRoutes.push(item);
     } else {
