@@ -5,6 +5,8 @@ import tools.jackson.databind.ObjectMapper;
 import com.zdmj.aiService.api.ModelHistoryMessage;
 import com.zdmj.aiService.api.ModelMessageRole;
 import com.zdmj.aiService.api.ModelRequest;
+import com.zdmj.aiService.api.UserLlmConfigChecker;
+import com.zdmj.common.context.AiObservations;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.context.TraceIdAccessor;
 import com.zdmj.common.exception.BusinessException;
@@ -26,6 +28,10 @@ import com.zdmj.conversationService.mapper.ConversationMapper;
 import com.zdmj.conversationService.mapper.MessageMapper;
 import com.zdmj.conversationService.service.MessageService;
 import com.zdmj.knowledgeService.api.KnowledgeRagService;
+import io.micrometer.common.KeyValue;
+import io.micrometer.observation.Observation;
+import io.micrometer.observation.ObservationRegistry;
+import io.micrometer.observation.contextpropagation.ObservationThreadLocalAccessor;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -46,7 +52,7 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 /**
- * 会话消息及生成生命周期，封装准备、检索、流式回复与一次结束保存。
+ * 管理会话消息及生成生命周期，封装准备、检索、流式回复、结束保存和全程观测。
  */
 @Slf4j
 @RequiredArgsConstructor
@@ -59,47 +65,83 @@ public class MessageServiceImpl implements MessageService {
     private final KnowledgeRagService knowledgeRagService;
     private final TransactionTemplate transactionTemplate;
     private final Clock clock;
+    private final ObservationRegistry observationRegistry;
+    private final AiObservations aiObservations;
+    private final UserLlmConfigChecker configChecker;
     private final ConcurrentMap<Long, ConversationGeneration> generations = new ConcurrentHashMap<>();
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
     /**
-     * 返回流式消息
+     * 创建本轮会话回复，在完成、失败或取消后的结束保存完成时关闭观测。
      *
      * @param actor   已认证操作者
      * @param request 会话编号和当前问题，当前问题仅由模型网关追加一次
      * @return 保持现有格式的 SSE 增量事件
-     * @throws BusinessException 会话不存在、无权访问、正在生成或写入失败
+     * @throws BusinessException 会话不存在、无权访问、模型配置不可用、正在生成或写入失败
      */
     @Override
     public Flux<ServerSentEvent<String>> createStream(CurrentActor actor, ChatStreamRequest request) {
         return Flux.deferContextual(context -> {
+            // 1.以整轮对话创建业务根观测。
+            Observation observation = aiObservations.create(
+                    observationRegistry,
+                    "answer-conversation",
+                    "chain",
+                    actor,
+                    request.message())
+                    .highCardinalityKeyValue("langfuse.trace.name", "answer-conversation")
+                    .highCardinalityKeyValue("langfuse.trace.metadata.feature", "conversation")
+                    .start();
+            // 2.创建会话生成实例
             ConversationGeneration generation = new ConversationGeneration(actor, request.conversationId(),
                     context.getOrDefault(TraceIdAccessor.KEY, null));
             log.info("会话生成开始 conversationId={}", generation.getConversationId());
+            // 3.返回流式消息
             return Flux.usingWhen(
                     Mono.just(generation),
-                    current -> prepareAnswer(current, request),
-                    current -> finishAssistant(current, MessageGenerationStatusEnum.COMPLETED, null),
-                    (current, failure) -> finishAssistant(current, MessageGenerationStatusEnum.FAILED, failure),
+                    current -> Flux.defer(() -> prepareAnswer(
+                            current, request,
+                            observation)),
+                    current -> finishAssistant(
+                            current,
+                            MessageGenerationStatusEnum.COMPLETED,
+                            null,
+                            observation),
+                    (current, failure) -> finishAssistant(
+                            current,
+                            MessageGenerationStatusEnum.FAILED,
+                            failure,
+                            observation),
                     current -> {
                         current.setCancelled(true);
-                        return finishAssistant(current, MessageGenerationStatusEnum.CANCELLED, null);
+                        return finishAssistant(
+                                current,
+                                MessageGenerationStatusEnum.CANCELLED,
+                                null,
+                                observation);
                     })
                     .onErrorMap(failure -> generation.getPersistenceFailure() != null
                             && failure.getCause() == generation.getPersistenceFailure()
                                     ? generation.getPersistenceFailure()
-                                    : failure);
+                                    : failure)
+                    .contextWrite(current -> current.put(
+                            ObservationThreadLocalAccessor.KEY,
+                            observation));
         }).subscribeOn(Schedulers.boundedElastic());
     }
 
     /**
-     * 准备回答
-     * 
-     * @param generation 本轮生成
-     * @param request    会话编号和当前问题，当前问题仅由模型网关追加一次
+     * 校验会话归属及模型配置，准备问答消息并启动检索和生成。
+     *
+     * @param generation      本轮生成状态
+     * @param request         会话编号和当前问题
+     * @param observation     本轮业务观测
      * @return 保持现有格式的 SSE 增量事件
      */
-    private Flux<ServerSentEvent<String>> prepareAnswer(ConversationGeneration generation, ChatStreamRequest request) {
+    private Flux<ServerSentEvent<String>> prepareAnswer(
+            ConversationGeneration generation,
+            ChatStreamRequest request,
+            Observation observation) {
         // 1.锁住本轮会话生成
         synchronized (generation) {
             // 2.如果本轮生成已取消，则返回空
@@ -108,6 +150,11 @@ public class MessageServiceImpl implements MessageService {
             }
             // 3.检查会话归属
             conversationService.requireOwned(generation.getActor(), request.conversationId());
+            // 4.在写入消息和执行知识检索之前检查本人的模型配置。
+            configChecker.requireConfig(generation.getActor());
+            // 4.归属校验通过后关联会话，身份始终使用服务端操作者。
+            String sessionId = "conversation:" + generation.getConversationId();
+            observation.highCardinalityKeyValue("langfuse.session.id", sessionId);
             // 4.如果本轮会话生成已存在，则抛出异常
             if (generations.putIfAbsent(generation.getConversationId(), generation) != null) {
                 throw new BusinessException(ErrorCode.CONVERSATION_GENERATING);
@@ -255,20 +302,31 @@ public class MessageServiceImpl implements MessageService {
     }
 
     /**
-     * 完成、失败与取消共用一次结束保存；提交后才更新内存终态。
-     * 结束保存作为资源清理执行，开始后继续提交；保存失败保留登记和内容，原始错误继续传播。
-     * 客户端取消后的保存错误由服务端记录。
+     * 执行本轮回复的结束保存，并在保存结束后关闭业务观测。
+     * 保存失败保留活动登记和原始异常，取消后的清理继续执行。
      *
-     * @param generation    本轮生成及已接收内容
-     * @param state         目标终态
-     * @param sourceFailure 检索或模型异常，保存也失败时保留为 suppressed 原因
-     * @return 在独立线程执行的短事务保存
+     * @param generation      本轮生成及已接收内容
+     * @param state           目标终态
+     * @param sourceFailure   检索或模型异常，正常完成及取消时允许为空
+     * @param observation     本轮业务观测
+     * @return 独立线程执行的结束保存
      */
-    private Mono<Void> finishAssistant(ConversationGeneration generation, MessageGenerationStatusEnum state,
-            Throwable sourceFailure) {
+    private Mono<Void> finishAssistant(
+            ConversationGeneration generation,
+            MessageGenerationStatusEnum state,
+            Throwable sourceFailure,
+            Observation observation) {
+        if (sourceFailure != null) {
+            observation.error(sourceFailure);
+        }
+
         return Mono.<Void>fromRunnable(() -> {
             synchronized (generation) {
+                // 1.尚未准备或已被删除时，记录实际结束原因。
                 if (generation.getPrepared() == null || generation.getDeletion().isDone()) {
+                    observation.highCardinalityKeyValue(
+                            "langfuse.observation.metadata.status",
+                            generation.getDeletion().isDone() ? "DELETED" : "UNPREPARED");
                     generations.remove(generation.getConversationId(), generation);
                     log.info("会话生成结束 conversationId={} reason={} elapsedMs={}",
                             generation.getConversationId(),
@@ -276,16 +334,21 @@ public class MessageServiceImpl implements MessageService {
                             (System.nanoTime() - generation.getStartedNanos()) / 1_000_000);
                     return;
                 }
+                // 2.执行原有短事务，提交成功后更新内存状态。
                 Message answer = generation.getPrepared().assistantMsg();
                 try {
                     Boolean saved = transactionTemplate.execute(status -> {
-                        if (conversationMapper.selectOwnedForUpdate(answer.getConversationId(),
+                        if (conversationMapper.selectOwnedForUpdate(
+                                answer.getConversationId(),
                                 answer.getUserId()) == null) {
                             return false;
                         }
-                        int rows = messageMapper.finishAssistant(answer.getId(), answer.getUserId(),
+                        int rows = messageMapper.finishAssistant(
+                                answer.getId(),
+                                answer.getUserId(),
                                 answer.getConversationId(),
-                                generation.getFull().toString(), state.getCode());
+                                generation.getFull().toString(),
+                                state.getCode());
                         if (rows != 1) {
                             throw new IllegalStateException("生成中的助手回复必须更新一条记录");
                         }
@@ -294,8 +357,12 @@ public class MessageServiceImpl implements MessageService {
                     if (saved == null) {
                         throw new IllegalStateException("结束保存事务未返回结果");
                     }
+
                     answer.setGenerationStatus(state.getCode());
                     generations.remove(generation.getConversationId(), generation);
+                    observation.highCardinalityKeyValue(
+                            "langfuse.observation.metadata.status",
+                            saved ? state.name() : "DELETED");
                     if (saved) {
                         log.info("会话生成保存完成 conversationId={} messageId={} status={} elapsedMs={}",
                                 generation.getConversationId(), answer.getId(), state.name(),
@@ -317,9 +384,31 @@ public class MessageServiceImpl implements MessageService {
                 }
             }
         }).subscribeOn(Schedulers.boundedElastic())
-                .contextWrite(context -> generation.getTraceId() == null
-                        ? context.delete(TraceIdAccessor.KEY)
-                        : context.put(TraceIdAccessor.KEY, generation.getTraceId()));
+                .doOnError(failure -> {
+                    observation.highCardinalityKeyValue(
+                            "langfuse.observation.metadata.status",
+                            "PERSISTENCE_FAILED");
+                    observation.error(failure);
+                })
+                .doOnTerminate(() -> {
+                    // 3.复用已有回复累计结果，在观测结束前记录实际输出。
+                    String output;
+                    synchronized (generation) {
+                        output = generation.getFull().toString();
+                    }
+                    aiObservations.output(observation.getContext(), output);
+                })
+                .doFinally(signal -> observation.stop())
+                .contextWrite(context -> {
+                    var current = context.put(
+                            ObservationThreadLocalAccessor.KEY,
+                            observation);
+                    return generation.getTraceId() == null
+                            ? current.delete(TraceIdAccessor.KEY)
+                            : current.put(
+                                    TraceIdAccessor.KEY,
+                                    generation.getTraceId());
+                });
     }
 
     /** 删除提交后取消对应生成；回滚时监听器不执行，通知不访问数据库。 */

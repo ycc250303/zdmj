@@ -100,6 +100,8 @@ export const request = createFlatRequest(
         return;
       }
 
+      if (backendErrorCode === '2010') return;
+
       let displayMessage = message;
       if (error.code === BACKEND_ERROR_CODE && !displayMessage) {
         const parsed = parseApiErrorBody(error.response?.data as ApiErrorBody);

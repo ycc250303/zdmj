@@ -1,15 +1,24 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
-import type { UploadCustomRequestOptions, UploadFileInfo } from 'naive-ui';
+import type { UploadCustomRequestOptions, UploadFileInfo, UploadInst } from 'naive-ui';
 import { fetchParseResumeImportFile } from '@/service/api/resume';
 import { useResumeStore } from '@/store/modules/resume';
+import { useLlmConfigGuard } from '@/composables/useLlmConfigGuard';
 import { $t } from '@/locales';
 import ResumeEditPanel from './components/ResumeEditPanel.vue';
 
 defineOptions({ name: 'ResumeImport' });
 
+const { ensureLlmConfigured, handleLlmConfigError, checkingLlmConfig } = useLlmConfigGuard();
+
 const resumeStore = useResumeStore();
 const importing = ref(false);
+const uploadRef = ref<UploadInst | null>(null);
+
+async function openResumeUpload() {
+  if (checkingLlmConfig.value || !(await ensureLlmConfigured())) return;
+  uploadRef.value?.openOpenFileDialog();
+}
 const uploadFileList = ref<UploadFileInfo[]>([]);
 
 async function handlePdfUpload({ file, onFinish, onError }: UploadCustomRequestOptions) {
@@ -29,6 +38,10 @@ async function handlePdfUpload({ file, onFinish, onError }: UploadCustomRequestO
   importing.value = true;
   try {
     const { data: parseData, error: parseError } = await fetchParseResumeImportFile(fileObj);
+    if (handleLlmConfigError(parseError)) {
+      fail();
+      return;
+    }
     if (parseError || !parseData) {
       window.$message?.error($t('page.resumeImport.parseFail'));
       fail();
@@ -83,13 +96,20 @@ onMounted(() => {
           >
             <div class="mb-3 text-sm text-slate-700 font-medium">{{ $t('page.resumeImport.uploadSection') }}</div>
             <NUpload
+              ref="uploadRef"
               v-model:file-list="uploadFileList"
               accept=".pdf,application/pdf"
               :max="1"
               :disabled="importing || resumeStore.isSaving || resumeStore.isEditing"
               :custom-request="handlePdfUpload"
+              :on-before-upload="ensureLlmConfigured"
             >
-              <NButton type="primary" :loading="importing" :disabled="resumeStore.isSaving || resumeStore.isEditing">
+              <NButton
+                type="primary"
+                :loading="importing || checkingLlmConfig"
+                :disabled="resumeStore.isSaving || resumeStore.isEditing"
+                @click.stop="openResumeUpload"
+              >
                 {{ importing ? $t('page.resumeImport.parsing') : $t('page.resumeImport.uploadPdf') }}
               </NButton>
             </NUpload>

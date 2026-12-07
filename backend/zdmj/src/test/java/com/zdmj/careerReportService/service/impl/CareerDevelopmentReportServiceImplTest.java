@@ -26,6 +26,7 @@ import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
 import com.zdmj.aiService.api.ModelGateway;
+import com.zdmj.aiService.api.UserLlmConfigChecker;
 import com.zdmj.aiService.api.ModelRequest;
 import com.zdmj.careerReportService.dto.CareerReportCheckResponse;
 import com.zdmj.careerReportService.dto.CareerReportGenerateRequest;
@@ -78,6 +79,8 @@ class CareerDevelopmentReportServiceImplTest {
     @Mock
     private ModelGateway modelGateway;
     @Mock
+    private UserLlmConfigChecker configChecker;
+    @Mock
     private JobMatchAnalysis jobStudentMatchService;
     @Mock
     private KnowledgeRagService knowledgeRagService;
@@ -96,13 +99,38 @@ class CareerDevelopmentReportServiceImplTest {
     void setUp() {
         service = spy(new CareerDevelopmentReportServiceImpl(
                 new ObjectMapper(),
-                modelGateway,
+                modelGateway, configChecker,
                 jobStudentMatchService,
                 knowledgeRagService,
                 executingTemplate(),
                 reportMapper, Clock.fixed(Instant.parse("2024-09-01T16:30:00Z"),
                         TimeConfiguration.ZONE_ID)));
         lenient().when(knowledgeRagService.resolveReportReferences(eq(actor), any())).thenAnswer(i -> i.getArgument(1));
+    }
+
+    @Test
+    void generate_modelNotConfigured_shouldRejectBeforeKnowledgeRetrievalAndSave() {
+        var failure = new BusinessException(ErrorCode.USER_LLM_NOT_CONFIGURED);
+        doThrow(failure).when(configChecker).requireConfig(actor);
+        assertThatThrownBy(() -> service.generate(actor, 10L, new CareerReportGenerateRequest(null, null)))
+                .isSameAs(failure);
+        Mockito.verifyNoInteractions(jobStudentMatchService, knowledgeRagService);
+        verify(reportMapper, never()).insert(any(CareerDevelopmentReport.class));
+        verify(modelGateway, never()).generateStructured(any(), any(), any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void reportMutation_modelNotConfigured_shouldRejectAfterOwnershipCheck(boolean polish) {
+        stubOwnedReport();
+        var failure = new BusinessException(ErrorCode.USER_LLM_NOT_CONFIGURED);
+        doThrow(failure).when(configChecker).requireConfig(actor);
+        assertThatThrownBy(() -> {
+            if (polish) service.polish(actor, 31L, null);
+            else service.checkIntegrity(actor, 31L);
+        }).isSameAs(failure);
+        verify(modelGateway, never()).generateStructured(any(), any(), any());
+        Mockito.verifyNoInteractions(knowledgeRagService);
     }
 
     @Test

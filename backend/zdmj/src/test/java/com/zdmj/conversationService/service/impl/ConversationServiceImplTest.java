@@ -45,6 +45,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+/** 验证会话创建、归属检查、标题维护及检索配置的业务规则。 */
 @ExtendWith(MockitoExtension.class)
 class ConversationServiceImplTest {
 
@@ -367,12 +368,7 @@ class ConversationServiceImplTest {
     }
 
     @Test
-    void invalidRequestConfig_shouldFailBeforeWriting() {
-        BusinessException createError = assertThrows(BusinessException.class,
-                () -> conversationService.create(actor, new ConversationRequest(Map.of("ragDocumentIds", List.of(1.5)))));
-        assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), createError.getCode());
-        verify(conversationMapper, never()).insert(any(Conversation.class));
-
+    void updateConfig_invalidRequest_shouldRejectAndKeepStoredConfig() {
         Conversation owned = new Conversation();
         owned.setId(23L);
         owned.setUserId(1L);

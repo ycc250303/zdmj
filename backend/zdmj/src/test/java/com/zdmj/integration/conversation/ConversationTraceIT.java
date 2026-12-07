@@ -1,5 +1,7 @@
 package com.zdmj.integration.conversation;
 
+import com.zdmj.common.context.TraceIdAccessor;
+
 import reactor.core.scheduler.Schedulers;
 
 import com.jayway.jsonpath.JsonPath;
@@ -77,7 +79,7 @@ class ConversationTraceIT extends IntegrationTestBase {
 
     @AfterEach
     void callerContextRemainsClean() {
-        assertThat(MDC.get("traceId")).isNull();
+        assertThat(MDC.get(TraceIdAccessor.KEY)).isNull();
     }
 
     @Test
@@ -97,7 +99,7 @@ class ConversationTraceIT extends IntegrationTestBase {
             assertThat(jdbc.queryForObject("SELECT generation_status FROM messages WHERE conversation_id=? AND role=2",
                     Integer.class, id)).isEqualTo(2);
             assertGenerationLog(output, traceId, id, "会话生成保存完成", "status=COMPLETED");
-            assertThat(output.getAll().lines().filter(line -> line.contains("[traceId=" + traceId + "]")))
+            assertThat(output.getAll().lines().filter(line -> line.contains("[requestId=" + traceId + "]")))
                     .anyMatch(line -> line.contains("RAG 检索完成"))
                     .anyMatch(line -> line.contains("HTTP 请求进入异步处理"))
                     .noneMatch(line -> line.contains("operationId="));
@@ -163,7 +165,7 @@ class ConversationTraceIT extends IntegrationTestBase {
                 assertThat(deletionTrace).isNotEqualTo(generationTrace);
                 await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
                         assertGenerationLog(output, generationTrace, id, "会话生成结束", "reason=DELETED"));
-                assertThat(output.getAll().lines().filter(line -> line.contains("[traceId=" + deletionTrace + "]")))
+                assertThat(output.getAll().lines().filter(line -> line.contains("[requestId=" + deletionTrace + "]")))
                         .anyMatch(line -> line.contains("method=DELETE") && line.contains("status=200"))
                         .noneMatch(line -> line.contains("reason=DELETED"));
                 assertThat(jdbc.queryForObject("SELECT count(*) FROM messages WHERE conversation_id=?", Integer.class, id)).isZero();
@@ -204,14 +206,14 @@ class ConversationTraceIT extends IntegrationTestBase {
             var scheduler = Schedulers.fromExecutorService(executor);
             try {
                 doReturn(Flux.just(reply()).delayElements(Duration.ofMillis(20), scheduler)
-                        .doOnNext(value -> modelTraces.add(String.valueOf(MDC.get("traceId")))))
+                        .doOnNext(value -> modelTraces.add(String.valueOf(MDC.get(TraceIdAccessor.KEY)))))
                         .when(model).stream(any(Prompt.class));
                 try (var client = HttpClient.newHttpClient()) {
                     var response = client.send(request(token, id), HttpResponse.BodyHandlers.ofString());
                     assertThat(response.statusCode()).isEqualTo(200);
                     assertThat(modelTraces).containsExactly(traceId(response));
                 }
-                assertThat(executor.submit(() -> MDC.get("traceId")).get(5, TimeUnit.SECONDS)).isNull();
+                assertThat(executor.submit(() -> MDC.get(TraceIdAccessor.KEY)).get(5, TimeUnit.SECONDS)).isNull();
             } finally {
                 scheduler.dispose();
             }
@@ -226,20 +228,20 @@ class ConversationTraceIT extends IntegrationTestBase {
         var firstDelta = new CountDownLatch(1);
         String traceId = "0123456789abcdef0123456789abcdef";
         doAnswer(invocation -> {
-            saveTraces.add(String.valueOf(MDC.get("traceId")));
+            saveTraces.add(String.valueOf(MDC.get(TraceIdAccessor.KEY)));
             throw new IllegalStateException("trace-test-save-failure");
         }).when(mapper).finishAssistant(any(), any(), any(), any(), anyInt());
 
         var subscription = messages.createStream(new CurrentActor(user.getId()), new ChatStreamRequest(id, "追踪测试"))
-                .contextWrite(context -> context.put("traceId", traceId))
+                .contextWrite(context -> context.put(TraceIdAccessor.KEY, traceId))
                 .subscribe(event -> firstDelta.countDown());
         try {
             assertThat(firstDelta.await(5, TimeUnit.SECONDS)).isTrue();
-            MDC.put("traceId", "cancel-thread-trace");
+            MDC.put(TraceIdAccessor.KEY, "cancel-thread-trace");
             subscription.dispose();
-            assertThat(MDC.get("traceId")).isEqualTo("cancel-thread-trace");
+            assertThat(MDC.get(TraceIdAccessor.KEY)).isEqualTo("cancel-thread-trace");
         } finally {
-            MDC.remove("traceId");
+            MDC.remove(TraceIdAccessor.KEY);
             subscription.dispose();
         }
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> {
@@ -252,10 +254,10 @@ class ConversationTraceIT extends IntegrationTestBase {
 
     private void stubModel(boolean endless) {
         doAnswer(invocation -> {
-            modelTraces.add(String.valueOf(MDC.get("traceId")));
+            modelTraces.add(String.valueOf(MDC.get(TraceIdAccessor.KEY)));
             Flux<ChatResponse> values = endless ? Flux.interval(Duration.ofMillis(30)).map(index -> reply())
                     : Flux.just(reply()).delayElements(Duration.ofMillis(30));
-            return values.doOnNext(value -> modelTraces.add(String.valueOf(MDC.get("traceId"))));
+            return values.doOnNext(value -> modelTraces.add(String.valueOf(MDC.get(TraceIdAccessor.KEY))));
         }).when(model).stream(any(Prompt.class));
     }
 
@@ -266,7 +268,7 @@ class ConversationTraceIT extends IntegrationTestBase {
     private void captureSaveTrace() {
         var real = sessions.getMapper(MessageMapper.class);
         doAnswer(invocation -> {
-            saveTraces.add(String.valueOf(MDC.get("traceId")));
+            saveTraces.add(String.valueOf(MDC.get(TraceIdAccessor.KEY)));
             return real.finishAssistant(invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2),
                     invocation.getArgument(3), invocation.getArgument(4));
         }).when(mapper).finishAssistant(any(), any(), any(), any(), anyInt());
@@ -296,7 +298,7 @@ class ConversationTraceIT extends IntegrationTestBase {
     }
 
     private void assertGenerationLog(CapturedOutput output, String traceId, long id, String event, String state) {
-        assertThat(output.getAll().lines().filter(line -> line.contains("[traceId=" + traceId + "]")))
+        assertThat(output.getAll().lines().filter(line -> line.contains("[requestId=" + traceId + "]")))
                 .anyMatch(line -> line.contains(event) && line.contains(state)
                         && line.contains("conversationId=" + id + " "));
     }

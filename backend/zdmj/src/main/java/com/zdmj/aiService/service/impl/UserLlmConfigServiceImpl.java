@@ -1,6 +1,7 @@
 package com.zdmj.aiService.service.impl;
 
 import com.openai.errors.OpenAIException;
+import com.zdmj.aiService.api.UserLlmConfigChecker;
 import com.zdmj.aiService.dto.ResolvedModelConfig;
 import java.time.Clock;
 import java.time.LocalDateTime;
@@ -28,16 +29,19 @@ import com.zdmj.aiService.support.ModelClientFactory;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
+import com.zdmj.common.context.AiObservations;
+import io.micrometer.observation.Observation;
+import io.micrometer.observation.ObservationRegistry;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 /**
- * 管理当前用户的模型配置，统一完成配置读取、密钥保护、展示和保存前的连通性检查。
+ * 管理当前用户的模型配置，统一完成配置预检查与读取、密钥保护、展示和保存前的连通性检查。
  */
 @Slf4j
 @Service
 @RequiredArgsConstructor
-public class UserLlmConfigServiceImpl implements UserLlmConfigService {
+public class UserLlmConfigServiceImpl implements UserLlmConfigService, UserLlmConfigChecker {
     /** 沿用已存储密钥使用的固定十六进制盐，保证历史密文可解密。 */
     private static final String SALT = "7a646d6a757365726c6c6d00";
 
@@ -46,6 +50,20 @@ public class UserLlmConfigServiceImpl implements UserLlmConfigService {
     private final ModelClientFactory clients;
     private final Clock clock;
     private final TransactionTemplate transactionTemplate;
+    private final ObservationRegistry observationRegistry;
+    private final AiObservations aiObservations;
+
+    /**
+     * 在业务准备前检查本人模型配置，不返回配置或密钥，无返回值。
+     *
+     * @param actor 服务端显式传入的当前操作者
+     * @throws BusinessException 身份缺失、未配置、模型非法或密钥无法解析时抛出
+     */
+    @Override
+    public void requireConfig(CurrentActor actor) {
+        requireUserId(actor);
+        findConfig(actor).orElseThrow(() -> new BusinessException(ErrorCode.USER_LLM_NOT_CONFIGURED));
+    }
 
     /**
      * 获取当前用户模型设置及完整的可选模型目录。
@@ -55,6 +73,7 @@ public class UserLlmConfigServiceImpl implements UserLlmConfigService {
      */
     @Override
     public UserLlmConfigResponse getMyConfig(CurrentActor actor) {
+        requireUserId(actor);
         // 1.按固定目录顺序生成选项，仅将密钥掩码用于配置展示。
         var models = Arrays.asList(ModelCode.values());
         return findConfig(actor)
@@ -74,14 +93,14 @@ public class UserLlmConfigServiceImpl implements UserLlmConfigService {
     /**
      * 读取当前用户的配置，解析模型目录并解密本次调用所需的密钥。
      *
-     * @param actor 当前操作者，读取范围限定为其本人
+     * @param actor 已由调用入口检查的当前操作者，读取范围限定为其本人
      * @return 已解析的配置；仅配置记录不存在时返回空结果
-     * @throws BusinessException 身份缺失、模型非法、解密失败或解密结果为空白时抛出
+     * @throws BusinessException 模型非法、解密失败或解密结果为空白时抛出
      */
     @Override
     public Optional<ResolvedModelConfig> findConfig(CurrentActor actor) {
         // 1.限定当前用户的读取范围，只有记录不存在时返回空结果。
-        UserLlmConfig config = userLlmConfigMapper.selectById(requireUserId(actor));
+        UserLlmConfig config = userLlmConfigMapper.selectById(actor.userId());
         if (config == null) {
             return Optional.empty();
         }
@@ -112,7 +131,7 @@ public class UserLlmConfigServiceImpl implements UserLlmConfigService {
         // 2.挂起调用方事务执行供应商探测，避免网络等待占用数据库事务。
         TransactionTemplate probeTransaction = new TransactionTemplate(transactionTemplate.getTransactionManager());
         probeTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_NOT_SUPPORTED);
-        probeTransaction.executeWithoutResult(status -> testConnection(model, apiKey));
+        probeTransaction.executeWithoutResult(status -> testConnection(actor, model, apiKey));
         // 3.探测通过后加密密钥，并使用应用时钟生成本次保存时间。
         String ciphertext = encrypt(apiKey);
         UserLlmConfig config = new UserLlmConfig();
@@ -153,25 +172,51 @@ public class UserLlmConfigServiceImpl implements UserLlmConfigService {
      * 返回值：无。客户端构建异常直接传播。
      *
      * @param model  模型目录项
+     * @param actor  已认证操作者
      * @param apiKey 明文密钥
      * @throws BusinessException 网络或供应商调用异常时抛出连通性检查失败异常，并保留原因
      */
-    private void testConnection(ModelCode model, String apiKey) {
-        // 1.使用工厂的探测超时与输出限制发送单次请求，记录本次检查耗时。
-        long startedAt = System.nanoTime();
-        ChatClient client = ChatClient.builder(clients.buildProbe(model, apiKey)).build();
-        try {
-            client.prompt()
-                    .user("ping")
-                    .call()
-                    .content();
-            log.info("[UserLlmConfig] testConnection ok modelCode={} apiModel={} elapsedMs={}",
-                    model.code(), model.apiModelName(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt));
-        } catch (RestClientException | OpenAIException e) {
-            log.warn("[UserLlmConfig] testConnection failed modelCode={} elapsedMs={}",
-                    model.code(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt), e);
-            throw new BusinessException(ErrorCode.USER_LLM_CONNECTION_TEST_FAILED, e);
-        }
+    private void testConnection(CurrentActor actor, ModelCode model, String apiKey) {
+        // 1.创建业务观测
+        Observation observation = aiObservations.create(
+                observationRegistry,
+                "test-model-connection",
+                "chain",
+                actor,
+                "ping")
+                .highCardinalityKeyValue(
+                        "langfuse.trace.metadata.feature",
+                        "model-connection-test");
+        // 2.执行连通性测试
+        observation.observe(() -> {
+            long startedAt = System.nanoTime();
+            // 1.创建模型客户端
+            ChatClient client = ChatClient.builder(
+                    clients.buildProbe(model, apiKey),
+                    observationRegistry,
+                    null,
+                    null)
+                    .build();
+            // 2.执行连通性测试
+            try {
+                // 1.调用模型，取得完整回答
+                String result = client.prompt().user("ping").call().content();
+                // 2.将回答写入当前业务观测
+                aiObservations.output(observation.getContext(), result);
+                log.info(
+                        "[UserLlmConfig] testConnection ok " + "modelCode={} apiModel={} elapsedMs={}",
+                        model.code(),
+                        model.apiModelName(),
+                        TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt));
+            } catch (RestClientException | OpenAIException failure) {
+                log.warn(
+                        "[UserLlmConfig] testConnection failed " + "modelCode={} elapsedMs={}",
+                        model.code(),
+                        TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt),
+                        failure);
+                throw new BusinessException(ErrorCode.USER_LLM_CONNECTION_TEST_FAILED, failure);
+            }
+        });
     }
 
     /**

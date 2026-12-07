@@ -71,7 +71,7 @@ class RequestTraceHttpIT extends IntegrationTestBase {
         // 4. 验证列表 SQL 和请求日志携带同一服务端编号
         String traceId = requireTraceId(response);
         List<String> logs = output.getAll().lines()
-                .filter(line -> line.contains("[traceId=" + traceId + "]")).toList();
+                .filter(line -> line.contains("[requestId=" + traceId + "]")).toList();
         assertThat(logs).anyMatch(line -> line.contains("HTTP 请求开始 method=GET path=/api/zdmj/jobs"));
         assertThat(logs).anyMatch(line -> line.contains("Preparing:") && line.contains("SELECT j.id")
                 && line.contains("jobs"));
@@ -96,7 +96,7 @@ class RequestTraceHttpIT extends IntegrationTestBase {
 
         for (var response : List.of(unauthorized, missing, malformed)) {
             assertThat(output.getAll().lines()
-                    .filter(line -> line.contains("[traceId=" + requireTraceId(response) + "]")))
+                    .filter(line -> line.contains("[requestId=" + requireTraceId(response) + "]")))
                     .anyMatch(line -> line.contains("HTTP 请求结束")
                             && line.contains("status=" + response.getStatusCode().value()));
         }
@@ -129,7 +129,7 @@ class RequestTraceHttpIT extends IntegrationTestBase {
                 assertThat(traceIds.add(traceId)).isTrue();
                 String path = "path=/api/zdmj/jobs/" + (900000 + index);
                 assertThat(output.getAll().lines()
-                        .filter(line -> line.contains("[traceId=" + traceId + "]")
+                        .filter(line -> line.contains("[requestId=" + traceId + "]")
                                 && line.contains("HTTP 请求")))
                         .hasSize(2).allMatch(line -> line.contains(path));
             }

@@ -10,8 +10,11 @@ import type { CapabilityProfileApi } from '@/service/api/profile';
 import { fetchGetResumeFullContentList } from '@/service/api/resume';
 import type { ResumeApi } from '@/service/api/resume';
 import { useAuthStore } from '@/store/modules/auth';
+import { useLlmConfigGuard } from '@/composables/useLlmConfigGuard';
 import { $t } from '@/locales';
 import CapabilityScoreCard, { type Dimension } from '@/components/common/CapabilityScoreCard.vue';
+
+const { ensureLlmConfigured, handleLlmConfigError, checkingLlmConfig } = useLlmConfigGuard();
 
 const router = useRouter();
 const authStore = useAuthStore();
@@ -251,6 +254,7 @@ async function handleGenerate() {
   if (generating.value) {
     return;
   }
+  if (checkingLlmConfig.value || !(await ensureLlmConfigured())) return;
   generating.value = true;
 
   try {
@@ -275,6 +279,7 @@ async function handleGenerate() {
     } else {
       return;
     }
+    if (handleLlmConfigError(error)) return;
     if (!error && data) {
       profile.value = data;
       window.$message?.success($t('page.profile.capability.generateSuccess'));

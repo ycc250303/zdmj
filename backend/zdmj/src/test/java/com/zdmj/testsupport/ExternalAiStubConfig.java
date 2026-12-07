@@ -1,5 +1,9 @@
 package com.zdmj.testsupport;
 
+import com.zdmj.common.context.AiObservations;
+import com.zdmj.common.exception.BusinessException;
+import com.zdmj.common.exception.ErrorCode;
+import io.micrometer.observation.ObservationRegistry;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -24,6 +28,7 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import com.zdmj.aiService.api.ModelGateway;
+import com.zdmj.aiService.api.UserLlmConfigChecker;
 import com.zdmj.aiService.support.ModelClientFactory;
 import com.zdmj.aiService.service.UserLlmConfigService;
 import com.zdmj.aiService.service.impl.ModelGatewayImpl;
@@ -129,13 +134,28 @@ public class ExternalAiStubConfig {
 
     /**
      * 业务对话经 {@link ModelGateway} 取客户端，不使用全局 ChatModel。
-     * 测试替身只替换取客户端的方法，模型目录与配置校验仍走生产实现。
+     * 测试替身只替换取客户端的方法，配置预检查通过独立的公开契约替换。
      */
     @Bean
     @Primary
     ModelGateway testModelGateway(PromptLoader promptLoader, UserLlmConfigService configurationReader,
-            ModelClientFactory clients, ChatModel chatModel) {
-        return new StubModelGateway(promptLoader, configurationReader, clients, chatModel);
+            ModelClientFactory clients, ChatModel chatModel, ObservationRegistry registry, AiObservations observations) {
+        return new StubModelGateway(promptLoader, configurationReader, clients, chatModel, registry, observations);
+    }
+
+    /**
+     * 为使用固定模型的测试提供独立配置预检查替身，无参数。
+     *
+     * @return 校验显式身份、将测试用户视为已配置的检查契约
+     */
+    @Bean
+    @Primary
+    UserLlmConfigChecker testUserLlmConfigChecker() {
+        return actor -> {
+            if (actor == null) {
+                throw new BusinessException(ErrorCode.USER_NOT_LOGIN);
+            }
+        };
     }
 
     @Bean
@@ -256,9 +276,9 @@ public class ExternalAiStubConfig {
         private final ChatClient plain;
 
         StubModelGateway(PromptLoader promptLoader, UserLlmConfigService configurationReader,
-                ModelClientFactory clients, ChatModel chatModel) {
-            super(promptLoader, configurationReader, clients);
-            this.plain = ChatClient.builder(chatModel).build();
+                ModelClientFactory clients, ChatModel chatModel, ObservationRegistry registry, AiObservations observations) {
+            super(promptLoader, configurationReader, clients, registry, observations);
+            this.plain = ChatClient.builder(chatModel, registry, null, null).build();
         }
 
         @Override

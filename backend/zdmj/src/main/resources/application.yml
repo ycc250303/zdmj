@@ -88,9 +88,35 @@ management:
       exposure:
         include: health,info
 
+  tracing:
+    sampling:
+      probability: 1.0
+
+  opentelemetry:
+    tracing:
+      export:
+        otlp:
+          endpoint: ${LANGFUSE_TRACES_ENDPOINT}
+          transport: http
+          headers:
+            Authorization: ${LANGFUSE_AUTH_HEADER}
+            x-langfuse-ingestion-version: "4"
+          connect-timeout: 5s
+          timeout: 10s
+
+  logging:
+    export:
+      otlp:
+        enabled: false
+
+  otlp:
+    metrics:
+      export:
+        enabled: false
+
 logging:
   pattern:
-    level: "%5p [traceId=%X{traceId}]"
+    level: "%5p [requestId=%X{requestId}] [traceId=%X{traceId} spanId=%X{spanId}]"
   level:
     org.springframework.ai.chat.client.advisor: DEBUG
     com.zdmj: DEBUG
@@ -109,3 +135,7 @@ app:
   ai:
     user-llm:
       encryption-key: ${APP_AI_USER_KEY_ENCRYPTION_KEY:}
+    observability:
+      capture-content: ${LANGFUSE_CAPTURE_CONTENT:false}
+      environment: ${LANGFUSE_ENVIRONMENT:development}
+      max-content-chars: ${LANGFUSE_MAX_CONTENT_CHARS:20000}

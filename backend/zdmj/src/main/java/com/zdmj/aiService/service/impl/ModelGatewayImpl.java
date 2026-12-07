@@ -11,25 +11,30 @@ import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.openai.OpenAiChatModel.ResponseFormat;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
-import com.zdmj.aiService.api.ModelGateway;
-import com.zdmj.aiService.api.ModelRequest;
-import com.zdmj.aiService.support.ModelClientFactory;
 import org.springframework.ai.converter.BeanOutputConverter;
 import org.springframework.ai.converter.CompositeResponseTextCleaner;
 import org.springframework.ai.converter.WhitespaceCleaner;
 import org.springframework.ai.converter.ThinkingTagCleaner;
 import org.springframework.ai.converter.MarkdownCodeBlockCleaner;
 import org.springframework.util.Assert;
+import com.zdmj.aiService.api.ModelGateway;
+import com.zdmj.aiService.api.ModelRequest;
+import com.zdmj.aiService.support.ModelClientFactory;
 import com.zdmj.aiService.dto.ResolvedModelConfig;
+import com.zdmj.aiService.service.AgentExecutor;
 import com.zdmj.aiService.service.UserLlmConfigService;
+import com.zdmj.aiService.api.Agent;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.common.prompt.PromptLoader;
+import com.zdmj.common.context.AiObservations;
+import io.micrometer.observation.Observation;
+import io.micrometer.observation.ObservationRegistry;
 import reactor.core.publisher.Flux;
 
 /**
- * 每次调用读取用户配置并构建客户端，完成提示词渲染、结构化输出和流式调用。
+ * 按次读取用户模型配置，完成提示词渲染、结构化输出和流式调用。
  */
 @Service
 public class ModelGatewayImpl implements ModelGateway {
@@ -44,19 +49,46 @@ public class ModelGatewayImpl implements ModelGateway {
     private final PromptLoader promptLoader;
     private final UserLlmConfigService userLlmConfigService;
     private final ModelClientFactory clients;
+    private final ObservationRegistry observationRegistry;
+    private final AiObservations aiObservations;
 
     /**
-     * 装配提示词、用户配置查询和供应商客户端。
+     * 装配模型调用、提示词和业务观测所需组件。
      *
-     * @param promptLoader         提示词加载
-     * @param userLlmConfigService 用户模型配置读取与解密
-     * @param clients              供应商客户端参数
+     * @param promptLoader         提示词加载组件
+     * @param userLlmConfigService 用户模型配置服务
+     * @param clients              供应商客户端工厂
+     * @param observationRegistry  应用观测注册器
+     * @param aiObservations       AI 观测内容及公共属性处理组件
      */
-    public ModelGatewayImpl(PromptLoader promptLoader, UserLlmConfigService userLlmConfigService,
-            ModelClientFactory clients) {
+    public ModelGatewayImpl(
+            PromptLoader promptLoader,
+            UserLlmConfigService userLlmConfigService,
+            ModelClientFactory clients,
+            ObservationRegistry observationRegistry,
+            AiObservations aiObservations) {
         this.promptLoader = promptLoader;
         this.userLlmConfigService = userLlmConfigService;
         this.clients = clients;
+        this.observationRegistry = observationRegistry;
+        this.aiObservations = aiObservations;
+    }
+
+    /**
+     * 创建绑定当前操作者的 Agent，复用统一模型请求装配。
+     *
+     * @param actor 服务端显式传入的当前操作者
+     * @return 承担当前操作者流式对话执行的 Agent
+     * @throws BusinessException 身份缺失时抛出用户未登录异常
+     */
+    @Override
+    public Agent createAgent(CurrentActor actor) {
+        requireActor(actor);
+        return new AgentExecutor(
+                actor,
+                request -> prepare(actor, request),
+                observationRegistry,
+                aiObservations);
     }
 
     /**
@@ -69,10 +101,24 @@ public class ModelGatewayImpl implements ModelGateway {
      */
     @Override
     public String generate(CurrentActor actor, ModelRequest request) {
-        return prepare(actor, request)
-                .user(request.message())
-                .call()
-                .content();
+        // 1.校验本次同步调用的身份并准备模型请求
+        requireActor(actor);
+        ChatClientRequestSpec spec = prepare(actor, request);
+        // 2.创建业务观测
+        Observation observation = aiObservations.create(
+                observationRegistry,
+                "generate-text",
+                "chain",
+                actor,
+                request.message());
+        return observation.observe(() -> {
+            // 1.调用模型，取得完整回答
+            String result = spec.user(request.message()).call().content();
+            // 2.将回答写入当前业务观测
+            aiObservations.output(observation.getContext(), result);
+            // 3.将同一份回答返回给调用方
+            return result;
+        });
     }
 
     /**
@@ -91,22 +137,33 @@ public class ModelGatewayImpl implements ModelGateway {
         if (outputType == null) {
             throw new IllegalArgumentException("结构化结果类型不能为空");
         }
-        return invokeStructured(
-                prepare(actor, request),
-                request.message(),
-                outputType);
+        // 1.校验本次同步调用的身份并准备模型请求
+        requireActor(actor);
+        ChatClientRequestSpec spec = prepare(actor, request);
+        // 2.创建业务观测
+        Observation observation = aiObservations.create(
+                observationRegistry,
+                "generate-structured",
+                "chain",
+                actor,
+                request.message());
+        return observation.observe(() -> {
+            T result = invokeStructured(spec, request.message(), outputType);
+            aiObservations.output(observation.getContext(), result);
+            return result;
+        });
     }
 
     /**
-     * 使用当前用户配置生成增量文本，历史消息由调用方显式提供。
+     * 通过项目级 Agent 执行当前用户的流式对话。
      *
      * @param actor   当前操作者
-     * @param request 模型请求
-     * @return 可由下游取消的增量文本流，供应商调用错误通过流传播
+     * @param request 当前问题、提示词变量、历史消息及历史完成情况
+     * @return 支持下游取消的增量文本流
      */
     @Override
     public Flux<String> stream(CurrentActor actor, ModelRequest request) {
-        return prepare(actor, request).user(request.message()).stream().content();
+        return createAgent(actor).stream(request);
     }
 
     /**
@@ -114,28 +171,32 @@ public class ModelGatewayImpl implements ModelGateway {
      *
      * @param actor 当前操作者，配置读取范围由其用户编号限定
      * @return 使用本次读取配置、未装配默认会话记忆的客户端
-     * @throws BusinessException 身份缺失、尚未配置模型或已有配置不可用时抛出
+     * @throws BusinessException 尚未配置模型或已有配置不可用时抛出
      */
     protected ChatClient userChatClient(CurrentActor actor) {
         // 1.每次调用读取并解密用户配置，保证后续独立调用能够读取已提交的新配置。
         ResolvedModelConfig resolved = userLlmConfigService.findConfig(actor)
                 .orElseThrow(() -> new BusinessException(ErrorCode.USER_LLM_NOT_CONFIGURED));
         // 2.本次客户端固定使用已解析的模型与密钥，网络资源由工厂共享管理。
-        return ChatClient.builder(clients.buildUserModel(resolved.model(), resolved.apiKey())).build();
+        return ChatClient.builder(
+                clients.buildUserModel(resolved.model(), resolved.apiKey()),
+                observationRegistry,
+                null,
+                null)
+                .build();
     }
 
     /**
      * 为文本、结构化和流式生成准备统一的消息上下文。
      *
-     * @param actor   当前操作者，用于校验身份并选择用户模型配置
+     * @param actor   已由调用入口检查的当前操作者，用于选择用户模型配置
      * @param request 包含提示词、历史消息及完成情况说明的模型输入
      * @return 已设置系统消息和历史消息、尚未追加当前问题的请求
      * @throws NullPointerException 模型输入为空时抛出
-     * @throws BusinessException    身份缺失或用户模型配置不可用时抛出
+     * @throws BusinessException    用户模型配置不可用时抛出
      */
     private ChatClientRequestSpec prepare(CurrentActor actor, ModelRequest request) {
-        // 1.校验用户身份和模型请求，再创建使用本次用户配置的请求。
-        requireActor(actor);
+        // 1.校验模型请求，再创建使用本次用户配置的请求。
         Objects.requireNonNull(request, "模型输入不能为空");
         ChatClientRequestSpec spec = userChatClient(actor).prompt();
         // 2.加载业务提示词并替换变量，未指定提示词时允许仅提供历史状态说明。
@@ -216,11 +277,11 @@ public class ModelGatewayImpl implements ModelGateway {
     /**
      * 校验模型调用具有明确的当前用户身份。
      *
-     * @param actor 当前操作者，必须包含用户编号
-     * @throws BusinessException 操作者或用户编号缺失时抛出用户未登录异常
+     * @param actor 当前操作者，用户编号由 CurrentActor 构造时保证合法
+     * @throws BusinessException 操作者缺失时抛出用户未登录异常
      */
     private static void requireActor(CurrentActor actor) {
-        if (actor == null || actor.userId() == null) {
+        if (actor == null) {
             throw new BusinessException(ErrorCode.USER_NOT_LOGIN);
         }
     }

@@ -11,10 +11,14 @@ import reactor.core.publisher.Flux;
 public interface KnowledgeRagService {
 
     /**
-     * 排序层检索：改写、每句一次 embed、双路 ANN、minScore、合并后截断 topK。
-     * 知识问答复用本方法；两库都关时不改写、空 hits。
+     * 检索并排序本人及系统知识，统一提供查询改写、范围过滤和数量限制。
+     * 知识问答复用本方法；两类来源均关闭时返回无命中的检索结果。
      *
      * @param actor 已认证操作者，包含用户编号
+     * @param userMessage 用户查询文本
+     * @param ragDocumentIds 私有文档范围，null 表示全部，空集合表示关闭私有检索
+     * @param useSystemKnowledge 是否检索系统知识库
+     * @return 包含查询信息及排序后命中的检索结果
      */
     KnowledgeRetrievalResponse retrieveRanked(CurrentActor actor, String userMessage, List<Long> ragDocumentIds,
             boolean useSystemKnowledge);

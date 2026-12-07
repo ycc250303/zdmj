@@ -4,6 +4,7 @@ import { useDialog, useMessage } from 'naive-ui';
 import { fetchChatStream, fetchDeleteConversation, fetchGetMessages } from '@/service/api/conversation';
 import type { ConversationApi } from '@/service/api/conversation';
 import type { KnowledgeApi } from '@/service/api/knowledge';
+import { useLlmConfigGuard } from '@/composables/useLlmConfigGuard';
 import { useChatCatalog } from './use-chat-catalog';
 import { renderMessageMarkdown } from './markdown';
 import 'highlight.js/styles/github-dark.css';
@@ -11,6 +12,8 @@ import 'highlight.js/styles/github-dark.css';
 defineOptions({
   name: 'Chat'
 });
+
+const { ensureLlmConfigured, handleLlmConfigError, checkingLlmConfig } = useLlmConfigGuard();
 
 const message = useMessage();
 const dialog = useDialog();
@@ -221,7 +224,17 @@ const handleDeleteConversation = (id: number, event: Event) => {
 
 // 发送消息
 const handleSend = async () => {
-  if (!inputText.value.trim() || sending.value || configSaving.value || loading.value || !messagesReady.value) return;
+  if (
+    checkingLlmConfig.value ||
+    !inputText.value.trim() ||
+    sending.value ||
+    configSaving.value ||
+    loading.value ||
+    !messagesReady.value
+  )
+    return;
+
+  if (!(await ensureLlmConfigured())) return;
 
   // 如果没有当前会话，先创建一个（此时尚无消息，config 仍可改）
   if (!currentConversationId.value) {
@@ -282,6 +295,12 @@ const handleSend = async () => {
       scrollToBottom();
     },
     onError(error) {
+      if (handleLlmConfigError(error)) {
+        inputText.value = userText;
+        messageList.value = messageList.value.filter(item => item.id !== tempAiMsg.id && item.id !== tempUserMsg.id);
+        sending.value = false;
+        return;
+      }
       const detail = error instanceof Error ? error.message : '未知错误';
       console.error('发送消息详细错误:', error);
       message.error(`发送消息失败: ${detail}`);

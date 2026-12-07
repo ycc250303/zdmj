@@ -20,9 +20,9 @@ public interface UserLlmConfigService {
     /**
      * 读取当前用户配置并解密密钥，明文仅供模块内部的本次模型调用使用。
      *
-     * @param actor 当前操作者，配置读取限定为其本人
+     * @param actor 已由调用入口检查的当前操作者，配置读取限定为其本人
      * @return 已解析的配置；仅配置记录不存在时返回空结果
-     * @throws com.zdmj.common.exception.BusinessException 身份缺失、模型非法或密钥不可用时抛出
+     * @throws com.zdmj.common.exception.BusinessException 模型非法或密钥不可用时抛出
      */
     Optional<ResolvedModelConfig> findConfig(CurrentActor actor);
 

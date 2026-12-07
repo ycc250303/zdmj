@@ -1,0 +1,332 @@
+package com.zdmj.aiService.service.impl;
+
+import com.openai.client.OpenAIClient;
+import com.openai.client.OpenAIClientAsync;
+import com.sun.net.httpserver.HttpServer;
+import com.zdmj.aiService.api.ModelRequest;
+import com.zdmj.aiService.dto.ResolvedModelConfig;
+import com.zdmj.aiService.enums.ModelCode;
+import com.zdmj.aiService.service.UserLlmConfigService;
+import com.zdmj.aiService.support.ModelClientFactory;
+import com.zdmj.common.context.AiObservations;
+import com.zdmj.common.context.CurrentActor;
+import com.zdmj.common.prompt.PromptLoader;
+import io.micrometer.observation.Observation;
+import io.micrometer.observation.ObservationRegistry;
+import io.micrometer.observation.contextpropagation.ObservationThreadLocalAccessor;
+import io.micrometer.tracing.handler.DefaultTracingObservationHandler;
+import io.micrometer.tracing.otel.bridge.OtelCurrentTraceContext;
+import io.micrometer.tracing.otel.bridge.OtelTracer;
+import io.opentelemetry.api.common.AttributeKey;
+import io.opentelemetry.sdk.common.CompletableResultCode;
+import io.opentelemetry.sdk.trace.SdkTracerProvider;
+import io.opentelemetry.sdk.trace.data.SpanData;
+import io.opentelemetry.sdk.trace.export.SimpleSpanProcessor;
+import io.opentelemetry.sdk.trace.export.SpanExporter;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.openai.OpenAiChatModel;
+import org.springframework.test.util.ReflectionTestUtils;
+import reactor.core.publisher.Hooks;
+import tools.jackson.databind.ObjectMapper;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.when;
+
+/** 使用本机 HTTP 模型和实际 OpenTelemetry 导出数据验证模型调用的层次、用量、隐私及结束行为。 */
+class ModelGatewayObservabilityTest {
+
+    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final CurrentActor actor = new CurrentActor(7L);
+    private final ObservationRegistry registry = ObservationRegistry.create();
+    private final List<SpanData> exported = new CopyOnWriteArrayList<>();
+    private final AtomicInteger requests = new AtomicInteger();
+    private SdkTracerProvider provider;
+    private ModelClientFactory factory;
+    private HttpServer server;
+    private ObservationRegistry originalRegistry;
+    private String content = "回复 a@example.com 13812345678";
+    private int responseStatus = 200;
+    private boolean failAfterChunk;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        var exporter = mock(SpanExporter.class);
+        when(exporter.export(anyCollection())).thenAnswer(invocation -> {
+            Collection<SpanData> spans = invocation.getArgument(0);
+            exported.addAll(spans);
+            return CompletableResultCode.ofSuccess();
+        });
+        when(exporter.shutdown()).thenReturn(CompletableResultCode.ofSuccess());
+        provider = SdkTracerProvider.builder().addSpanProcessor(SimpleSpanProcessor.create(exporter)).build();
+        var tracer = new OtelTracer(provider.get("test"), new OtelCurrentTraceContext(), event -> { });
+        registry.observationConfig().observationHandler(new AiObservations(objectMapper, false, "test", 20000))
+                .observationHandler(new DefaultTracingObservationHandler(tracer));
+        originalRegistry = ObservationThreadLocalAccessor.getInstance().getObservationRegistry();
+        ObservationThreadLocalAccessor.getInstance().setObservationRegistry(registry);
+        Hooks.enableAutomaticContextPropagation();
+
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/v1/chat/completions", exchange -> {
+            requests.incrementAndGet();
+            boolean stream = objectMapper.readTree(exchange.getRequestBody()).path("stream").asBoolean();
+            String body = responseStatus != 200 ? "{\"error\":{\"message\":\"provider failed\"}}"
+                    : stream ? streamResponse() : objectMapper.writeValueAsString(Map.of(
+                            "id", "test", "object", "chat.completion", "created", 1, "model", "test-model",
+                            "choices", List.of(Map.of("index", 0, "message", Map.of("role", "assistant", "content", content),
+                                    "finish_reason", "stop")),
+                            "usage", Map.of("prompt_tokens", 11, "completion_tokens", 5, "total_tokens", 16)));
+            byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", stream ? "text/event-stream" : "application/json");
+            exchange.sendResponseHeaders(responseStatus, bytes.length);
+            try (var output = exchange.getResponseBody()) {
+                output.write(bytes);
+            }
+        });
+        server.start();
+        factory = spy(new ModelClientFactory(registry));
+        doAnswer(invocation -> redirect((ChatModel) invocation.callRealMethod()))
+                .when(factory).buildUserModel(any(), any());
+    }
+
+    @AfterEach
+    void tearDown() {
+        server.stop(0);
+        factory.close();
+        provider.close();
+        Hooks.disableAutomaticContextPropagation();
+        ObservationThreadLocalAccessor.getInstance().setObservationRegistry(originalRegistry);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"text,false", "text,true", "structured,false", "structured,true", "stream,false", "stream,true"})
+    void 模型调用_实际导出模型用量和父子关系_遵守正文采集开关(String mode, boolean capture) {
+        var helper = new AiObservations(objectMapper, capture, "test", 20000);
+        registry.observationConfig().observationPredicate(helper).observationFilter(helper);
+        var gateway = gateway(helper);
+        var request = new ModelRequest("提问 b@example.com", null, null);
+        var root = Observation.createNotStarted("answer-conversation", registry)
+                .highCardinalityKeyValue("langfuse.session.id", "conversation:1").start();
+        try (var scope = root.openScope()) {
+            switch (mode) {
+                case "text" -> assertThat(gateway.generate(actor, request)).isEqualTo(content);
+                case "structured" -> {
+                    content = "{\"answer\":\"ok\"}";
+                    assertThat(gateway.generateStructured(actor, request, Map.class))
+                            .containsEntry("answer", "ok");
+                }
+                case "stream" -> assertThat(gateway.stream(actor, request)
+                        .contextWrite(context -> context.put(ObservationThreadLocalAccessor.KEY, root))
+                        .collectList().block(Duration.ofSeconds(5))).containsExactly(content);
+                default -> throw new IllegalArgumentException(mode);
+            }
+            await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertThat(generations()).hasSize(1));
+            await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
+                    assertThat(exported).filteredOn(span -> ("generate-" + mode).equals(span.getName())).hasSize(1));
+            var generation = generations().getFirst();
+            assertThat(attribute(generation, "gen_ai.request.model")).isEqualTo(ModelCode.DEEPSEEK_FLASH.apiModelName());
+            assertThat(attribute(generation, "gen_ai.usage.input_tokens")).isEqualTo("11");
+            assertThat(attribute(generation, "gen_ai.usage.output_tokens")).isEqualTo("5");
+            assertThat(attribute(generation, "langfuse.user.id")).isEqualTo("7");
+            assertThat(attribute(generation, "langfuse.session.id")).isEqualTo("conversation:1");
+            assertThat(generation.getTraceId()).isEqualTo(exported.stream()
+                    .filter(span -> attribute(span, "langfuse.observation.type") != null)
+                    .findFirst().orElseThrow().getTraceId());
+            // 1.模型直接属于业务观测，框架包装和网络观测不导出。
+            String operation = "generate-" + mode;
+            var business = exported.stream().filter(span -> operation.equals(span.getName())).findFirst().orElseThrow();
+            assertThat(generation.getParentSpanId()).isEqualTo(business.getSpanId());
+            assertThat(exported).hasSize(2);
+            assertThat(attribute(business, "langfuse.observation.type")).isEqualTo("chain");
+            if (capture) {
+                assertThat(attribute(business, "langfuse.observation.output")).isNotBlank();
+                assertThat(attribute(generation, "langfuse.observation.input")).contains("[邮箱已隐藏]")
+                        .doesNotContain("b@example.com");
+                assertThat(attribute(generation, "langfuse.observation.output")).contains(mode.equals("structured") ? "ok" : "[手机号已隐藏]");
+            } else {
+                assertThat(attribute(generation, "langfuse.observation.input")).isNull();
+                assertThat(attribute(generation, "langfuse.observation.output")).isNull();
+            }
+            assertThat(exported.toString()).doesNotContain("sk-test_secret123");
+            assertThat(requests.get()).isEqualTo(1);
+        } finally {
+            root.stop();
+        }
+        assertThat(registry.getCurrentObservation()).isNull();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void 模型失败_同步与流式均导出失败观测_不重试且不伪造最终输出(boolean stream) {
+        responseStatus = 500;
+        var helper = new AiObservations(objectMapper, true, "test", 20000);
+        registry.observationConfig().observationPredicate(helper).observationFilter(helper);
+        var gateway = gateway(helper);
+        var request = new ModelRequest("问题", null, null);
+        var assertion = assertThatThrownBy(() -> {
+            if (stream) gateway.stream(actor, request).blockLast(Duration.ofSeconds(5));
+            else gateway.generate(actor, request);
+        });
+        if (stream) assertion.hasCauseInstanceOf(com.openai.errors.OpenAIException.class);
+        else assertion.isInstanceOf(com.openai.errors.OpenAIException.class);
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertThat(generations()).hasSize(1));
+        assertThat(generations().getFirst().getStatus().getStatusCode())
+                .isEqualTo(io.opentelemetry.api.trace.StatusCode.ERROR);
+        assertThat(attribute(generations().getFirst(), "langfuse.observation.output")).isNull();
+        assertThat(requests.get()).isEqualTo(1);
+        assertThat(registry.getCurrentObservation()).isNull();
+    }
+
+    @Test
+    void 结构化解析失败_保留成功模型调用与失败业务步骤_不重复请求() {
+        content = "invalid-json";
+        var helper = new AiObservations(objectMapper, true, "test", 20000);
+        registry.observationConfig().observationPredicate(helper).observationFilter(helper);
+        assertThatThrownBy(() -> gateway(helper).generateStructured(actor,
+                new ModelRequest("问题", null, null), Map.class)).isInstanceOf(RuntimeException.class);
+        assertThat(generations()).hasSize(1);
+        assertThat(generations().getFirst().getStatus().getStatusCode())
+                .isEqualTo(io.opentelemetry.api.trace.StatusCode.OK);
+        assertThat(exported).filteredOn(span -> "generate-structured".equals(span.getName()))
+                .singleElement().satisfies(span -> {
+                    assertThat(span.getStatus().getStatusCode()).isEqualTo(io.opentelemetry.api.trace.StatusCode.ERROR);
+                    assertThat(attribute(span, "langfuse.observation.output")).isNull();
+                });
+        assertThat(requests.get()).isEqualTo(1);
+        assertThat(registry.getCurrentObservation()).isNull();
+    }
+
+    @Test
+    void 流式调用取消_关闭模型与业务观测_不残留线程上下文() {
+        var helper = new AiObservations(objectMapper, true, "test", 20000);
+        registry.observationConfig().observationPredicate(helper).observationFilter(helper);
+        assertThat(gateway(helper).stream(actor, new ModelRequest("问题", null, null))
+                .take(1).collectList().block(Duration.ofSeconds(5))).containsExactly(content);
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> {
+            assertThat(generations()).hasSize(1);
+            assertThat(exported).filteredOn(span -> "generate-stream".equals(span.getName()))
+                    .singleElement().satisfies(span -> {
+                        assertThat(attribute(span, "langfuse.observation.output")).contains("回复");
+                        assertThat(attribute(span, "langfuse.observation.metadata.status")).isEqualTo("CANCEL");
+                    });
+        });
+        assertThat(requests.get()).isEqualTo(1);
+        assertThat(registry.getCurrentObservation()).isNull();
+    }
+
+    @Test
+    void 流式重复订阅_各自记录完整输出_不会拼接上次结果() {
+        var helper = new AiObservations(objectMapper, true, "test", 20000);
+        registry.observationConfig().observationPredicate(helper).observationFilter(helper);
+        var source = gateway(helper).stream(actor, new ModelRequest("问题", null, null));
+        assertThat(source.collectList().block(Duration.ofSeconds(5))).containsExactly(content);
+        assertThat(source.collectList().block(Duration.ofSeconds(5))).containsExactly(content);
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
+                assertThat(exported).filteredOn(span -> "generate-stream".equals(span.getName()))
+                        .hasSize(2).allSatisfy(span -> assertThat(attribute(span, "langfuse.observation.output"))
+                                .isEqualTo(objectMapper.writeValueAsString("回复 [邮箱已隐藏] [手机号已隐藏]"))));
+        assertThat(requests.get()).isEqualTo(2);
+    }
+
+    @Test
+    void 流式部分回复后失败_业务节点保留部分输出及错误() {
+        failAfterChunk = true;
+        var helper = new AiObservations(objectMapper, true, "test", 20000);
+        registry.observationConfig().observationPredicate(helper).observationFilter(helper);
+        assertThatThrownBy(() -> gateway(helper).stream(actor, new ModelRequest("问题", null, null))
+                .blockLast(Duration.ofSeconds(5))).isInstanceOf(RuntimeException.class);
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
+                assertThat(exported).filteredOn(span -> "generate-stream".equals(span.getName()))
+                        .singleElement().satisfies(span -> {
+                            assertThat(attribute(span, "langfuse.observation.output")).contains("回复", "[邮箱已隐藏]");
+                            assertThat(span.getStatus().getStatusCode())
+                                    .isEqualTo(io.opentelemetry.api.trace.StatusCode.ERROR);
+                        }));
+        assertThat(requests.get()).isEqualTo(1);
+    }
+
+    /**
+     * 使用生产网关和工厂，配置读取只提供测试用户的模拟凭据。
+     *
+     * @param helper 当前用例的内容处理规则
+     * @return 实际执行业务调用的模型网关
+     */
+    private ModelGatewayImpl gateway(AiObservations helper) {
+        var configurations = mock(UserLlmConfigService.class);
+        when(configurations.findConfig(actor)).thenReturn(Optional.of(
+                new ResolvedModelConfig(ModelCode.DEEPSEEK_FLASH, "sk-test_secret123")));
+        return new ModelGatewayImpl(mock(PromptLoader.class), configurations, factory, registry, helper);
+    }
+
+    /**
+     * 仅替换测试供应商地址，保留生产参数、传输和观测。
+     *
+     * @param client 工厂创建的本次模型客户端
+     * @return 指向本机服务的原客户端
+     */
+    private ChatModel redirect(ChatModel client) {
+        var model = (OpenAiChatModel) ReflectionTestUtils.getField(client, "chatModel");
+        var sync = (OpenAIClient) ReflectionTestUtils.getField(model, "openAiClient");
+        var async = (OpenAIClientAsync) ReflectionTestUtils.getField(model, "openAiClientAsync");
+        String address = "http://127.0.0.1:" + server.getAddress().getPort() + "/v1";
+        ReflectionTestUtils.setField(model, "openAiClient", sync.withOptions(builder -> builder.baseUrl(address)));
+        ReflectionTestUtils.setField(model, "openAiClientAsync", async.withOptions(builder -> builder.baseUrl(address)));
+        return client;
+    }
+
+    /**
+     * 生成包含末尾用量片段的供应商流式响应，无输入参数。
+     *
+     * @return 完整 SSE 测试响应
+     */
+    private String streamResponse() {
+        return "data: " + objectMapper.writeValueAsString(Map.of(
+                "id", "test", "object", "chat.completion.chunk", "created", 1, "model", "test-model",
+                "choices", List.of(Map.of("index", 0, "delta", Map.of("role", "assistant", "content", content)))))
+                + (failAfterChunk ? "\n\ndata: {\"error\":{\"message\":\"stream failed\",\"type\":\"server_error\"}}\n\n" : "")
+                + "\n\ndata: {\"id\":\"test\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"test-model\","
+                + "\"choices\":[],\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":5,\"total_tokens\":16}}"
+                + "\n\ndata: [DONE]\n\n";
+    }
+
+    /**
+     * 取得已导出的真实模型观测，无输入参数。
+     *
+     * @return 按结束顺序排列的模型调用
+     */
+    private List<SpanData> generations() {
+        return exported.stream().filter(span -> "generation".equals(attribute(span, "langfuse.observation.type"))).toList();
+    }
+
+    /**
+     * 读取已结束观测的字符串属性。
+     *
+     * @param span 已导出的不可变观测数据
+     * @param key 属性名称
+     * @return 属性值，合法缺失时为空
+     */
+    private String attribute(SpanData span, String key) {
+        return span.getAttributes().get(AttributeKey.stringKey(key));
+    }
+}

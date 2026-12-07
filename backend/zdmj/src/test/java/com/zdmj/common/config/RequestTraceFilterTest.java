@@ -1,5 +1,7 @@
 package com.zdmj.common.config;
 
+import com.zdmj.common.context.TraceIdAccessor;
+
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.RequestDispatcher;
 import java.util.concurrent.CyclicBarrier;
@@ -31,34 +33,34 @@ class RequestTraceFilterTest {
         MDC.put("otherKey", "preserved");
 
         filter.doFilter(first, firstResponse, (request, response) -> {
-            assertThat(MDC.get("traceId")).matches("[0-9a-f]{32}");
-            assertThat(firstResponse.getHeader("X-Trace-Id")).isEqualTo(MDC.get("traceId"));
+            assertThat(MDC.get(TraceIdAccessor.KEY)).matches("[0-9a-f]{32}");
+            assertThat(firstResponse.getHeader("X-Trace-Id")).isEqualTo(MDC.get(TraceIdAccessor.KEY));
         });
-        assertThat(MDC.get("traceId")).isNull();
+        assertThat(MDC.get(TraceIdAccessor.KEY)).isNull();
         assertThat(MDC.get("otherKey")).isEqualTo("preserved");
 
         var secondResponse = new MockHttpServletResponse();
         filter.doFilter(new MockHttpServletRequest("GET", "/second"), secondResponse,
-                (request, response) -> assertThat(MDC.get("traceId"))
+                (request, response) -> assertThat(MDC.get(TraceIdAccessor.KEY))
                         .isEqualTo(secondResponse.getHeader("X-Trace-Id")));
         assertThat(secondResponse.getHeader("X-Trace-Id"))
                 .matches("[0-9a-f]{32}").isNotEqualTo(firstResponse.getHeader("X-Trace-Id"));
-        assertThat(MDC.get("traceId")).isNull();
+        assertThat(MDC.get(TraceIdAccessor.KEY)).isNull();
     }
 
     @Test
     void 下游异常_原异常继续传播_恢复进入前的日志上下文() {
         var failure = new IllegalStateException("test-failure");
         var response = new MockHttpServletResponse();
-        MDC.put("traceId", "outer-trace");
+        MDC.put(TraceIdAccessor.KEY, "outer-trace");
 
         assertThatThrownBy(() -> filter.doFilter(new MockHttpServletRequest("GET", "/failed"), response,
                 (request, result) -> {
-                    assertThat(MDC.get("traceId")).isEqualTo(response.getHeader("X-Trace-Id"));
+                    assertThat(MDC.get(TraceIdAccessor.KEY)).isEqualTo(response.getHeader("X-Trace-Id"));
                     throw failure;
                 })).isSameAs(failure);
 
-        assertThat(MDC.get("traceId")).isEqualTo("outer-trace");
+        assertThat(MDC.get(TraceIdAccessor.KEY)).isEqualTo("outer-trace");
     }
 
     @Test
@@ -73,11 +75,11 @@ class RequestTraceFilterTest {
         response.reset();
 
         filter.doFilter(request, response, (req, res) -> {
-            assertThat(MDC.get("traceId")).isEqualTo(traceId);
+            assertThat(MDC.get(TraceIdAccessor.KEY)).isEqualTo(traceId);
             assertThat(response.getHeader("X-Trace-Id")).isEqualTo(traceId);
         });
 
-        assertThat(MDC.get("traceId")).isNull();
+        assertThat(MDC.get(TraceIdAccessor.KEY)).isNull();
     }
 
     @Test
@@ -88,16 +90,16 @@ class RequestTraceFilterTest {
         filter.doFilter(request, response, (req, res) -> request.startAsync(request, response));
         String traceId = response.getHeader("X-Trace-Id");
         assertThat(RequestTraceFilter.requireTraceId(request)).isEqualTo(traceId);
-        assertThat(MDC.get("traceId")).isNull();
+        assertThat(MDC.get(TraceIdAccessor.KEY)).isNull();
         request.setDispatcherType(DispatcherType.ASYNC);
 
         filter.doFilter(request, response, (req, res) -> {
-            assertThat(MDC.get("traceId")).isEqualTo(traceId);
+            assertThat(MDC.get(TraceIdAccessor.KEY)).isEqualTo(traceId);
             request.getAsyncContext().complete();
         });
 
         assertThat(response.getHeader("X-Trace-Id")).isEqualTo(traceId);
-        assertThat(MDC.get("traceId")).isNull();
+        assertThat(MDC.get(TraceIdAccessor.KEY)).isNull();
     }
 
     @Test
@@ -115,16 +117,16 @@ class RequestTraceFilterTest {
                         var response = new MockHttpServletResponse();
                         filter.doFilter(new MockHttpServletRequest("GET", "/concurrent/" + index), response,
                                 (request, result) -> {
-                                    String traceId = MDC.get("traceId");
+                                    String traceId = MDC.get(TraceIdAccessor.KEY);
                                     try {
                                         barrier.await(5, TimeUnit.SECONDS);
                                     } catch (Exception exception) {
                                         throw new IllegalStateException(exception);
                                     }
-                                    assertThat(MDC.get("traceId")).isEqualTo(traceId)
+                                    assertThat(MDC.get(TraceIdAccessor.KEY)).isEqualTo(traceId)
                                             .isEqualTo(response.getHeader("X-Trace-Id"));
                                 });
-                        assertThat(MDC.get("traceId")).isNull();
+                        assertThat(MDC.get(TraceIdAccessor.KEY)).isNull();
                         return response.getHeader("X-Trace-Id");
                     })).toList();
             assertThat(tasks.get(0).get(10, TimeUnit.SECONDS))

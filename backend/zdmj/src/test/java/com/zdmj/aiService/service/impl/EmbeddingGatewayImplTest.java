@@ -19,6 +19,7 @@ import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
 
+/** 验证嵌入入口的身份检查、文本校验和平台模型调用契约。 */
 @ExtendWith(MockitoExtension.class)
 class EmbeddingGatewayImplTest {
 
@@ -31,11 +32,8 @@ class EmbeddingGatewayImplTest {
 
         BusinessException missingActor = assertThrows(BusinessException.class,
                 () -> gateway.embed(null, List.of("hello")));
-        BusinessException missingUserId = assertThrows(BusinessException.class,
-                () -> gateway.embed(null, List.of("hello")));
 
         assertEquals(ErrorCode.USER_NOT_LOGIN.getCode(), missingActor.getCode());
-        assertEquals(ErrorCode.USER_NOT_LOGIN.getCode(), missingUserId.getCode());
         verify(embeddingModel, never()).embed(anyList());
     }
 

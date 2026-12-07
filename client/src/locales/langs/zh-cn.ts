@@ -384,7 +384,6 @@ const local: App.I18n.Schema = {
         save: '保存内容',
         cancel: '取消',
         confirmDelete: '确定要删除这条记录吗？',
-        requiredDesc: '带有 * 的为必填项',
         visibleInResume: '是否在简历中展示',
         visible: '展示',
         hidden: '隐藏',
@@ -539,6 +538,8 @@ const local: App.I18n.Schema = {
       }
     },
     userSettings: {
+      llmRequired: '请先配置大模型与 API Key，再使用此功能。',
+      backToFeature: '返回原页面',
       navTitle: '用户设置',
       title: '大模型配置',
       desc: '配置你自己的模型与 API Key。未配置时，画像、匹配、会话和简历识别无法调用模型。',

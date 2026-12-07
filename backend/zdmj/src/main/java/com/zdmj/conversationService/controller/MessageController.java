@@ -4,6 +4,9 @@ import io.swagger.v3.oas.annotations.Parameter;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.context.TraceIdAccessor;
 import com.zdmj.common.config.RequestTraceFilter;
+import io.micrometer.observation.Observation;
+import io.micrometer.observation.ObservationRegistry;
+import io.micrometer.observation.contextpropagation.ObservationThreadLocalAccessor;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.MediaType;
 import org.springframework.http.codec.ServerSentEvent;
@@ -31,7 +34,7 @@ import lombok.RequiredArgsConstructor;
 import reactor.core.publisher.Flux;
 
 /**
- * 消息控制器
+ * 提供会话消息查询与流式回复入口，负责参数校验和请求上下文传递。
  */
 @RequiredArgsConstructor
 @RestController
@@ -41,6 +44,7 @@ import reactor.core.publisher.Flux;
 public class MessageController {
 
     private final MessageService messageService;
+    private final ObservationRegistry observationRegistry;
 
     /**
      * 分页查询会话消息列表（须为当前用户所属会话）
@@ -49,6 +53,7 @@ public class MessageController {
      * @param conversationId 会话ID（必填）
      * @param page           页码，默认 1
      * @param limit          每页条数，默认 20，最大 100
+     * @return 当前用户所属会话的消息分页结果
      */
     @GetMapping
     public Result<PageDTO<MessageResponse>> getMessagesByConversationId(@Parameter(hidden = true) CurrentActor actor,
@@ -71,8 +76,16 @@ public class MessageController {
     @PostMapping(value = "/chat", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Flux<ServerSentEvent<String>> chatStream(@Parameter(hidden = true) CurrentActor actor,
             @Valid @RequestBody ChatStreamRequest request, HttpServletRequest httpRequest) {
-        String traceId = RequestTraceFilter.requireTraceId(httpRequest);
-        return messageService.createStream(actor, request)
-                .contextWrite(context -> context.put(TraceIdAccessor.KEY, traceId));
+        String requestId = RequestTraceFilter.requireTraceId(httpRequest);
+        Observation httpObservation = observationRegistry.getCurrentObservation();
+        Flux<ServerSentEvent<String>> result = messageService.createStream(actor, request)
+                .contextWrite(context -> context.put(TraceIdAccessor.KEY, requestId));
+
+        // 1.测试或显式关闭观测时，框架允许没有当前 HTTP 观测。
+        if (httpObservation == null) {
+            return result;
+        }
+        return result.contextWrite(context -> context.put(
+                ObservationThreadLocalAccessor.KEY, httpObservation));
     }
 }

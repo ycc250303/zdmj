@@ -21,6 +21,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+/** 验证完整鉴权链对缺失、无效登录态及存储故障返回约定的错误响应。 */
 @AutoConfigureMockMvc
 class SecurityProblemDetailsIT extends IntegrationTestBase {
 
@@ -92,20 +93,16 @@ class SecurityProblemDetailsIT extends IntegrationTestBase {
         User user = testUsers.createPair().userA();
         String token = testJwt.authorize(user);
         sessionStore.markUnavailable();
-        try {
-            mockMvc.perform(get(PROTECTED + user.getId()).header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
-                    .andExpect(status().isServiceUnavailable())
-                    .andExpect(content().contentTypeCompatibleWith(ProblemDetailSupport.PROBLEM_JSON))
-                    .andExpect(jsonPath("$.status").value(503))
-                    .andExpect(jsonPath("$.code").value(ErrorCode.AUTH_STORE_UNAVAILABLE.getCode()))
-                    .andExpect(jsonPath("$.title").value(ErrorCode.AUTH_STORE_UNAVAILABLE.getMessage()))
-                    .andExpect(jsonPath("$.detail").value(ErrorCode.AUTH_STORE_UNAVAILABLE.getMessage()))
-                    .andExpect(jsonPath("$.trace").doesNotExist())
-                    .andExpect(content().string(not(containsString(token))))
-                    .andExpect(content().string(not(containsString("DataAccess"))))
-                    .andExpect(content().string(not(containsString("toggle-store-down"))));
-        } finally {
-            sessionStore.markAvailable();
-        }
+        mockMvc.perform(get(PROTECTED + user.getId()).header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(content().contentTypeCompatibleWith(ProblemDetailSupport.PROBLEM_JSON))
+                .andExpect(jsonPath("$.status").value(503))
+                .andExpect(jsonPath("$.code").value(ErrorCode.AUTH_STORE_UNAVAILABLE.getCode()))
+                .andExpect(jsonPath("$.title").value(ErrorCode.AUTH_STORE_UNAVAILABLE.getMessage()))
+                .andExpect(jsonPath("$.detail").value(ErrorCode.AUTH_STORE_UNAVAILABLE.getMessage()))
+                .andExpect(jsonPath("$.trace").doesNotExist())
+                .andExpect(content().string(not(containsString(token))))
+                .andExpect(content().string(not(containsString("DataAccess"))))
+                .andExpect(content().string(not(containsString("toggle-store-down"))));
     }
 }

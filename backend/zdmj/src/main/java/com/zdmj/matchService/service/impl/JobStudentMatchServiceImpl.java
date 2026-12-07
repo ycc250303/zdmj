@@ -6,6 +6,7 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 import com.zdmj.aiService.api.ModelGateway;
+import com.zdmj.aiService.api.UserLlmConfigChecker;
 import com.zdmj.aiService.api.ModelRequest;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
@@ -79,6 +80,7 @@ public class JobStudentMatchServiceImpl implements JobStudentMatchService, JobMa
     private final JobRoleDetectionService roleDetectionService;
     private final StudentProfileReader studentCapabilityProfileService;
     private final ModelGateway modelGateway;
+    private final UserLlmConfigChecker configChecker;
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transactionTemplate;
     private final Clock clock;
@@ -192,6 +194,8 @@ public class JobStudentMatchServiceImpl implements JobStudentMatchService, JobMa
             throw new BusinessException(ErrorCode.MATCH_PRECONDITION_MISSING);
         }
 
+        // 2.前置资料齐全后检查模型配置，避免进入岗位识别与匹配生成。
+        configChecker.requireConfig(actor);
         StudentProfileSnapshot studentProfile = profileInput.profile();
 
         // 2. 按当前岗位描述识别方向，并解析权重。

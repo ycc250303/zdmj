@@ -12,6 +12,10 @@ import com.zdmj.aiService.api.ModelHistoryMessage;
 import com.zdmj.aiService.api.ModelMessageRole;
 import com.zdmj.aiService.api.ModelRequest;
 import com.zdmj.common.context.CurrentActor;
+import com.zdmj.common.context.AiObservations;
+import io.micrometer.observation.Observation;
+import io.micrometer.observation.ObservationHandler;
+import io.micrometer.observation.ObservationRegistry;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.knowledgeService.api.KnowledgeHit;
@@ -63,11 +67,13 @@ class KnowledgeRagServiceImplTest {
     private final KnowledgeDocumentMapper knowledgeDocumentMapper = Mockito.mock(KnowledgeDocumentMapper.class);
     private final KnowledgeVectorMapper knowledgeVectorMapper = Mockito.mock(KnowledgeVectorMapper.class);
     private final ModelGateway modelGateway = Mockito.mock(ModelGateway.class);
+    private final ObservationRegistry observationRegistry = ObservationRegistry.create();
+    private final AiObservations aiObservations = new AiObservations(new ObjectMapper(), false, "test", 20000);
 
     @Test
     void streamAnswer_withoutSubscription_shouldNotStartRetrievalOrModel() {
         var service = new KnowledgeRagServiceImpl(embeddingGateway, ragConfig,
-                knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway);
+                knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway, observationRegistry, aiObservations);
         service.streamAnswer(actor, 1L, answerRequest("问题", null), null, true);
         Mockito.verifyNoInteractions(embeddingGateway,
                 knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway);
@@ -75,6 +81,7 @@ class KnowledgeRagServiceImplTest {
 
     @Test
     void streamAnswer_cancelDuringRetrieval_shouldNotStartAnswer() throws Exception {
+        List<Observation.Context> stopped = recordObservations(aiObservations);
         ragConfig.getRewrite().setEnabled(false);
         var started = new CountDownLatch(1);
         var interrupted = new CountDownLatch(1);
@@ -92,13 +99,17 @@ class KnowledgeRagServiceImplTest {
             throw new IllegalStateException("检索未中断");
         });
         var service = new KnowledgeRagServiceImpl(embeddingGateway, ragConfig,
-                knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway);
+                knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway, observationRegistry, aiObservations);
         var subscription = service.streamAnswer(actor, 1L, answerRequest("问题", null), null, false)
                 .subscribe(ignored -> { }, ignored -> { });
         try {
             assertTrue(started.await(5, TimeUnit.SECONDS));
             subscription.dispose();
             assertTrue(interrupted.await(5, TimeUnit.SECONDS));
+            org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> {
+                assertThat(stopped).hasSize(1);
+                assertEquals("retrieve-knowledge", stopped.getFirst().getName());
+            });
             verify(modelGateway, never()).stream(any(), any());
             Mockito.verifyNoInteractions(knowledgeVectorMapper);
         } finally {
@@ -113,7 +124,7 @@ class KnowledgeRagServiceImplTest {
         ragConfig.getRewrite().setEnabled(false);
         when(embeddingGateway.embed(any(), any())).thenThrow(new RuntimeException("embed fail"));
         KnowledgeRagServiceImpl service = new KnowledgeRagServiceImpl(
-                embeddingGateway, ragConfig, knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway);
+                embeddingGateway, ragConfig, knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway, observationRegistry, aiObservations);
 
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> service.streamAnswer(actor, 13L, answerRequest("hello", null), null, false).collectList().block(Duration.ofSeconds(5)));
@@ -136,7 +147,7 @@ class KnowledgeRagServiceImplTest {
         when(modelGateway.stream(same(actor), eq(answerRequest("hello", "system"))))
                 .thenReturn(Flux.just("普通问答回复"));
         KnowledgeRagServiceImpl service = new KnowledgeRagServiceImpl(
-                embeddingGateway, ragConfig, knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway);
+                embeddingGateway, ragConfig, knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway, observationRegistry, aiObservations);
 
         List<String> chunks = service.streamAnswer(actor, 13L, answerRequest("hello", null), null, false).collectList().block();
 
@@ -161,7 +172,7 @@ class KnowledgeRagServiceImplTest {
                 .thenReturn(Flux.just("rag-answer"));
 
         KnowledgeRagServiceImpl service = new KnowledgeRagServiceImpl(
-                embeddingGateway, ragConfig, knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway);
+                embeddingGateway, ragConfig, knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway, observationRegistry, aiObservations);
 
         List<String> chunks = service.streamAnswer(actor, 14L, answerRequest("hello question", null), null, false).collectList().block();
 
@@ -189,7 +200,7 @@ class KnowledgeRagServiceImplTest {
                 .thenReturn(Flux.just("rewritten-rag-answer"));
 
         KnowledgeRagServiceImpl service = new KnowledgeRagServiceImpl(
-                embeddingGateway, ragConfig, knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway);
+                embeddingGateway, ragConfig, knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway, observationRegistry, aiObservations);
 
         List<String> chunks = service.streamAnswer(actor, 15L, answerRequest("raw question", null), null, false).collectList().block();
 
@@ -202,7 +213,7 @@ class KnowledgeRagServiceImplTest {
     @Test
     void streamAnswerEmptyDocumentSelection_shouldUseSystemPrompt() {
         KnowledgeRagServiceImpl service = new KnowledgeRagServiceImpl(
-                embeddingGateway, ragConfig, knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway);
+                embeddingGateway, ragConfig, knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway, observationRegistry, aiObservations);
         when(modelGateway.stream(same(actor), eq(answerRequest("hello", "system"))))
                 .thenReturn(Flux.just("no-rag"));
 
@@ -229,7 +240,7 @@ class KnowledgeRagServiceImplTest {
                 .thenReturn(Flux.just("system-rag"));
 
         KnowledgeRagServiceImpl service = new KnowledgeRagServiceImpl(
-                embeddingGateway, ragConfig, knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway);
+                embeddingGateway, ragConfig, knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway, observationRegistry, aiObservations);
 
         List<String> chunks = service.streamAnswer(actor, 17L, answerRequest("system only", null), List.of(), true).collectList().block();
 
@@ -242,7 +253,7 @@ class KnowledgeRagServiceImplTest {
     @Test
     void retrieveRankedActorMissing_shouldFailFast() {
         KnowledgeRagServiceImpl service = new KnowledgeRagServiceImpl(
-                embeddingGateway, ragConfig, knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway);
+                embeddingGateway, ragConfig, knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway, observationRegistry, aiObservations);
 
         assertThrows(NullPointerException.class,
                 () -> service.retrieveRanked(null, "hello", List.of(), true));
@@ -257,7 +268,7 @@ class KnowledgeRagServiceImplTest {
         ragConfig.getRewrite().setEnabled(true);
         when(modelGateway.generate(eq(new CurrentActor(405L)), any())).thenThrow(new RuntimeException("rewrite fail"));
         KnowledgeRagServiceImpl service = new KnowledgeRagServiceImpl(
-                embeddingGateway, ragConfig, knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway);
+                embeddingGateway, ragConfig, knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway, observationRegistry, aiObservations);
 
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> service.retrieveRanked(new CurrentActor(405L), "raw question", null, true));
@@ -274,7 +285,7 @@ class KnowledgeRagServiceImplTest {
         ragConfig.getRewrite().setEnabled(true);
         when(modelGateway.generate(eq(new CurrentActor(405L)), any())).thenReturn("  ");
         KnowledgeRagServiceImpl service = new KnowledgeRagServiceImpl(
-                embeddingGateway, ragConfig, knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway);
+                embeddingGateway, ragConfig, knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway, observationRegistry, aiObservations);
 
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> service.retrieveRanked(new CurrentActor(405L), "raw question", null, true));
@@ -289,7 +300,7 @@ class KnowledgeRagServiceImplTest {
     void retrieveRankedBothSourcesOff_shouldReturnEmptyHits() {
         ragConfig.getRewrite().setEnabled(true);
         KnowledgeRagServiceImpl service = new KnowledgeRagServiceImpl(
-                embeddingGateway, ragConfig, knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway);
+                embeddingGateway, ragConfig, knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway, observationRegistry, aiObservations);
         String longQuery = "this is a long enough query to trigger rewrite if search ran";
 
         KnowledgeRetrievalResponse out = service.retrieveRanked(new CurrentActor(405L), longQuery, List.of(), false);
@@ -316,7 +327,7 @@ class KnowledgeRagServiceImplTest {
                 .thenReturn(List.of(hit));
 
         KnowledgeRagServiceImpl service = new KnowledgeRagServiceImpl(
-                embeddingGateway, ragConfig, knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway);
+                embeddingGateway, ragConfig, knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway, observationRegistry, aiObservations);
 
         KnowledgeRetrievalResponse out = service.retrieveRanked(actor, "system only", List.of(), true);
 
@@ -348,7 +359,7 @@ class KnowledgeRagServiceImplTest {
                 .thenReturn(List.of(rewrittenHit));
 
         KnowledgeRagServiceImpl service = new KnowledgeRagServiceImpl(
-                embeddingGateway, ragConfig, knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway);
+                embeddingGateway, ragConfig, knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway, observationRegistry, aiObservations);
 
         KnowledgeRetrievalResponse out = service.retrieveRanked(actor, "raw question", List.of(), true);
 
@@ -377,7 +388,7 @@ class KnowledgeRagServiceImplTest {
                 .thenReturn(List.of(hit));
 
         KnowledgeRagServiceImpl service = new KnowledgeRagServiceImpl(
-                embeddingGateway, ragConfig, knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway);
+                embeddingGateway, ragConfig, knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway, observationRegistry, aiObservations);
 
         KnowledgeRetrievalResponse out = service.retrieveRanked(actor, "Java", List.of(), true);
 
@@ -407,7 +418,7 @@ class KnowledgeRagServiceImplTest {
                 .thenReturn(overflow);
 
         KnowledgeRagServiceImpl service = new KnowledgeRagServiceImpl(
-                embeddingGateway, ragConfig, knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway);
+                embeddingGateway, ragConfig, knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway, observationRegistry, aiObservations);
 
         KnowledgeRetrievalResponse out = service.retrieveRanked(actor, "hello question", List.of(), true);
 
@@ -469,7 +480,7 @@ class KnowledgeRagServiceImplTest {
                             Map.of("pendingKey", "敏感文件标识"), null)));
             when(modelGateway.stream(any(), any())).thenReturn(Flux.just("回复"));
             var service = new KnowledgeRagServiceImpl(embeddingGateway, ragConfig,
-                    knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway);
+                    knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway, observationRegistry, aiObservations);
             service.streamAnswer(actor, 1L, answerRequest(secret, null), null, false).collectList().block();
             for (boolean rewriteFailure : List.of(true, false)) {
                 ragConfig.getRewrite().setEnabled(rewriteFailure);
@@ -512,7 +523,7 @@ class KnowledgeRagServiceImplTest {
     @Test
     void 检索内部不变量错误直接传播() {
         var service = new KnowledgeRagServiceImpl(embeddingGateway, ragConfig,
-                knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway);
+                knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway, observationRegistry, aiObservations);
         var defect = new IllegalStateException("内部结果不满足约束");
         when(modelGateway.generate(any(), any())).thenThrow(defect);
         assertSame(defect, assertThrows(IllegalStateException.class,
@@ -535,7 +546,7 @@ class KnowledgeRagServiceImplTest {
                 .thenReturn(List.of(low, plain, preferred));
         when(knowledgeVectorMapper.searchBySimilarity(null, KnowledgeScopeEnum.LEARNING_PATH.getCode(), "[0.1,0.2]", 8)).thenReturn(List.of(duplicate));
         var service = new KnowledgeRagServiceImpl(embeddingGateway, ragConfig,
-                knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway);
+                knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway, observationRegistry, aiObservations);
 
         var hits = service.retrieveLearningPaths(actor, "学习需求");
 
@@ -558,7 +569,7 @@ class KnowledgeRagServiceImplTest {
         when(knowledgeVectorMapper.searchBySimilarity(null, KnowledgeScopeEnum.LEARNING_PATH.getCode(), "[0.1]", 8)).thenReturn(List.of(
                 new KnowledgeRetrivalDTO(99L, 99L, 0, "学习", 0.5, null, "learning_path")));
         var service = new KnowledgeRagServiceImpl(embeddingGateway, ragConfig,
-                knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway);
+                knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway, observationRegistry, aiObservations);
 
         assertEquals(first.stream().map(KnowledgeRetrivalDTO::id).toList(), service.retrieveLearningPaths(actor, "学习")
                 .stream().map(KnowledgeHit::id).toList());
@@ -578,7 +589,7 @@ class KnowledgeRagServiceImplTest {
                 """, KnowledgeReference.class);
         var invisible = new KnowledgeReference(88L, 0, 0.8, "他人标题", "他人片段", null, null);
         var service = new KnowledgeRagServiceImpl(embeddingGateway, ragConfig,
-                knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway);
+                knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway, observationRegistry, aiObservations);
         var placeholder = new KnowledgeReference(77L, 1, 0.7, "文档 #77", "旧片段", null, null);
         var results = service.resolveReportReferences(actor, List.of(old, invisible, placeholder, old));
 
@@ -617,6 +628,128 @@ class KnowledgeRagServiceImplTest {
                 () -> new KnowledgeReference(1L, -1, 0.8, null, null, null, null));
     }
 
+    @Test
+    void 排序检索记录父子关系用户和来源白名单() {
+        var captured = new AiObservations(new ObjectMapper(), true, "test", 20000);
+        List<Observation.Context> stopped = recordObservations(captured);
+        var service = new KnowledgeRagServiceImpl(embeddingGateway, ragConfig,
+                knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway, observationRegistry, captured);
+        ragConfig.getRewrite().setEnabled(false);
+        when(embeddingGateway.embed(any(), any())).thenAnswer(invocation -> {
+            Observation.start("embedding-test", observationRegistry).stop();
+            return List.of(new float[] {0.1f});
+        });
+        when(knowledgeVectorMapper.searchBySimilarity(any(), any(), any(), anyInt()))
+                .thenReturn(List.of(new KnowledgeRetrivalDTO(1L, 9L, 0, "学习资料", 0.9,
+                        Map.of("pendingKey", "禁止采集的元数据"), "learning_path")));
+        Observation parent = Observation.createNotStarted("answer-test", observationRegistry)
+                .highCardinalityKeyValue("langfuse.session.id", "conversation:12").start();
+        try (Observation.Scope ignored = parent.openScope()) {
+            service.retrieveRanked(actor, "test@example.com 的问题", null, false);
+            assertSame(parent, observationRegistry.getCurrentObservation());
+        } finally {
+            parent.stop();
+        }
+
+        Observation.Context retrieval = stopped.stream()
+                .filter(context -> "retrieve-knowledge".equals(context.getName())).findFirst().orElseThrow();
+        assertSame(parent, retrieval.getParentObservation());
+        assertEquals("retriever", retrieval.getHighCardinalityKeyValue("langfuse.observation.type").getValue());
+        assertEquals("1", retrieval.getHighCardinalityKeyValue("langfuse.user.id").getValue());
+        assertEquals("conversation:12", retrieval.getHighCardinalityKeyValue("langfuse.session.id").getValue());
+        assertEquals("1", retrieval.getHighCardinalityKeyValue("langfuse.observation.metadata.hitCount").getValue());
+        assertThat(retrieval.getHighCardinalityKeyValue("langfuse.observation.input").getValue())
+                .contains("[邮箱已隐藏]").doesNotContain("test@example.com");
+        String output = retrieval.getHighCardinalityKeyValue("langfuse.observation.output").getValue();
+        assertThat(output).contains("documentId", "chunkIndex", "score", "学习资料")
+                .doesNotContain("pendingKey", "禁止采集的元数据", "downloadPath");
+        Observation.Context embedding = stopped.stream()
+                .filter(context -> "embedding-test".equals(context.getName())).findFirst().orElseThrow();
+        assertSame(retrieval, embedding.getParentObservation().getContextView());
+        assertThat(observationRegistry.getCurrentObservation()).isNull();
+    }
+
+    @Test
+    void 流式问答经过检索观测且回答在检索结束后启动() {
+        List<Observation.Context> stopped = recordObservations(aiObservations);
+        ragConfig.getRewrite().setEnabled(false);
+        when(embeddingGateway.embed(any(), any())).thenAnswer(invocation -> {
+            assertEquals("retrieve-knowledge", observationRegistry.getCurrentObservation().getContext().getName());
+            return List.of(new float[] {0.1f});
+        });
+        when(knowledgeVectorMapper.searchBySimilarity(any(), any(), any(), anyInt())).thenReturn(List.of());
+        when(modelGateway.stream(any(), any())).thenAnswer(invocation -> {
+            assertThat(observationRegistry.getCurrentObservation()).isNull();
+            assertEquals(1, stopped.size());
+            return Flux.just("回复");
+        });
+        var service = new KnowledgeRagServiceImpl(embeddingGateway, ragConfig,
+                knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway, observationRegistry, aiObservations);
+
+        assertEquals(List.of("回复"), service.streamAnswer(actor, 12L, answerRequest("问题", null), null, false)
+                .collectList().block(Duration.ofSeconds(5)));
+        assertEquals("retrieve-knowledge", stopped.getFirst().getName());
+        assertThat(stopped.getFirst().getHighCardinalityKeyValue("langfuse.observation.input")).isNull();
+        assertThat(stopped.getFirst().getHighCardinalityKeyValue("langfuse.observation.output")).isNull();
+    }
+
+    @Test
+    void 报告检索记录空命中并在失败时关闭观测() {
+        List<Observation.Context> stopped = recordObservations(aiObservations);
+        var service = new KnowledgeRagServiceImpl(embeddingGateway, ragConfig,
+                knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway, observationRegistry, aiObservations);
+        when(embeddingGateway.embed(any(), any())).thenReturn(List.of(new float[] {0.1f}));
+        when(knowledgeVectorMapper.searchBySimilarity(any(), any(), any(), anyInt())).thenReturn(List.of());
+
+        assertThat(service.retrieveLearningPaths(actor, "学习需求")).isEmpty();
+        assertEquals("retrieve-report-knowledge", stopped.getFirst().getName());
+        assertEquals("retriever", stopped.getFirst().getHighCardinalityKeyValue("langfuse.observation.type").getValue());
+        assertEquals("0", stopped.getFirst().getHighCardinalityKeyValue("langfuse.observation.metadata.hitCount").getValue());
+
+        var cause = new IllegalStateException("嵌入故障");
+        when(embeddingGateway.embed(any(), any())).thenThrow(cause);
+        assertSame(cause, assertThrows(IllegalStateException.class,
+                () -> service.retrieveLearningPaths(actor, "学习需求")));
+        assertEquals(2, stopped.size());
+        assertSame(cause, stopped.getLast().getError());
+        assertThat(observationRegistry.getCurrentObservation()).isNull();
+    }
+
+    @Test
+    void 检索观测保留合法的空正文() {
+        var captured = new AiObservations(new ObjectMapper(), true, "test", 20000);
+        List<Observation.Context> stopped = recordObservations(captured);
+        ragConfig.getRewrite().setEnabled(false);
+        when(embeddingGateway.embed(any(), any())).thenReturn(List.of(new float[] {0.1f}));
+        when(knowledgeVectorMapper.searchBySimilarity(any(), any(), any(), anyInt()))
+                .thenReturn(List.of(hit(9L, 0, null)));
+        var service = new KnowledgeRagServiceImpl(embeddingGateway, ragConfig,
+                knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway, observationRegistry, captured);
+
+        assertThat(service.retrieveRanked(actor, "问题", null, false).hits()).hasSize(1);
+        assertThat(stopped.getFirst().getHighCardinalityKeyValue("langfuse.observation.output").getValue())
+                .contains("\"content\":null");
+    }
+
+    /**
+     * 注册内存观测处理器，验证真实观测生命周期且不发送外部请求。
+     *
+     * @param observations 当前测试使用的内容映射组件
+     * @return 按结束顺序保存的观测上下文
+     */
+    @SuppressWarnings("unchecked")
+    private List<Observation.Context> recordObservations(AiObservations observations) {
+        List<Observation.Context> stopped = new CopyOnWriteArrayList<>();
+        ObservationHandler<Observation.Context> handler = Mockito.mock(ObservationHandler.class);
+        when(handler.supportsContext(any())).thenReturn(true);
+        Mockito.doAnswer(invocation -> {
+            stopped.add(invocation.getArgument(0));
+            return null;
+        }).when(handler).onStop(any());
+        observationRegistry.observationConfig().observationFilter(observations).observationHandler(handler);
+        return stopped;
+    }
+
     private String captureContext(int budget, List<KnowledgeRetrivalDTO> hits) {
         ragConfig.getRewrite().setEnabled(false);
         ragConfig.getSearch().setContextBudget(budget);
@@ -628,7 +761,7 @@ class KnowledgeRagServiceImplTest {
             return Flux.just("回复");
         });
         new KnowledgeRagServiceImpl(embeddingGateway, ragConfig,
-                knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway)
+                knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway, observationRegistry, aiObservations)
                 .streamAnswer(actor, 1L, answerRequest("问题", null), null, false).collectList().block();
         ModelRequest request = captured.get();
         String context = request.promptVars() == null ? "" : (String) request.promptVars().get("context");

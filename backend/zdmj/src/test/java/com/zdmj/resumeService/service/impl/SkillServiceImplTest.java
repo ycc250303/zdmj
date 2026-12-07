@@ -20,6 +20,7 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
+/** 验证技能栏目整体保存的字段处理、长度边界、归属和写入数量约束。 */
 @ExtendWith(MockitoExtension.class)
 class SkillServiceImplTest {
     private final CurrentActor actor = new CurrentActor(1L);
@@ -41,12 +42,12 @@ class SkillServiceImplTest {
     @Test
     void skills_新增_填写归属与业务字段() {
         doAnswer(call -> { Skill item = call.getArgument(0); item.setId(10L); return 1; }).when(skillMapper).insert(any(Skill.class));
-        Long id = null;
-        service.replaceAll(actor, List.of(new SkillRequest(id, "  Java  ", "  ")));
+        String name = "a".repeat(255);
+        service.replaceAll(actor, List.of(new SkillRequest(null, name, "  ")));
         var capture = ArgumentCaptor.forClass(Skill.class);
         verify(skillMapper).insert(capture.capture());
         assertThat(capture.getValue().getUserId()).isEqualTo(1L);
-        assertThat(capture.getValue().getName()).isEqualTo("Java");
+        assertThat(capture.getValue().getName()).isEqualTo(name);
         assertThat(capture.getValue().getDescription()).isNull();
     }
 
@@ -137,8 +138,9 @@ class SkillServiceImplTest {
 
 
     @Test
-    void 技能_空白名称和超长说明_校验拒绝() {
-        for (SkillRequest request : List.of(new SkillRequest(null, " ", null), new SkillRequest(null, "Java", "说".repeat(501)))) {
+    void 技能_空白名称及名称和说明超限_校验拒绝() {
+        for (SkillRequest request : List.of(new SkillRequest(null, " ", null),
+                new SkillRequest(null, "a".repeat(256), null), new SkillRequest(null, "Java", "说".repeat(501)))) {
             assertThatThrownBy(() -> service.replaceAll(actor, List.of(request)))
                     .isInstanceOfSatisfying(BusinessException.class, ex -> assertThat(ex.getCode()).isEqualTo(1001));
         }
