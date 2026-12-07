@@ -275,10 +275,11 @@ class UserLlmConfigServiceImplTest {
         return request;
     }
 
+    /** 验证配置查询入口在读取配置前拒绝缺失身份。 */
     @Test
-    void find_whenActorMissing_shouldRejectWithoutReadingStorage() {
+    void getMyConfig_whenActorMissing_shouldRejectWithoutReadingStorage() {
         assertEquals(ErrorCode.USER_NOT_LOGIN,
-                assertThrows(BusinessException.class, () -> service.findConfig(null)).getErrorCode());
+                assertThrows(BusinessException.class, () -> service.getMyConfig(null)).getErrorCode());
 
         verifyNoInteractions(mapper, cipher);
     }

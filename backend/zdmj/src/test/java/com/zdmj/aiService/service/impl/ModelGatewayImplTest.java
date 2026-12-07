@@ -41,7 +41,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
- * 用户未保存模型配置时，对话与结构化调用立即返回 2010，不构建供应商客户端。
+ * 验证模型网关与 Agent 的配置读取、历史传递及缺失配置时的立即失败行为。
  */
 @ExtendWith(MockitoExtension.class)
 class ModelGatewayImplTest {
@@ -52,6 +52,92 @@ class ModelGatewayImplTest {
     private UserLlmConfigService configurationReader;
     @Mock
     private ModelClientFactory clients;
+
+    /** 验证创建 Agent 时立即拒绝缺失身份，不访问模型执行依赖。 */
+    @Test
+    void 创建Agent_身份缺失_立即抛出未登录异常() {
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> gateway().createAgent(null));
+
+        assertEquals(ErrorCode.USER_NOT_LOGIN, exception.getErrorCode());
+        verifyNoInteractions(configurationReader, clients, promptLoader);
+    }
+
+    /** 验证兼容流式入口通过 Agent 创建过程拒绝缺失身份。 */
+    @Test
+    void 流式入口_身份缺失_创建Agent时立即失败() {
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> gateway().stream(null, new ModelRequest("问题", null, null)));
+
+        assertEquals(ErrorCode.USER_NOT_LOGIN, exception.getErrorCode());
+        verifyNoInteractions(configurationReader, clients, promptLoader);
+    }
+
+    /** 验证独立同步入口保留身份检查，缺失身份时不执行模型请求。 */
+    @Test
+    void 同步入口_身份缺失_立即抛出未登录异常() {
+        ModelGatewayImpl gateway = gateway();
+        ModelRequest request = new ModelRequest("问题", null, null);
+
+        assertEquals(ErrorCode.USER_NOT_LOGIN, assertThrows(BusinessException.class,
+                () -> gateway.generate(null, request)).getErrorCode());
+        assertEquals(ErrorCode.USER_NOT_LOGIN, assertThrows(BusinessException.class,
+                () -> gateway.generateStructured(null, request, String.class)).getErrorCode());
+        verifyNoInteractions(configurationReader, clients, promptLoader);
+    }
+
+    /** 验证 Agent 创建不访问配置，连续执行读取当前配置并保留各自的历史。 */
+    @Test
+    void Agent入口_连续执行_使用当前配置并传递历史() {
+        CurrentActor actor = new CurrentActor(1L);
+        var agent = gateway().createAgent(actor);
+        verifyNoInteractions(configurationReader, clients, promptLoader);
+
+        var first = new ResolvedModelConfig(ModelCode.DEEPSEEK_FLASH, "first-key");
+        var updated = new ResolvedModelConfig(ModelCode.QWEN_PLUS, "updated-key");
+        when(configurationReader.findConfig(actor))
+                .thenReturn(Optional.of(first), Optional.of(updated));
+        var model = Mockito.mock(ChatModel.class);
+        when(model.getOptions()).thenReturn(ChatOptions.builder().build());
+        var response = new ChatResponse(List.of(new Generation(new AssistantMessage("reply"))));
+        when(model.stream(any(Prompt.class))).thenReturn(Flux.just(response));
+        when(clients.buildUserModel(any(), any())).thenReturn(model);
+
+        var firstRequest = new ModelRequest("继续回答", null, null,
+                List.of(new ModelHistoryMessage(ModelMessageRole.USER, "历史问题"),
+                        new ModelHistoryMessage(ModelMessageRole.ASSISTANT, "部分回复")),
+                "历史回复生成失败");
+        assertEquals(List.of("reply"), agent.stream(firstRequest)
+                .collectList().block(Duration.ofSeconds(5)));
+        assertEquals(List.of("reply"), agent.stream(new ModelRequest("新的问题", null, null))
+                .collectList().block(Duration.ofSeconds(5)));
+
+        var prompts = ArgumentCaptor.forClass(Prompt.class);
+        verify(model, Mockito.times(2)).stream(prompts.capture());
+        Prompt firstPrompt = prompts.getAllValues().getFirst();
+        assertEquals(List.of("历史问题", "部分回复", "继续回答"), firstPrompt.getInstructions().stream()
+                .filter(message -> message.getMessageType() != MessageType.SYSTEM)
+                .map(Message::getText).toList());
+        Assertions.assertTrue(firstPrompt.getSystemMessage().getText().contains("历史回复生成失败"));
+        assertEquals(List.of("新的问题"), prompts.getAllValues().getLast().getInstructions().stream()
+                .map(Message::getText).toList());
+        verify(clients).buildUserModel(first.model(), first.apiKey());
+        verify(clients).buildUserModel(updated.model(), updated.apiKey());
+    }
+
+    /** 验证缺失配置时 Agent 执行立即失败，不创建供应商客户端。 */
+    @Test
+    void Agent入口_未配置模型_立即失败且不创建客户端() {
+        CurrentActor actor = new CurrentActor(1L);
+        var agent = gateway().createAgent(actor);
+        when(configurationReader.findConfig(actor)).thenReturn(Optional.empty());
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> agent.stream(new ModelRequest("问题", null, null)));
+
+        assertEquals(ErrorCode.USER_LLM_NOT_CONFIGURED, exception.getErrorCode());
+        verify(clients, never()).buildUserModel(any(), any());
+    }
 
     @Test
     void generate_whenUserNotConfigured_shouldThrowAndNotBuildClient() {

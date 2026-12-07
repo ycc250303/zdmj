@@ -61,6 +61,7 @@ public class UserLlmConfigServiceImpl implements UserLlmConfigService, UserLlmCo
      */
     @Override
     public void requireConfig(CurrentActor actor) {
+        requireUserId(actor);
         findConfig(actor).orElseThrow(() -> new BusinessException(ErrorCode.USER_LLM_NOT_CONFIGURED));
     }
 
@@ -72,6 +73,7 @@ public class UserLlmConfigServiceImpl implements UserLlmConfigService, UserLlmCo
      */
     @Override
     public UserLlmConfigResponse getMyConfig(CurrentActor actor) {
+        requireUserId(actor);
         // 1.按固定目录顺序生成选项，仅将密钥掩码用于配置展示。
         var models = Arrays.asList(ModelCode.values());
         return findConfig(actor)
@@ -91,14 +93,14 @@ public class UserLlmConfigServiceImpl implements UserLlmConfigService, UserLlmCo
     /**
      * 读取当前用户的配置，解析模型目录并解密本次调用所需的密钥。
      *
-     * @param actor 当前操作者，读取范围限定为其本人
+     * @param actor 已由调用入口检查的当前操作者，读取范围限定为其本人
      * @return 已解析的配置；仅配置记录不存在时返回空结果
-     * @throws BusinessException 身份缺失、模型非法、解密失败或解密结果为空白时抛出
+     * @throws BusinessException 模型非法、解密失败或解密结果为空白时抛出
      */
     @Override
     public Optional<ResolvedModelConfig> findConfig(CurrentActor actor) {
         // 1.限定当前用户的读取范围，只有记录不存在时返回空结果。
-        UserLlmConfig config = userLlmConfigMapper.selectById(requireUserId(actor));
+        UserLlmConfig config = userLlmConfigMapper.selectById(actor.userId());
         if (config == null) {
             return Optional.empty();
         }
