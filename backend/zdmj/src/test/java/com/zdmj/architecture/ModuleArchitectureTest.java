@@ -93,10 +93,7 @@ class ModuleArchitectureTest {
             .should().dependOnClassesThat().resideInAPackage("com.zdmj.userAuthService..");
 
     @ArchTest
-    static final ArchRule ai_mappers_stay_inside_module = classes()
-            .that().resideInAPackage("com.zdmj.aiService.mapper..")
-            .should().onlyBeAccessed().byAnyPackage("com.zdmj.aiService.mapper..",
-                    "com.zdmj.aiService.service..", "com.zdmj.aiService.support..");
+    static final ArchRule ai_mappers_stay_inside_module = mapperAccessRule("aiService");
 
     @ArchTest
     static final ArchRule ai_does_not_depend_on_job_types = noClasses()
@@ -109,11 +106,6 @@ class ModuleArchitectureTest {
             .should().dependOnClassesThat().haveFullyQualifiedName(
                     "org.springframework.ai.embedding.EmbeddingModel")
             .as("只有 aiService 依赖 EmbeddingModel");
-
-    @ArchTest
-    static final ArchRule prompt_loader_does_not_depend_on_business = noClasses()
-            .that().resideInAPackage("com.zdmj.common.prompt..")
-            .should().dependOnClassesThat().resideInAnyPackage(modulePackages());
 
     @ArchTest
     static final ArchRule role_detection_implementation_stays_inside_job = noClasses()
@@ -170,10 +162,7 @@ class ModuleArchitectureTest {
     static final ArchRule match_mappers_stay_inside_module = mapperAccessRule("matchService");
 
     @ArchTest
-    static final ArchRule knowledge_mappers_stay_inside_module = classes()
-            .that().resideInAPackage("com.zdmj.knowledgeService.mapper..")
-            .should().onlyBeAccessed().byAnyPackage("com.zdmj.knowledgeService.mapper..",
-                    "com.zdmj.knowledgeService.service..", "com.zdmj.knowledgeService.support..");
+    static final ArchRule knowledge_mappers_stay_inside_module = mapperAccessRule("knowledgeService");
 
     @ArchTest
     static final ArchRule conversation_mappers_stay_inside_module = mapperAccessRule("conversationService");

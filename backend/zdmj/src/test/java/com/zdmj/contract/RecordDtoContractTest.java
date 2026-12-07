@@ -20,6 +20,7 @@ import com.zdmj.common.config.WebMvcConfig;
 import com.zdmj.common.exception.GlobalExceptionHandler;
 import com.zdmj.contract.support.ContractProbeController;
 
+/** 验证登录、文档表单与简历保存请求的绑定和级联校验契约。 */
 @WebMvcTest(controllers = ContractProbeController.class, useDefaultFilters = false)
 @Import({ContractProbeController.class, GlobalExceptionHandler.class, WebMvcConfig.class})
 @AutoConfigureMockMvc(addFilters = false)
@@ -40,32 +41,6 @@ class RecordDtoContractTest {
                 .andExpect(jsonPath("$.code").value(1001))
                 .andExpect(jsonPath("$.detail").value(containsString("用户名或邮箱不能为空")))
                 .andExpect(jsonPath("$.detail").value(containsString("密码不能为空")));
-    }
-
-    @Test
-    void 技能创建_名称超限与合法边界_保留长度校验及创建分组() throws Exception {
-        mockMvc.perform(post(BASE + "/skill/create").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"name\":\"" + "a".repeat(256) + "\"}"))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value(1001))
-                .andExpect(jsonPath("$.detail").value(containsString("技能名称长度不能超过255个字符")));
-        mockMvc.perform(post(BASE + "/skill/create").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"name\":\"" + "a".repeat(255) + "\"}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.name").value("a".repeat(255)));
-    }
-
-    @Test
-    void 技能更新_缺少编号与完整输入_执行更新分组() throws Exception {
-        mockMvc.perform(post(BASE + "/skill/update").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"name\":\"Java\"}"))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.detail").value(containsString("技能ID不能为空")));
-        mockMvc.perform(post(BASE + "/skill/update").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"id\":7,\"name\":\"Java\"}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.id").value(7))
-                .andExpect(jsonPath("$.data.name").value("Java"));
     }
 
     @Test

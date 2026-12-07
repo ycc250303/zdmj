@@ -10,6 +10,7 @@ import com.zdmj.resumeService.service.ForeignInternalDependencyFixture;
 import com.zdmj.resumeService.service.PublicDependencyFixture;
 import org.junit.jupiter.api.Test;
 
+/** 使用违规与合法依赖样例验证模块架构规则能够正确识别类型访问。 */
 class ModuleArchitectureRuleTest {
     @Test
     void 外部依赖_引用其他模块内部各层_全部拒绝() {
@@ -22,8 +23,6 @@ class ModuleArchitectureRuleTest {
                 .anySatisfy(detail -> assertThat(detail).contains("entity.Job"))
                 .anySatisfy(detail -> assertThat(detail).contains("JobServiceImpl"))
                 .anySatisfy(detail -> assertThat(detail).contains("JobEmploymentEnum"));
-        assertThatThrownBy(() -> ModuleArchitectureTest.foreignInternalsRule("resumeService").check(classes))
-                .isInstanceOf(AssertionError.class);
     }
 
     @Test

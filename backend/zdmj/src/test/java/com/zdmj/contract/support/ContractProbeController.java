@@ -5,12 +5,10 @@ import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.common.model.CreateGroup;
 import com.zdmj.common.model.PageDTO;
 import com.zdmj.common.model.Result;
-import com.zdmj.common.model.UpdateGroup;
 import com.zdmj.conversationService.dto.ConversationResponse;
 import com.zdmj.knowledgeService.dto.KnowledgeDocumentRequest;
 import com.zdmj.resumeService.dto.EducationResponse;
 import com.zdmj.resumeService.dto.ResumeContentSaveRequest;
-import com.zdmj.resumeService.dto.SkillRequest;
 import com.zdmj.resumeService.enums.EducationDegreeEnum;
 import com.zdmj.userAuthService.dto.UserLoginRequest;
 import jakarta.validation.Valid;
@@ -78,20 +76,6 @@ public class ContractProbeController {
     @PostMapping("/record/login")
     Result<String> recordLogin(@Valid @RequestBody UserLoginRequest request) {
         return Result.success("操作成功", request.usernameOrEmail());
-    }
-
-    @PostMapping("/record/skill/create")
-    Result<SkillRequest> recordCreateSkill(
-            @Validated(CreateGroup.class)
-            @RequestBody SkillRequest request) {
-        return Result.success(request);
-    }
-
-    @PostMapping("/record/skill/update")
-    Result<SkillRequest> recordUpdateSkill(
-            @Validated(UpdateGroup.class)
-            @RequestBody SkillRequest request) {
-        return Result.success(request);
     }
 
     @PostMapping(value = "/record/document", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)

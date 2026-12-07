@@ -29,6 +29,8 @@ import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.Mockito;
@@ -54,6 +56,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
+/** 验证注册、登录、密码重置及本人资料更新的业务规则和写入范围。 */
 @ExtendWith(MockitoExtension.class)
 class UserServiceImplTest {
 
@@ -194,29 +197,13 @@ class UserServiceImplTest {
         verify(jwtSessionStore, never()).replace(anyLong(), anyString());
     }
 
-    @Test
-    void login_whenSuccess_shouldReplaceSessionAndReturnToken() {
-        UserLoginRequest dto = new UserLoginRequest("alice", "right-password");
+    @ParameterizedTest
+    @CsvSource({"alice,1", "alice@test.com,2"})
+    void login_withUsernameOrEmail_shouldReplaceSessionAndReturnToken(String identifier, long userId) {
+        UserLoginRequest dto = new UserLoginRequest(identifier, "right-password");
 
         User user = new User();
-        user.setId(1L);
-        user.setUsername("alice");
-        user.setPassword(PASSWORD_ENCODER.encode("right-password"));
-        doReturn(user).when(userMapper).selectOne(any(LambdaQueryWrapper.class));
-
-        UserLoginResponse response = userService.login(dto);
-
-        assertEquals("alice", response.user().username());
-        assertEquals(3, response.token().split("\\.").length);
-        verify(jwtSessionStore).replace(eq(1L), eq(response.token()));
-    }
-
-    @Test
-    void login_whenEmail_shouldReturnQueriedUser() {
-        UserLoginRequest dto = new UserLoginRequest("alice@test.com", "right-password");
-
-        User user = new User();
-        user.setId(2L);
+        user.setId(userId);
         user.setUsername("alice");
         user.setEmail("alice@test.com");
         user.setPassword(PASSWORD_ENCODER.encode("right-password"));
@@ -224,9 +211,11 @@ class UserServiceImplTest {
 
         UserLoginResponse response = userService.login(dto);
 
+        assertEquals("alice", response.user().username());
         assertEquals("alice@test.com", response.user().email());
+        assertEquals(3, response.token().split("\\.").length);
         verify(userMapper).selectOne(any(LambdaQueryWrapper.class));
-        verify(jwtSessionStore).replace(eq(2L), eq(response.token()));
+        verify(jwtSessionStore).replace(eq(userId), eq(response.token()));
     }
 
     @Test
