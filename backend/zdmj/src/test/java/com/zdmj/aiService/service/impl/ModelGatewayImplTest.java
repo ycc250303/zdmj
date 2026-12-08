@@ -57,7 +57,7 @@ class ModelGatewayImplTest {
     @Test
     void 创建Agent_身份缺失_立即抛出未登录异常() {
         BusinessException exception = assertThrows(BusinessException.class,
-                () -> gateway().createAgent(null));
+                () -> gateway().generate(null, new ModelRequest("问题", null, null)));
 
         assertEquals(ErrorCode.USER_NOT_LOGIN, exception.getErrorCode());
         verifyNoInteractions(configurationReader, clients, promptLoader);
@@ -65,7 +65,7 @@ class ModelGatewayImplTest {
 
     /** 验证兼容流式入口通过 Agent 创建过程拒绝缺失身份。 */
     @Test
-    void 流式入口_身份缺失_创建Agent时立即失败() {
+    void 流式入口_身份缺失_立即失败() {
         BusinessException exception = assertThrows(BusinessException.class,
                 () -> gateway().stream(null, new ModelRequest("问题", null, null)));
 
@@ -90,7 +90,6 @@ class ModelGatewayImplTest {
     @Test
     void Agent入口_连续执行_使用当前配置并传递历史() {
         CurrentActor actor = new CurrentActor(1L);
-        var agent = gateway().createAgent(actor);
         verifyNoInteractions(configurationReader, clients, promptLoader);
 
         var first = new ResolvedModelConfig(ModelCode.DEEPSEEK_FLASH, "first-key");
@@ -107,9 +106,9 @@ class ModelGatewayImplTest {
                 List.of(new ModelHistoryMessage(ModelMessageRole.USER, "历史问题"),
                         new ModelHistoryMessage(ModelMessageRole.ASSISTANT, "部分回复")),
                 "历史回复生成失败");
-        assertEquals(List.of("reply"), agent.stream(firstRequest)
+        assertEquals(List.of("reply"), gateway().stream(actor, firstRequest)
                 .collectList().block(Duration.ofSeconds(5)));
-        assertEquals(List.of("reply"), agent.stream(new ModelRequest("新的问题", null, null))
+        assertEquals(List.of("reply"), gateway().stream(actor, new ModelRequest("新的问题", null, null))
                 .collectList().block(Duration.ofSeconds(5)));
 
         var prompts = ArgumentCaptor.forClass(Prompt.class);
@@ -129,11 +128,10 @@ class ModelGatewayImplTest {
     @Test
     void Agent入口_未配置模型_立即失败且不创建客户端() {
         CurrentActor actor = new CurrentActor(1L);
-        var agent = gateway().createAgent(actor);
         when(configurationReader.findConfig(actor)).thenReturn(Optional.empty());
 
         BusinessException exception = assertThrows(BusinessException.class,
-                () -> agent.stream(new ModelRequest("问题", null, null)));
+                () -> gateway().stream(actor, new ModelRequest("问题", null, null)));
 
         assertEquals(ErrorCode.USER_LLM_NOT_CONFIGURED, exception.getErrorCode());
         verify(clients, never()).buildUserModel(any(), any());

@@ -21,9 +21,7 @@ import com.zdmj.aiService.api.ModelGateway;
 import com.zdmj.aiService.api.ModelRequest;
 import com.zdmj.aiService.support.ModelClientFactory;
 import com.zdmj.aiService.dto.ResolvedModelConfig;
-import com.zdmj.aiService.service.AgentExecutor;
 import com.zdmj.aiService.service.UserLlmConfigService;
-import com.zdmj.aiService.api.Agent;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
@@ -31,7 +29,9 @@ import com.zdmj.common.prompt.PromptLoader;
 import com.zdmj.common.context.AiObservations;
 import io.micrometer.observation.Observation;
 import io.micrometer.observation.ObservationRegistry;
+import io.micrometer.observation.contextpropagation.ObservationThreadLocalAccessor;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.SignalType;
 
 /**
  * 按次读取用户模型配置，完成提示词渲染、结构化输出和流式调用。
@@ -72,23 +72,6 @@ public class ModelGatewayImpl implements ModelGateway {
         this.clients = clients;
         this.observationRegistry = observationRegistry;
         this.aiObservations = aiObservations;
-    }
-
-    /**
-     * 创建绑定当前操作者的 Agent，复用统一模型请求装配。
-     *
-     * @param actor 服务端显式传入的当前操作者
-     * @return 承担当前操作者流式对话执行的 Agent
-     * @throws BusinessException 身份缺失时抛出用户未登录异常
-     */
-    @Override
-    public Agent createAgent(CurrentActor actor) {
-        requireActor(actor);
-        return new AgentExecutor(
-                actor,
-                request -> prepare(actor, request),
-                observationRegistry,
-                aiObservations);
     }
 
     /**
@@ -163,7 +146,48 @@ public class ModelGatewayImpl implements ModelGateway {
      */
     @Override
     public Flux<String> stream(CurrentActor actor, ModelRequest request) {
-        return createAgent(actor).stream(request);
+        // 1.构建请求
+        ChatClientRequestSpec spec = prepare(actor, request).user(request.message());
+
+        return Flux.deferContextual(context -> {
+            // 2.关联当前会话观测，建立本次订阅的生成观测。
+            Observation parent = context.getOrDefault(
+                    ObservationThreadLocalAccessor.KEY,
+                    observationRegistry.getCurrentObservation());
+
+            // 3.创建观测
+            Observation observation = aiObservations.create(
+                    observationRegistry,
+                    "generate-stream",
+                    "chain",
+                    actor,
+                    request.message())
+                    .parentObservation(parent)
+                    .start();
+
+            // 4.订阅后调用模型，独立累计本次实际发出的回复。
+            StringBuilder output = new StringBuilder();
+
+            return Flux.defer(() -> spec.stream().content())
+                    .doOnNext(output::append)
+                    .doOnError(observation::error)
+                    .doFinally(signal -> {
+                        try {
+                            // 4.记录结束状态，保留完成回复或实际生成的部分内容。
+                            observation.highCardinalityKeyValue(
+                                    "langfuse.observation.metadata.status",
+                                    signal.name());
+
+                            // 5.记录输出结果
+                            if (signal == SignalType.ON_COMPLETE || !output.isEmpty()) {
+                                aiObservations.output(observation.getContext(), output.toString());
+                            }
+                        } finally {
+                            observation.stop();
+                        }
+                    })
+                    .contextWrite(current -> current.put(ObservationThreadLocalAccessor.KEY, observation));
+        });
     }
 
     /**

@@ -12,17 +12,6 @@ import reactor.core.publisher.Flux;
 public interface ModelGateway {
 
     /**
-     * 创建绑定当前操作者的 Agent 执行入口。
-     *
-     * 创建时检查并绑定身份，装配执行依赖；模型配置在调用 Agent 执行方法时读取。
-     *
-     * @param actor 服务端显式传入的当前操作者
-     * @return 绑定当前操作者的 Agent，不持久化会话历史
-     * @throws BusinessException 操作者缺失时抛出 {@link ErrorCode#USER_NOT_LOGIN}
-     */
-    Agent createAgent(CurrentActor actor);
-
-    /**
      * 按用户配置完成一次文本生成。
      *
      * @param actor   当前操作者，缺失时抛出 {@link ErrorCode#USER_NOT_LOGIN}
