@@ -74,6 +74,46 @@ class KnowledgeDocumentHttpIT extends IntegrationTestBase {
     }
 
     @Test
+    void 统一更新接口_不传文件保留向量_传文件替换正文并重新向量化() {
+        String token = login();
+        byte[] original = "更新前的知识文档内容".getBytes(StandardCharsets.UTF_8);
+        long id = JsonPath.<Number>read(requireOk(upload(token, "before.md", original)), "$.data.id").longValue();
+        var snapshot = jdbc.queryForMap("SELECT content, content_hash, last_embedded_at, chunk_count FROM knowledge_documents WHERE id=?", id);
+        var vectors = jdbc.queryForList("SELECT * FROM knowledge_vectors WHERE document_id=? ORDER BY chunk_index", id);
+        var form = new LinkedMultiValueMap<String, Object>();
+        form.add("id", Long.toString(id));
+        form.add("title", "修改后的标题");
+        HttpHeaders headers = headers(token);
+        headers.setContentType(MediaType.MULTIPART_FORM_DATA);
+
+        String renamed = requireOk(http.exchange(ApiClient.PREFIX + "/knowledge-document", HttpMethod.PUT,
+                new HttpEntity<>(form, headers), String.class));
+
+        assertThat(JsonPath.<String>read(renamed, "$.data.title")).isEqualTo("修改后的标题");
+        assertThat(jdbc.queryForMap("SELECT content, content_hash, last_embedded_at, chunk_count FROM knowledge_documents WHERE id=?", id))
+                .isEqualTo(snapshot);
+        assertThat(jdbc.queryForList("SELECT * FROM knowledge_vectors WHERE document_id=? ORDER BY chunk_index", id))
+                .isEqualTo(vectors);
+        assertDownload(token, id, original);
+
+        byte[] replacement = "更新后的正文，用于验证重新向量化".getBytes(StandardCharsets.UTF_8);
+        HttpHeaders fileHeaders = new HttpHeaders();
+        fileHeaders.setContentDispositionFormData("file", "after.md");
+        fileHeaders.setContentType(MediaType.parseMediaType("text/markdown"));
+        form.add("file", new HttpEntity<>(replacement, fileHeaders));
+        String replaced = requireOk(http.exchange(ApiClient.PREFIX + "/knowledge-document", HttpMethod.PUT,
+                new HttpEntity<>(form, headers), String.class));
+
+        assertThat(JsonPath.<Number>read(replaced, "$.data.id").longValue()).isEqualTo(id);
+        assertThat(JsonPath.<Integer>read(replaced, "$.data.embeddingStatus")).isEqualTo(3);
+        assertThat(jdbc.queryForObject("SELECT content FROM knowledge_documents WHERE id=?", String.class, id))
+                .isNotEqualTo(snapshot.get("content"));
+        assertThat(jdbc.queryForList("SELECT content FROM knowledge_vectors WHERE document_id=? ORDER BY chunk_index", String.class, id))
+                .containsExactly(new String(replacement, StandardCharsets.UTF_8));
+        assertDownload(token, id, replacement);
+    }
+
+    @Test
     void 接近一百万字符的文档通过真实上传请求完整处理() {
         String token = login();
         String text = "document content ".repeat(58_000) + "DOCUMENT_END_MARKER";
@@ -115,7 +155,6 @@ class KnowledgeDocumentHttpIT extends IntegrationTestBase {
     private ResponseEntity<String> upload(String token, String fileName, byte[] bytes) {
         var form = new LinkedMultiValueMap<String, Object>();
         form.add("title", "长知识文档");
-        form.add("type", "1");
         form.add("file", new ByteArrayResource(bytes) {
             @Override
             public String getFilename() {

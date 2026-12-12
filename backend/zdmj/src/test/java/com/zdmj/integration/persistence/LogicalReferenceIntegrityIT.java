@@ -83,8 +83,8 @@ class LogicalReferenceIntegrityIT extends IntegrationTestBase {
                 VALUES ('孤立岗位', 888888888, '不存在的公司', '描述', '上海', 1, 2, 2, '')
                 """);
         jdbcTemplate.update("""
-                INSERT INTO knowledge_documents (scope, user_id, type, content)
-                VALUES (?, 888888888, 1, 'orphan-doc')
+                INSERT INTO knowledge_documents (scope, user_id, content)
+                VALUES (?, 888888888, 'orphan-doc')
                 """, KnowledgeScopeEnum.USER.getCode());
         jdbcTemplate.update("""
                 INSERT INTO messages (conversation_id, user_id, role, content, sequence)

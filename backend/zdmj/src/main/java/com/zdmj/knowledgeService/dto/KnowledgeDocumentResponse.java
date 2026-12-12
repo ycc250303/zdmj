@@ -10,7 +10,6 @@ import java.util.Map;
  *
  * @param id 文档编号，对应 knowledge_documents.id
  * @param userId 所属用户编号
- * @param type 来源类型，对应 type：1 上传文件、2 仓库链接、3 外部文档
  * @param content 原文件下载标识
  * @param fileStatus 原文件状态：0 写入中、1 可用、2 写入失败、3 删除中。
  * @param title 文档标题
@@ -24,7 +23,6 @@ import java.util.Map;
 public record KnowledgeDocumentResponse(
         Long id,
         Long userId,
-        Integer type,
         String content,
         Integer fileStatus,
         String title,

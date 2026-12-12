@@ -184,9 +184,9 @@ class CrossUserAuthorizationIT extends IntegrationTestBase {
         String hidden = ApiClient.requireOk(api.get(tokenB, "/knowledge-document?page=1&limit=20"));
         assertThat(JsonPath.<Integer>read(hidden, "$.data.total")).isZero();
         ApiClient.assertProblem(api.get(tokenB, "/knowledge-document/" + id), 404, 8012);
-        ApiClient.assertProblem(api.put(tokenB, "/knowledge-document", """
-                {"id":%d,"title":"篡改标题","type":2,"content":"https://github.com/example/repo"}
-                """.formatted(id)), 404, 8012);
+        ApiClient.assertProblem(api.exchange(multipart(ApiClient.PREFIX + "/knowledge-document")
+                .param("id", Long.toString(id)).param("title", "篡改标题")
+                .with(request -> { request.setMethod("PUT"); return request; }), tokenB, null), 404, 8012);
         ApiClient.assertProblem(api.delete(tokenB, "/knowledge-document/" + id), 404, 8012);
         assertThat(jdbcTemplate.queryForObject("SELECT title FROM knowledge_documents WHERE id = ?", String.class, id))
                 .isEqualTo("原标题");
@@ -267,7 +267,7 @@ class CrossUserAuthorizationIT extends IntegrationTestBase {
         MockMultipartFile file = new MockMultipartFile("file", fileName, "text/markdown",
                 text.getBytes(StandardCharsets.UTF_8));
         return mockMvc.perform(multipart(ApiClient.PREFIX + "/knowledge-document")
-                        .file(file).param("type", "1").param("title", "原标题")
+                        .file(file).param("title", "原标题")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andReturn();
     }

@@ -447,10 +447,8 @@ CREATE TABLE IF NOT EXISTS knowledge_documents (
     -- 使用范围：1用户私有、2系统通用、3学习路径
     user_id BIGINT,
     -- 私有文档引用 users.id，系统资料为空
-    type SMALLINT NOT NULL,
-    -- 来源类型（枚举：1=上传PDF或Markdown文件/2=GitHub仓库/3=DeepWiki）
     content TEXT NOT NULL,
-    -- 文件类型保存用户目录相对标识，链接类型保存来源地址
+    -- 私有文档保存用户目录相对标识，系统资料保存稳定来源路径
     file_status SMALLINT NOT NULL DEFAULT 1 CONSTRAINT ck_knowledge_documents_file_status CHECK (file_status BETWEEN 0 AND 3),
     -- 原文件状态（0=写入中/1=可用/2=失败/3=删除中）
     title VARCHAR(500),

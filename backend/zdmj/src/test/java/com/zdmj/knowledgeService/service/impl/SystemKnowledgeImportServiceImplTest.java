@@ -9,6 +9,7 @@ import com.zdmj.knowledgeService.config.SystemKnowledgeImportConfig;
 import com.zdmj.knowledgeService.dto.SystemKnowledgeImportRequest;
 import com.zdmj.knowledgeService.mapper.KnowledgeDocumentMapper;
 import com.zdmj.knowledgeService.mapper.KnowledgeVectorMapper;
+import com.zdmj.knowledgeService.service.KnowledgeEmbeddingService;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.time.Clock;
@@ -74,7 +75,7 @@ class SystemKnowledgeImportServiceImplTest {
         return new SystemKnowledgeImportServiceImpl(new SystemKnowledgeImportConfig(root.toRealPath().toString()), json,
                 mock(DocumentTextExtractor.class), new KnowledgeDocumentConfig(1_000_000),
                 mock(EmbeddingGateway.class), mock(KnowledgeDocumentMapper.class),
-                mock(KnowledgeVectorMapper.class), mock(TextSplitter.class),
+                mock(KnowledgeVectorMapper.class), mock(KnowledgeEmbeddingService.class), mock(TextSplitter.class),
                 mock(TransactionTemplate.class), Clock.systemUTC());
     }
 

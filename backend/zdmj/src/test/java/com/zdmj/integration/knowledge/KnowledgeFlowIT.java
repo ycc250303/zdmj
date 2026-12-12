@@ -279,7 +279,7 @@ class KnowledgeFlowIT extends IntegrationTestBase {
         assertThat(detail).doesNotContain(key);
         ApiClient.assertProblem(api.get(testJwt.authorize(pair.userB()), "/knowledge-document/" + id + "/download"), 404, 8012);
         var replace = multipart(ApiClient.PREFIX + "/knowledge-document").file(file("new.md", "替换后的原始文档内容"))
-                .param("title", "新标题").param("type", "1").param("id", Long.toString(id))
+                .param("title", "新标题").param("id", Long.toString(id))
                 .with(request -> { request.setMethod("PUT"); return request; });
         ApiClient.requireOk(api.exchange(replace, token, null));
         assertThat(root().resolve(key)).doesNotExist();
@@ -296,14 +296,24 @@ class KnowledgeFlowIT extends IntegrationTestBase {
         String token = testJwt.authorize(testUsers.createPair().userA());
         Mockito.doThrow(new BusinessException(ErrorCode.FILE_STORAGE_UNAVAILABLE))
                 .when(files).save(ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any());
-        ApiClient.assertProblem(uploadResult(token, "failed.md", "保存失败"), 503, 1013);
+        var storageFailure = uploadResult(token, "failed.md", "保存失败");
+        ApiClient.assertProblem(storageFailure, 503, 1013);
+        String problem = storageFailure.getResponse().getContentAsString();
+        assertThat(JsonPath.<String>read(problem, "$.instance")).isEqualTo(ApiClient.PREFIX + "/knowledge-document");
+        assertThat(JsonPath.<String>read(problem, "$.traceId"))
+                .isEqualTo(storageFailure.getResponse().getHeader("X-Trace-Id"));
         long failed = jdbcTemplate.queryForObject("SELECT id FROM knowledge_documents", Long.class);
+        assertThat(JsonPath.<Number>read(problem, "$.documentId").longValue()).isEqualTo(failed);
         assertThat(jdbcTemplate.queryForObject("SELECT file_status FROM knowledge_documents WHERE id=?", Integer.class, failed)).isEqualTo(2);
         ApiClient.requireOk(api.delete(token, "/knowledge-document/" + failed));
         Mockito.reset(files);
         Mockito.doThrow(new IllegalStateException("embedding unavailable"))
                 .when(embedding).embed(ArgumentMatchers.any(), ArgumentMatchers.anyList());
-        ApiClient.assertProblem(uploadResult(token, "retry.md", "等待重新处理"), 500, 1008);
+        var embeddingFailure = uploadResult(token, "retry.md", "等待重新处理");
+        ApiClient.assertProblem(embeddingFailure, 500, 1008);
+        String embeddingProblem = embeddingFailure.getResponse().getContentAsString();
+        assertThat(JsonPath.<String>read(embeddingProblem, "$.detail")).isEqualTo(ErrorCode.SYSTEM_EXCEPTION.getMessage());
+        assertThat(embeddingProblem).doesNotContain("embedding unavailable");
         long id = jdbcTemplate.queryForObject("SELECT id FROM knowledge_documents", Long.class);
         assertThat(jdbcTemplate.queryForObject("SELECT embedding_status FROM knowledge_documents WHERE id=?", Integer.class, id)).isEqualTo(4);
         assertThat(api.get(token, "/knowledge-document/" + id + "/download").getResponse().getStatus()).isEqualTo(200);
@@ -331,12 +341,38 @@ class KnowledgeFlowIT extends IntegrationTestBase {
     }
 
     @Test
-    void 非法上传与外部地址拒绝_不创建文档() throws Exception {
+    void 统一更新接口_缺少编号或非法标题及空文件拒绝_原文档保持不变() throws Exception {
+        String token = testJwt.authorize(testUsers.createPair().userA());
+        long id = uploadId(token, "before.md", "更新前的原始内容");
+        var snapshot = jdbcTemplate.queryForMap("SELECT * FROM knowledge_documents WHERE id=?", id);
+        var missingId = multipart(ApiClient.PREFIX + "/knowledge-document").param("title", "标题")
+                .with(request -> { request.setMethod("PUT"); return request; });
+        ApiClient.assertProblem(api.exchange(missingId, token, null), 400, 1001);
+        for (String title : List.of(" ", "长".repeat(501))) {
+            var invalidTitle = multipart(ApiClient.PREFIX + "/knowledge-document")
+                    .param("id", Long.toString(id)).param("title", title)
+                    .with(request -> { request.setMethod("PUT"); return request; });
+            ApiClient.assertProblem(api.exchange(invalidTitle, token, null), 400, 1001);
+        }
+        var emptyFile = multipart(ApiClient.PREFIX + "/knowledge-document").file(file("empty.md", ""))
+                .param("id", Long.toString(id)).param("title", "新标题")
+                .with(request -> { request.setMethod("PUT"); return request; });
+        ApiClient.assertProblem(api.exchange(emptyFile, token, null), 400, 1009);
+        assertThat(jdbcTemplate.queryForMap("SELECT * FROM knowledge_documents WHERE id=?", id)).isEqualTo(snapshot);
+    }
+
+    @Test
+    void 非法上传与JSON创建拒绝_不创建文档() throws Exception {
         String token = testJwt.authorize(testUsers.createPair().userA());
         ApiClient.assertProblem(uploadResult(token, "a.exe", "非法类型"), 400, 8009);
-        ApiClient.assertProblem(api.post(token, "/knowledge-document", """
-                {"title":"外部来源","type":1,"content":"https://evil.example/a.pdf"}
-                """), 400, 1001);
+        var jsonCreation = api.post(token, "/knowledge-document", """
+                {"title":"外部来源","content":"https://evil.example/a.pdf"}
+                """);
+        assertThat(jsonCreation.getResponse().getStatus()).isEqualTo(415);
+        assertThat(jsonCreation.getResponse().getContentType()).isEqualTo("application/problem+json");
+        String problem = jsonCreation.getResponse().getContentAsString();
+        assertThat(JsonPath.<Integer>read(problem, "$.status")).isEqualTo(415);
+        assertThat(JsonPath.<java.util.Map<String, Object>>read(problem, "$")).doesNotContainKey("code");
         assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM knowledge_documents", Integer.class)).isZero();
     }
 
@@ -359,7 +395,7 @@ class KnowledgeFlowIT extends IntegrationTestBase {
                 ApiClient.assertProblem(api.post(token, "/knowledge-document/" + id + "/embedding", null), 409, 8016);
                 var replacement = multipart(ApiClient.PREFIX + "/knowledge-document")
                         .file(file("replacement.md", "同时替换的原始文档内容"))
-                        .param("title", "替换标题").param("type", "1").param("id", Long.toString(id))
+                        .param("title", "替换标题").param("id", Long.toString(id))
                         .with(request -> { request.setMethod("PUT"); return request; });
                 ApiClient.assertProblem(api.exchange(replacement, token, null), 409, 8016);
                 ApiClient.requireOk(api.delete(token, "/knowledge-document/" + id));
@@ -379,7 +415,7 @@ class KnowledgeFlowIT extends IntegrationTestBase {
         Mockito.doThrow(new BusinessException(ErrorCode.FILE_STORAGE_UNAVAILABLE))
                 .when(files).save(ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any());
         var replace = multipart(ApiClient.PREFIX + "/knowledge-document").file(file("after.md", "替换后的原始文档内容"))
-                .param("title", "替换标题").param("type", "1").param("id", Long.toString(id))
+                .param("title", "替换标题").param("id", Long.toString(id))
                 .with(request -> { request.setMethod("PUT"); return request; });
         var failed = api.exchange(replace, token, null);
         ApiClient.assertProblem(failed, 503, 1013);
@@ -518,7 +554,7 @@ class KnowledgeFlowIT extends IntegrationTestBase {
     }
     private MvcResult uploadResult(String token, String name, String text) throws Exception {
         return mockMvc.perform(multipart(ApiClient.PREFIX + "/knowledge-document").file(file(name, text))
-                .param("title", "知识文档").param("type", "1")
+                .param("title", "知识文档")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)).andReturn();
     }
     private long uploadId(String token, String name, String text) throws Exception {

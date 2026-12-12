@@ -1,14 +1,9 @@
-/** 知识类型枚举 */
-export type KnowledgeType = 1 | 2 | 3;
-// 1=项目文档, 2=GitHub仓库代码, 3=项目DeepWiki文档
-
 /** 向量化状态枚举 */
 export type EmbeddingStatus = 'PENDING' | 'RUNNING' | 'SUCCESS' | 'FAILED';
 
 /** 创建知识文档 DTO */
 export interface KnowledgeDocumentCreate {
   title: string;
-  type: KnowledgeType;
   content: string;
 }
 
@@ -20,7 +15,6 @@ export interface KnowledgeDocumentUpdate extends KnowledgeDocumentCreate {
 /** 知识文档响应 DTO (公开视图) */
 export interface KnowledgeDocumentDTO {
   id?: number;
-  type: KnowledgeType;
   content: string;
   title: string;
   embeddingStatus: EmbeddingStatus | null;

@@ -118,10 +118,10 @@ class KnowledgeQueryPlanIT extends IntegrationTestBase {
     /** 生成不同范围、用户与状态的数据，向量使用确定的哈希值构造，禁止依赖随机测试结果。 */
     private void seedDocuments(long owner, long other) {
         jdbc.update("""
-                INSERT INTO knowledge_documents(scope,user_id,type,content,title,file_status,embedding_status,chunk_count,created_at)
+                INSERT INTO knowledge_documents(scope,user_id,content,title,file_status,embedding_status,chunk_count,created_at)
                 SELECT CASE WHEN g<=1600 THEN 1 WHEN g<=1900 THEN 2 ELSE 3 END,
                   CASE WHEN g<=100 THEN ? WHEN g<=1600 THEN ? ELSE NULL END,
-                  1,'plan-fixture-'||g,'查询计划文档'||g,
+                  'plan-fixture-'||g,'查询计划文档'||g,
                   CASE WHEN g%20=0 THEN 2 ELSE 1 END,
                   CASE WHEN g%25=0 THEN 4 ELSE 3 END,4,
                   TIMESTAMP '2026-01-01' + (g%10)*INTERVAL '1 second'

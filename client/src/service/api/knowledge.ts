@@ -61,11 +61,10 @@ export function fetchDeleteKnowledgeDocument(id: number) {
 
 /** 构建文档表单，文件标识由服务器生成。 */
 function documentBody(data: KnowledgeApi.KnowledgeDocumentCreate | KnowledgeApi.KnowledgeDocumentUpdate, file?: File) {
-  if (!file) return data;
   const body = new FormData();
   body.append('title', data.title);
-  body.append('type', String(data.type));
-  body.append('file', file);
+  if (file) body.append('file', file);
+  else body.append('content', data.content);
   if ('id' in data) body.append('id', String(data.id));
   return body;
 }

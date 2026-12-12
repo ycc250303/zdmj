@@ -20,10 +20,10 @@ import com.zdmj.knowledgeService.entity.KnowledgeVector;
 import com.zdmj.knowledgeService.enums.KnowledgeEmbeddingStatusEnum;
 import com.zdmj.knowledgeService.enums.KnowledgeFileStatusEnum;
 import com.zdmj.knowledgeService.enums.KnowledgeScopeEnum;
-import com.zdmj.knowledgeService.enums.KnowledgeTypeEnum;
 import com.zdmj.knowledgeService.mapper.KnowledgeDocumentMapper;
 import com.zdmj.knowledgeService.mapper.KnowledgeVectorMapper;
 import com.zdmj.knowledgeService.service.SystemKnowledgeImportService;
+import com.zdmj.knowledgeService.service.KnowledgeEmbeddingService;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -52,6 +52,7 @@ public class SystemKnowledgeImportServiceImpl implements SystemKnowledgeImportSe
     private final EmbeddingGateway gateway;
     private final KnowledgeDocumentMapper documents;
     private final KnowledgeVectorMapper vectors;
+    private final KnowledgeEmbeddingService embeddingService;
     private final TextSplitter textSplitter;
     private final TransactionTemplate transactions;
     private final Clock clock;
@@ -153,7 +154,6 @@ public class SystemKnowledgeImportServiceImpl implements SystemKnowledgeImportSe
                 doc = new KnowledgeDocument();
                 doc.setScope(KnowledgeScopeEnum.SYSTEM.getCode());
                 doc.setUserId(null);
-                doc.setType(KnowledgeTypeEnum.GITHUB_REPO.getCode());
                 doc.setContent(key);
                 doc.setTitle(source.title());
                 doc.setContentHash(source.hash());
@@ -169,7 +169,6 @@ public class SystemKnowledgeImportServiceImpl implements SystemKnowledgeImportSe
                 var update = sourceUpdate(doc.getId(), key)
                         .set(KnowledgeDocument::getTitle, source.title())
                         .set(KnowledgeDocument::getContentHash, source.hash())
-                        .set(KnowledgeDocument::getType, KnowledgeTypeEnum.GITHUB_REPO.getCode())
                         .set(KnowledgeDocument::getFileStatus, KnowledgeFileStatusEnum.READY.code())
                         .set(KnowledgeDocument::getEmbeddingStatus, KnowledgeEmbeddingStatusEnum.SUCCESS.getCode())
                         .set(KnowledgeDocument::getLastError, null)
@@ -188,12 +187,12 @@ public class SystemKnowledgeImportServiceImpl implements SystemKnowledgeImportSe
                 totalChunks += doc.getChunkCount();
                 continue;
             }
-            KnowledgeEmbeddingServiceImpl.replaceSystem(vectors, doc.getId(), baseline.documents().containsKey(key)
+            embeddingService.replaceSystem(doc.getId(), baseline.documents().containsKey(key)
                     ? baseline.chunkIds().get(doc.getId()).size() : 0, source.url(), item.rows());
             totalChunks += item.rows().size();
         }
         for (var obsolete : previous.values()) {
-            KnowledgeEmbeddingServiceImpl.deleteSystem(vectors, obsolete.getId(), baseline.chunkIds().get(obsolete.getId()).size());
+            embeddingService.deleteSystem(obsolete.getId(), baseline.chunkIds().get(obsolete.getId()).size());
             if (documents.delete(sourceQuery().eq(KnowledgeDocument::getId, obsolete.getId())
                     .eq(KnowledgeDocument::getContent, obsolete.getContent())) != 1) {
                 throw new IllegalStateException("系统文档删除数量非法");

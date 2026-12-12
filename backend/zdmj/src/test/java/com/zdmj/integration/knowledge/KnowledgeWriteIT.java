@@ -77,7 +77,7 @@ class KnowledgeWriteIT extends IntegrationTestBase {
         var pair = users.createPair();
         int userScope = KnowledgeScopeEnum.USER.getCode(), systemScope = KnowledgeScopeEnum.SYSTEM.getCode();
         int learningScope = KnowledgeScopeEnum.LEARNING_PATH.getCode();
-        String insert = "INSERT INTO knowledge_documents(scope,user_id,type,content) VALUES(?,?,1,?)";
+        String insert = "INSERT INTO knowledge_documents(scope,user_id,content) VALUES(?,?,?)";
         for (Object[] invalid : new Object[][]{{userScope, null}, {userScope, 0L},
                 {systemScope, pair.userA().getId()}, {learningScope, pair.userA().getId()}, {4, null}}) {
             assertThatThrownBy(() -> jdbc.update(insert, invalid[0], invalid[1], "invalid"))
@@ -102,6 +102,29 @@ class KnowledgeWriteIT extends IntegrationTestBase {
                 .hasMessageContaining("uk_knowledge_vectors_document_chunk");
         assertThat(jdbc.queryForList("SELECT tablename||':'||count(*) FROM pg_indexes WHERE schemaname='public' AND tablename IN ('knowledge_documents','knowledge_vectors') GROUP BY tablename ORDER BY tablename", String.class))
                 .containsExactly("knowledge_documents:5", "knowledge_vectors:3");
+    }
+
+    @Test
+    void 删除来源类型迁移_保留文档和向量并允许重复执行() throws Exception {
+        var user = users.createPair().userA();
+        long document = upload(jwt.authorize(user), "迁移保留的知识内容");
+        String documentBefore = jdbc.queryForObject(
+                "SELECT to_jsonb(d)::text FROM knowledge_documents d WHERE id=?", String.class, document);
+        var vectorsBefore = jdbc.queryForList(
+                "SELECT to_jsonb(v)::text FROM knowledge_vectors v WHERE document_id=? ORDER BY id", String.class, document);
+        jdbc.execute("ALTER TABLE knowledge_documents ADD COLUMN type SMALLINT NOT NULL DEFAULT 1");
+        String migration = Files.readString(Path.of(System.getProperty("zdmj.repo.root"),
+                "sql/migrations/20261211_drop_knowledge_document_type.sql"));
+        jdbc.execute(migration);
+        jdbc.execute(migration);
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM information_schema.columns
+                WHERE table_schema='public' AND table_name='knowledge_documents' AND column_name='type'
+                """, Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT to_jsonb(d)::text FROM knowledge_documents d WHERE id=?",
+                String.class, document)).isEqualTo(documentBefore);
+        assertThat(jdbc.queryForList("SELECT to_jsonb(v)::text FROM knowledge_vectors v WHERE document_id=? ORDER BY id",
+                String.class, document)).containsExactlyElementsOf(vectorsBefore);
     }
 
     @Test
@@ -197,7 +220,7 @@ class KnowledgeWriteIT extends IntegrationTestBase {
     private long upload(String token, String text) throws Exception {
         return ApiClient.dataId(mvc.perform(multipart(ApiClient.PREFIX + "/knowledge-document")
                 .file(new MockMultipartFile("file", "test.md", "text/markdown", text.getBytes(StandardCharsets.UTF_8)))
-                .param("title", "文档").param("type", "1")
+                .param("title", "文档")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)).andReturn());
     }
 

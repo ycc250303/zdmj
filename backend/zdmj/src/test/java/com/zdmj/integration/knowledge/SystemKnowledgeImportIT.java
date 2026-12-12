@@ -101,8 +101,8 @@ class SystemKnowledgeImportIT extends IntegrationTestBase {
         verify(vectors).deleteSystemByDocumentId(removed);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM knowledge_documents WHERE content IN ('other:system','other:learning','private-source')", Long.class)).isEqualTo(3);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM knowledge_vectors kv LEFT JOIN knowledge_documents kd ON kd.id=kv.document_id WHERE kd.id IS NULL", Long.class)).isZero();
-        assertThat(jdbc.queryForMap("SELECT scope,user_id,type,file_status,embedding_status FROM knowledge_documents WHERE id=?", a))
-                .containsEntry("scope", 2).containsEntry("user_id", null).containsEntry("type", 2)
+        assertThat(jdbc.queryForMap("SELECT scope,user_id,file_status,embedding_status FROM knowledge_documents WHERE id=?", a))
+                .containsEntry("scope", 2).containsEntry("user_id", null)
                 .containsEntry("file_status", 1).containsEntry("embedding_status", 3);
     }
 
@@ -140,7 +140,7 @@ class SystemKnowledgeImportIT extends IntegrationTestBase {
         var user = users.createPair().userA();
         mvc.perform(multipart(ApiClient.PREFIX + "/knowledge-document")
                 .file(new MockMultipartFile("file", "test.md", "text/markdown", text.getBytes(StandardCharsets.UTF_8)))
-                .param("title", "私有资料").param("type", "1").param("scope", "2")
+                .param("title", "私有资料").param("scope", "2")
                 .header("Authorization", "Bearer " + jwt.authorize(user))).andExpect(status().isOk());
         assertThat(userInputs).isEqualTo(systemInputs).isNotEmpty();
         assertThat(userInputs.stream().allMatch(batch -> batch.size() <= 10)).isTrue();
@@ -287,7 +287,7 @@ class SystemKnowledgeImportIT extends IntegrationTestBase {
 
     private void seedOtherSources() {
         long user = users.createPair().userA().getId();
-        jdbc.update("INSERT INTO knowledge_documents(scope,user_id,type,content,title,metadata) VALUES (2,NULL,2,'other:system','其他系统资料','{}'),(3,NULL,2,'other:learning','学习资料','{}'),(1,?,1,'private-source','私有资料','{}')", user);
+        jdbc.update("INSERT INTO knowledge_documents(scope,user_id,content,title,metadata) VALUES (2,NULL,'other:system','其他系统资料','{}'),(3,NULL,'other:learning','学习资料','{}'),(1,?,'private-source','私有资料','{}')", user);
     }
 
     private SystemKnowledgeImportRequest fixture(Map<String, String> texts) throws Exception {

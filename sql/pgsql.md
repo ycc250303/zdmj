@@ -255,8 +255,7 @@
 | `id`               | `BIGSERIAL`    | 文档ID                             | `PK`                                        | -                                               |
 | `scope` | `SMALLINT` | 使用范围 | `NOT NULL` | `1=用户私有, 2=系统通用, 3=学习路径` |
 | `user_id` | `BIGINT` | 归属用户 | 私有范围为正数，系统范围为空 | 逻辑引用 `users.id` |
-| `type`             | `SMALLINT`     | 来源类型                           | `NOT NULL`                                  | `1=上传文件, 2=GitHub仓库, 3=DeepWiki`        |
-| `content`          | `TEXT`         | 上传原文件的用户目录相对标识；其他类型为来源地址 | `NOT NULL`                                  | -                                               |
+| `content`          | `TEXT`         | 私有文档的用户目录相对标识；系统资料为稳定来源路径 | `NOT NULL`                                  | -                                               |
 | `title`            | `VARCHAR(500)` | 文档标题                           | 可空                                          | -                                               |
 | `content_hash`     | `VARCHAR(64)`  | 原文件 SHA-256                       | 可空                                          | -                                               |
 | `file_status` | `SMALLINT` | 原文件状态 | `NOT NULL DEFAULT 1, CHECK (0..3)` | `0=写入中, 1=可用, 2=失败, 3=删除中` |

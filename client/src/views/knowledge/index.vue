@@ -23,25 +23,6 @@ const pagination = reactive({
   total: 0
 });
 
-const searchParams = reactive({
-  type: undefined as KnowledgeApi.KnowledgeType | undefined
-});
-
-const knowledgeTypeOptions = computed(() => [
-  { label: $t('page.knowledge.typeAll'), value: undefined },
-  { label: $t('page.knowledge.typeProjectDoc'), value: 1 }
-  // type=2 GitHub 暂不支持
-  // type=3 DeepWiki 暂不支持
-]);
-
-const knowledgeTypeLabels = computed<
-  Record<number, { label: string; type: 'primary' | 'info' | 'success' | 'default' | 'warning' }>
->(() => ({
-  1: { label: $t('page.knowledge.typeProjectDoc'), type: 'primary' },
-  2: { label: 'GitHub', type: 'info' },
-  3: { label: 'DeepWiki', type: 'warning' }
-}));
-
 // 向量化状态映射
 const embeddingStatusLabels = computed<
   Record<string, { text: string; type: 'success' | 'warning' | 'error' | 'default'; icon: string }>
@@ -73,13 +54,7 @@ async function loadData() {
 
     if (!error && data) {
       // 后端分页结构：list, total, page, limit
-      knowledgeList.value = (data.list || []).filter(item => {
-        // 如果选择了类型筛选，应用筛选
-        if (searchParams.type !== undefined && item.type !== searchParams.type) {
-          return false;
-        }
-        return true;
-      });
+      knowledgeList.value = data.list || [];
       pagination.total = data.total || 0;
       pagination.page = data.page || 1;
       pagination.limit = data.limit || 20;
@@ -90,27 +65,12 @@ async function loadData() {
   }
 }
 
-function handleSearch() {
-  pagination.page = 1;
-  loadData();
-}
-
-function handleReset() {
-  searchParams.type = undefined;
-  pagination.page = 1;
-  loadData();
-}
-
 function handleAddNew() {
   currentEditData.value = undefined;
   isEditing.value = true;
 }
 
 function handleEdit(item: KnowledgeApi.KnowledgeDocumentUpdate) {
-  if (item.type === 2) {
-    window.$message?.warning($t('page.knowledge.typeGithubUnsupported'));
-    return;
-  }
   currentEditData.value = { ...item };
   isEditing.value = true;
 }
@@ -200,26 +160,6 @@ onMounted(() => {
         </NButton>
       </div>
 
-      <!-- 搜索栏 -->
-      <div class="mb-6 border border-gray-100 rounded-xl bg-white p-4 shadow-sm dark:border-gray-700 dark:bg-dark-200">
-        <div class="flex flex-wrap items-center gap-4">
-          <NSelect
-            v-model:value="searchParams.type"
-            :options="knowledgeTypeOptions"
-            :placeholder="$t('page.knowledge.type')"
-            clearable
-            class="w-40"
-          />
-          <NButton type="primary" @click="handleSearch">
-            <template #icon>
-              <span>🔍</span>
-            </template>
-            {{ $t('common.search') }}
-          </NButton>
-          <NButton @click="handleReset">{{ $t('common.reset') }}</NButton>
-        </div>
-      </div>
-
       <!-- 列表区域 -->
       <NSpin :show="loading">
         <!-- 骨架屏加载 -->
@@ -262,9 +202,6 @@ onMounted(() => {
                 <div class="mb-2 flex items-center gap-3">
                   <span class="text-2xl text-blue-500">📘</span>
                   <h3 class="text-lg text-gray-800 font-bold dark:text-gray-200">{{ item.title }}</h3>
-                  <NTag :type="knowledgeTypeLabels[item.type]?.type" size="small">
-                    {{ knowledgeTypeLabels[item.type]?.label || $t('page.knowledge.unknown') }}
-                  </NTag>
                   <NTag :type="getEmbeddingStatus(item).type" size="small">
                     <template #icon>
                       <div :class="getEmbeddingStatus(item).icon"></div>
@@ -306,12 +243,7 @@ onMounted(() => {
                 >
                   重新处理
                 </NButton>
-                <NButton
-                  v-if="item.type !== 2"
-                  size="small"
-                  secondary
-                  @click="handleEdit(item as KnowledgeApi.KnowledgeDocumentUpdate)"
-                >
+                <NButton size="small" secondary @click="handleEdit(item as KnowledgeApi.KnowledgeDocumentUpdate)">
                   {{ $t('page.profile.common.edit') }}
                 </NButton>
                 <NPopconfirm @positive-click="handleDelete(item.id!)">

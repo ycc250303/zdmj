@@ -25,12 +25,15 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.List;
+import java.util.stream.Stream;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.Mockito;
@@ -349,27 +352,6 @@ class UserServiceImplTest {
     }
 
     @Test
-    void updateProfile_whenNameBlank_shouldStoreEmptyString() {
-        UserUpdateRequest dto = new UserUpdateRequest("   ", "  ", " ", null);
-
-        User existing = profileUser(14L, "old-name", "13800000000", "https://old.site", "上海");
-        loginAs(14L);
-        doReturn(existing).when(userMapper).selectById(14L);
-        doReturn(1).when(userMapper).update(any(LambdaUpdateWrapper.class));
-
-        UserResponse result = userService.updateProfile(actor, 14L, dto);
-
-        assertEquals("", result.name());
-        assertEquals("", result.phone());
-        assertEquals("", result.website());
-        assertEquals("上海", result.preferredWorkCity());
-        LambdaUpdateWrapper<User> update = captureProfileUpdate();
-        assertEquals(List.of("name", "phone", "website", "updated_at"), columnsOf(update));
-        assertProfileValues(update, 14L, "", "", "");
-        assertProfileIdentityUntouched(update, existing);
-    }
-
-    @Test
     void updateProfile_whenUserNotFound_shouldThrow2006() {
         UserUpdateRequest dto = new UserUpdateRequest("new-name", null, null, null);
 
@@ -400,47 +382,50 @@ class UserServiceImplTest {
         verify(userMapper, never()).updateById(any(User.class));
     }
 
-    @Test
-    void updateProfile_whenSuccess_shouldOnlyUpdateNonNullFields() {
-        UserUpdateRequest dto = new UserUpdateRequest("new-name", null, null, null);
-
-        User existing = profileUser(15L, "old-name", "13800000000", "https://old.site", "上海");
-        loginAs(15L);
-        doReturn(existing).when(userMapper).selectById(15L);
+    /**
+     * 验证资料更新的清空、裁剪和省略字段语义，以及实际写入范围。
+     *
+     * @param request 待更新资料
+     * @param expectedFields 更新后姓名、电话、网站和意向城市
+     * @param expectedColumns 允许写入的数据库列
+     * @param expectedValues 本次提供的资料字段值
+     */
+    @ParameterizedTest
+    @MethodSource("profileUpdates")
+    void updateProfile_提供资料字段_按字段语义更新且保留身份信息(UserUpdateRequest request,
+            List<String> expectedFields, List<String> expectedColumns, List<String> expectedValues) {
+        User existing = profileUser(14L, "old-name", "13800000000", "https://old.site", "上海");
+        loginAs(14L);
+        doReturn(existing).when(userMapper).selectById(14L);
         doReturn(1).when(userMapper).update(any(LambdaUpdateWrapper.class));
 
-        UserResponse result = userService.updateProfile(actor, 15L, dto);
+        UserResponse result = userService.updateProfile(actor, 14L, request);
 
-        assertEquals("new-name", result.name());
-        assertEquals("13800000000", result.phone());
-        assertEquals("https://old.site", result.website());
-        assertEquals("上海", result.preferredWorkCity());
+        assertEquals(expectedFields, List.of(result.name(), result.phone(), result.website(), result.preferredWorkCity()));
         LambdaUpdateWrapper<User> update = captureProfileUpdate();
-        assertEquals(List.of("name", "updated_at"), columnsOf(update));
-        assertProfileValues(update, 15L, "new-name");
+        assertEquals(expectedColumns, columnsOf(update));
+        assertProfileValues(update, 14L, expectedValues.toArray());
         assertProfileIdentityUntouched(update, existing);
         verify(userMapper, never()).updateById(any(User.class));
     }
 
-    @Test
-    void updateProfile_whenFieldsPresent_shouldTrimAndKeepNullFields() {
-        UserUpdateRequest dto = new UserUpdateRequest("  张三  ", null, "  https://example.com  ", "   ");
-
-        User existing = profileUser(16L, "old-name", "13800000000", "https://old.site", "上海");
-        loginAs(16L);
-        doReturn(existing).when(userMapper).selectById(16L);
-        doReturn(1).when(userMapper).update(any(LambdaUpdateWrapper.class));
-
-        UserResponse result = userService.updateProfile(actor, 16L, dto);
-
-        assertEquals("张三", result.name());
-        assertEquals("13800000000", result.phone());
-        assertEquals("https://example.com", result.website());
-        assertEquals("", result.preferredWorkCity());
-        LambdaUpdateWrapper<User> update = captureProfileUpdate();
-        assertEquals(List.of("name", "website", "preferred_work_city", "updated_at"), columnsOf(update));
-        assertProfileValues(update, 16L, "张三", "https://example.com", "");
-        assertProfileIdentityUntouched(update, existing);
+    /**
+     * 提供空白清空、单字段更新和多字段裁剪场景；无参数。
+     *
+     * @return 请求、响应字段、写入列及写入值的完整预期
+     */
+    private static Stream<Arguments> profileUpdates() {
+        return Stream.of(
+                Arguments.of(new UserUpdateRequest("   ", "  ", " ", null),
+                        List.of("", "", "", "上海"),
+                        List.of("name", "phone", "website", "updated_at"), List.of("", "", "")),
+                Arguments.of(new UserUpdateRequest("new-name", null, null, null),
+                        List.of("new-name", "13800000000", "https://old.site", "上海"),
+                        List.of("name", "updated_at"), List.of("new-name")),
+                Arguments.of(new UserUpdateRequest("  张三  ", null, "  https://example.com  ", "   "),
+                        List.of("张三", "13800000000", "https://example.com", ""),
+                        List.of("name", "website", "preferred_work_city", "updated_at"),
+                        List.of("张三", "https://example.com", "")));
     }
 
     @Test

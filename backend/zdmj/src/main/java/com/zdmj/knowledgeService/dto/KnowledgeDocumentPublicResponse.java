@@ -9,7 +9,6 @@ import java.util.Map;
  * 知识文档对外视图（单条 GET 与分页 {@code PageDTO#list} 元素结构一致）。
  *
  * @param id 文档ID
- * @param type 来源类型：1 上传文件、2 仓库链接、3 外部文档
  * @param content 原文件下载标识
  * @param fileStatus 原文件状态：0 写入中、1 可用、2 写入失败、3 删除中。
  * @param title 文档标题
@@ -20,7 +19,6 @@ import java.util.Map;
  */
 public record KnowledgeDocumentPublicResponse(
         Long id,
-        Integer type,
         String content,
         Integer fileStatus,
         String title,

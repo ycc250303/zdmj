@@ -19,7 +19,6 @@ const isDragging = ref(false);
 
 const formData = reactive<KnowledgeApi.KnowledgeDocumentCreate>({
   title: '',
-  type: 1,
   content: ''
 });
 
@@ -30,7 +29,6 @@ watch(
     fileList.value = [];
     if (newVal) {
       formData.title = newVal.title;
-      formData.type = newVal.type;
       formData.content = newVal.content;
     }
   },
@@ -39,7 +37,6 @@ watch(
 
 const rules = computed<FormRules>(() => ({
   title: [{ required: true, message: '请输入文档标题', trigger: 'blur' }],
-  type: [{ required: true, type: 'number', message: '请选择知识类型', trigger: 'change' }],
   content: [
     {
       validator: () => (selectedFile.value || props.initialData?.id ? true : new Error('请选择 PDF 或 Markdown 文件')),
@@ -47,14 +44,6 @@ const rules = computed<FormRules>(() => ({
     }
   ]
 }));
-
-const knowledgeTypeOptions = [
-  { label: '项目文档（PDF/MD）', value: 1 }
-  // type=2 GitHub 暂不支持
-  // type=3 DeepWiki 暂不支持
-];
-
-const showTypeSelector = computed(() => knowledgeTypeOptions.length > 1);
 
 async function handleFileChange(options: { fileList: UploadFileInfo[] }) {
   const file = options.fileList[0];
@@ -182,16 +171,6 @@ async function handleSubmit() {
     <NForm ref="formRef" :model="formData" :rules="rules" label-placement="top" require-mark-placement="right-hanging">
       <NFormItem :label="$t('page.knowledge.docTitle')" path="title">
         <NInput v-model:value="formData.title" :placeholder="$t('page.knowledge.docTitlePlaceholder')" size="large" />
-      </NFormItem>
-
-      <NFormItem v-if="showTypeSelector" :label="$t('page.knowledge.type')" path="type">
-        <NRadioGroup v-model:value="formData.type">
-          <NSpace>
-            <NRadio v-for="option in knowledgeTypeOptions" :key="option.value" :value="option.value">
-              {{ option.label }}
-            </NRadio>
-          </NSpace>
-        </NRadioGroup>
       </NFormItem>
 
       <!-- 项目文档：显示上传组件 -->

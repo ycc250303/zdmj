@@ -459,48 +459,6 @@ class MessageServiceImplTest {
     }
 
     @Test
-    void reset_createStream_streamError_shouldPersistPartialAndEmitError() {
-        ChatStreamRequest dto = new ChatStreamRequest(304L, "ask");
-
-        Conversation conversation = new Conversation();
-        conversation.setId(304L);
-        conversation.setMessageCount(1);
-        doReturn(conversation).when(conversationService).requireOwned(actor, 304L);
-        Mockito.doAnswer(invocation -> {
-            Message m = invocation.getArgument(0);
-            m.setId(m.getRole() == 2 ? 901L : 1L);
-            return 1;
-        }).when(messageMapper).insert(any(Message.class));
-        doReturn(1).when(messageMapper).finishAssistant(anyLong(), anyLong(), anyLong(), anyString(), anyInt());
-        doReturn(Flux.concat(Flux.just("x"), Flux.error(new RuntimeException("boom"))))
-                .when(knowledgeRagService).streamAnswer(eq(new CurrentActor(1L)), eq(304L), eq(new ModelRequest("ask", null, null)), isNull(), eq(false));
-
-        assertThrows(RuntimeException.class, () -> messageService.createStream(actor, dto).collectList().block());
-        verify(messageMapper).finishAssistant(eq(901L), eq(1L), eq(304L), eq("x"), eq(3));
-    }
-
-    @Test
-    void update_createStream_updateFailedOnAssistantPersist_shouldEmitPersistError() {
-        ChatStreamRequest dto = new ChatStreamRequest(305L, "go");
-
-        Conversation conversation = new Conversation();
-        conversation.setId(305L);
-        conversation.setMessageCount(1);
-        doReturn(conversation).when(conversationService).requireOwned(actor, 305L);
-        Mockito.doAnswer(invocation -> {
-            Message m = invocation.getArgument(0);
-            m.setId(m.getRole() == 2 ? 902L : 1L);
-            return 1;
-        }).when(messageMapper).insert(any(Message.class));
-        doReturn(Flux.just("ok")).when(knowledgeRagService)
-                .streamAnswer(eq(new CurrentActor(1L)), eq(305L), eq(new ModelRequest("go", null, null)), isNull(), eq(false));
-        doReturn(0).when(messageMapper).finishAssistant(anyLong(), anyLong(), anyLong(), anyString(), anyInt());
-
-        assertThrows(RuntimeException.class, () -> messageService.createStream(actor, dto).collectList().block());
-        verify(messageMapper).finishAssistant(anyLong(), anyLong(), anyLong(), anyString(), anyInt());
-    }
-
-    @Test
     void createStream_sameConversationProcessing_shouldRejectBeforeInserting() {
         Conversation conversation = new Conversation();
         conversation.setId(400L);

@@ -13,6 +13,7 @@ import com.zdmj.knowledgeService.dto.SystemKnowledgeImportRequest;
 import com.zdmj.knowledgeService.dto.SystemKnowledgeImportResult;
 import com.zdmj.knowledgeService.service.SystemKnowledgeImportService;
 import com.zdmj.knowledgeService.service.impl.SystemKnowledgeImportServiceImpl;
+import com.zdmj.knowledgeService.service.impl.KnowledgeEmbeddingServiceImpl;
 import java.util.Map;
 import java.util.Set;
 import org.mybatis.spring.annotation.MapperScan;
@@ -41,7 +42,7 @@ import org.springframework.core.env.MapPropertySource;
         TransactionAutoConfiguration.class, MybatisPlusAutoConfiguration.class, JacksonAutoConfiguration.class,
         RestClientAutoConfiguration.class, ObservationAutoConfiguration.class, OpenAiEmbeddingAutoConfiguration.class})
 @Import({EmbeddingConfig.class, MybatisPlusConfig.class, MybatisObjectHandlerConfig.class, TimeConfiguration.class,
-        DocumentTextExtractor.class, SystemKnowledgeImportServiceImpl.class})
+        DocumentTextExtractor.class, KnowledgeEmbeddingServiceImpl.class, SystemKnowledgeImportServiceImpl.class})
 @EnableConfigurationProperties(SystemKnowledgeImportConfig.class)
 @MapperScan("com.zdmj.knowledgeService.mapper")
 @ComponentScan(basePackages = "com.zdmj.aiService", useDefaultFilters = false,

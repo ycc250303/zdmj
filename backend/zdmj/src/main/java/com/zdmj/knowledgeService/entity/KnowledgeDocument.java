@@ -37,12 +37,7 @@ public class KnowledgeDocument extends BaseEntity {
     private Long userId;
     
     /**
-     * 来源类型，对应 type：1上传PDF/Markdown，2仓库链接，3外部文档。
-     */
-    private Integer type;
-
-    /**
-     * 文件类型为 user-{id}/{uuid}.pdf 或 .md 相对标识；链接类型为来源 URL。
+     * 私有文档为 user-{id}/{uuid}.pdf 或 .md 相对标识；系统资料为稳定来源路径。
      */
     private String content;
 

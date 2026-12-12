@@ -422,8 +422,8 @@ class CareerReportFlowIT extends IntegrationTestBase {
 
     private long seedKnowledge(KnowledgeScopeEnum scope, Long owner, String title, String content, String category) {
         long id = jdbcTemplate.queryForObject("""
-                INSERT INTO knowledge_documents(scope,user_id,type,content,title,file_status,embedding_status,metadata)
-                VALUES (?,?,1,?, ?,1,3,jsonb_build_object('docCategory',?::text,'sourceFile',?::text,'pendingKey','secret','retiredFile','secret')) RETURNING id
+                INSERT INTO knowledge_documents(scope,user_id,content,title,file_status,embedding_status,metadata)
+                VALUES (?,?,?, ?,1,3,jsonb_build_object('docCategory',?::text,'sourceFile',?::text,'pendingKey','secret','retiredFile','secret')) RETURNING id
                 """, Long.class, scope.getCode(), owner, "user-" + owner + "/private.md", title, category, "user-" + owner + "/private.md");
         String vector = "[1," + String.join(",", Collections.nCopies(1023, "0")) + "]";
         jdbcTemplate.update("""

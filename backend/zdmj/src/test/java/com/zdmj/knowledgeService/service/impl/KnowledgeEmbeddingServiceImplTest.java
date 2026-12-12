@@ -13,7 +13,6 @@ import com.zdmj.knowledgeService.entity.KnowledgeDocument;
 import com.zdmj.knowledgeService.entity.KnowledgeVector;
 import com.zdmj.knowledgeService.enums.KnowledgeEmbeddingStatusEnum;
 import com.zdmj.knowledgeService.enums.KnowledgeScopeEnum;
-import com.zdmj.knowledgeService.enums.KnowledgeTypeEnum;
 import com.zdmj.knowledgeService.mapper.KnowledgeDocumentMapper;
 import com.zdmj.knowledgeService.mapper.KnowledgeVectorMapper;
 import java.io.IOException;
@@ -32,6 +31,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InOrder;
 import org.mockito.Mockito;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.transformer.splitter.TextSplitter;
 import org.springframework.dao.DataAccessResourceFailureException;
@@ -103,26 +103,6 @@ class KnowledgeEmbeddingServiceImplTest {
     }
 
     @Test
-    void vectorizeAndStoreUnsupportedType_shouldThrowEmbeddingFailed() {
-        KnowledgeDocument kd = new KnowledgeDocument();
-        kd.setId(100L);
-        kd.setUserId(1L);
-        kd.setScope(KnowledgeScopeEnum.USER.getCode());
-        kd.setType(KnowledgeTypeEnum.GITHUB_REPO.getCode());
-        kd.setContent("https://github.com/acme/repo");
-        when(knowledgeDocumentMapper.selectById(100L)).thenReturn(kd);
-        when(knowledgeDocumentMapper.update(isNull(), any())).thenReturn(1);
-        KnowledgeEmbeddingServiceImpl service = newService();
-
-        BusinessException ex = assertThrows(BusinessException.class, () -> service.vectorizeAndStore(actor, 100L));
-
-        assertEquals(ErrorCode.KNOWLEDGE_DOCUMENT_EMBEDDING_FAILED.getCode(), ex.getCode());
-        verify(knowledgeDocumentMapper, times(2)).update(isNull(), any());
-        verify(knowledgeVectorMapper, never()).deleteByDocumentIdAndUserId(100L, 1L);
-        verify(embeddingGateway, never()).embed(any(), anyList());
-    }
-
-    @Test
     void vectorizeAndStore_shouldEmbedOutsideTransactionAndSaveInside() throws Exception {
         KnowledgeDocument kd = projectDocument(110L, "https://cdn.example.com/a.pdf");
         when(knowledgeDocumentMapper.selectById(110L)).thenReturn(kd);
@@ -142,13 +122,15 @@ class KnowledgeEmbeddingServiceImplTest {
             assertFalse(inWrite.get());
             return List.of(new float[] {0.25f});
         });
-        when(knowledgeVectorMapper.batchInsert(any())).thenReturn(1);
+        when(knowledgeVectorMapper.batchInsert(any())).thenAnswer(invocation -> {
+            assertTrue(inWrite.get());
+            return 1;
+        });
         KnowledgeEmbeddingServiceImpl service = newService(writingTemplate(inWrite));
 
         service.vectorizeAndStore(actor, 110L);
 
-        assertEquals(KnowledgeEmbeddingStatusEnum.SUCCESS.getCode(), kd.getEmbeddingStatus());
-        assertEquals(1, kd.getChunkCount());
+        verify(knowledgeDocumentMapper, times(2)).update(isNull(), any());
         InOrder order = inOrder(fileStorageService, textExtractor, input, embeddingGateway, knowledgeVectorMapper);
         order.verify(fileStorageService).openInputStream(Mockito.same(actor), Mockito.eq(kd.getContent()));
         order.verify(textExtractor).extractText(input, documentConfig.maxExtractedChars());
@@ -277,7 +259,9 @@ class KnowledgeEmbeddingServiceImplTest {
     private KnowledgeEmbeddingServiceImpl newService(TransactionTemplate transactionTemplate) {
         return new KnowledgeEmbeddingServiceImpl(
                 textSplitter, embeddingGateway, knowledgeDocumentMapper, knowledgeVectorMapper,
-                textExtractor, fileStorageService, transactionTemplate, documentConfig, Clock.system(ZoneId.of("Asia/Shanghai")));
+                textExtractor, new StaticListableBeanFactory(Map.of("fileStorageService", fileStorageService))
+                        .getBeanProvider(KnowledgeFileStorageService.class),
+                transactionTemplate, documentConfig, Clock.system(ZoneId.of("Asia/Shanghai")));
     }
 
     private static TransactionTemplate executingTemplate() {
@@ -307,7 +291,6 @@ class KnowledgeEmbeddingServiceImplTest {
         document.setId(id);
         document.setUserId(1L);
         document.setScope(KnowledgeScopeEnum.USER.getCode());
-        document.setType(KnowledgeTypeEnum.PROJECT_DOCUMENT.getCode());
         document.setContent(content);
         document.setFileStatus(1);
         document.setEmbeddingStatus(2);
@@ -375,7 +358,7 @@ class KnowledgeEmbeddingServiceImplTest {
     @ValueSource(ints = {-1, 0, 2})
     void 系统旧片段删除数量异常时禁止插入(int deleted) {
         when(knowledgeVectorMapper.deleteSystemByDocumentId(42L)).thenReturn(deleted);
-        assertThatThrownBy(() -> KnowledgeEmbeddingServiceImpl.replaceSystem(knowledgeVectorMapper, 42L, 1, SOURCE, rows(1)))
+        assertThatThrownBy(() -> newService().replaceSystem(42L, 1, SOURCE, rows(1)))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("删除数量");
         verify(knowledgeVectorMapper, never()).batchInsert(anyList());
     }
@@ -383,7 +366,7 @@ class KnowledgeEmbeddingServiceImplTest {
     @Test
     void 新增系统文档没有旧片段时直接写入() {
         when(knowledgeVectorMapper.batchInsert(anyList())).thenReturn(1);
-        KnowledgeEmbeddingServiceImpl.replaceSystem(knowledgeVectorMapper, 42L, 0, SOURCE, rows(1));
+        newService().replaceSystem(42L, 0, SOURCE, rows(1));
         verify(knowledgeVectorMapper, never()).deleteSystemByDocumentId(any());
         verify(knowledgeVectorMapper).batchInsert(anyList());
     }
@@ -397,8 +380,8 @@ class KnowledgeEmbeddingServiceImplTest {
     }
 
     private void replace(boolean system, List<KnowledgeVector> rows) {
-        if (system) { KnowledgeEmbeddingServiceImpl.replaceSystem(knowledgeVectorMapper, 42L, 1, SOURCE, rows); }
-        else { KnowledgeEmbeddingServiceImpl.replaceUser(knowledgeVectorMapper, 42L, 7L, rows); }
+        if (system) { newService().replaceSystem(42L, 1, SOURCE, rows); }
+        else { newService().replaceUser(42L, 7L, rows); }
     }
 
     private static List<KnowledgeVector> rows(int count) {

@@ -4,6 +4,8 @@ import tools.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import com.zdmj.knowledgeService.config.SystemKnowledgeImportApplication;
 import com.zdmj.knowledgeService.dto.SystemKnowledgeImportRequest;
+import com.zdmj.knowledgeService.service.KnowledgeEmbeddingService;
+import com.zdmj.knowledgeService.service.KnowledgeFileStorageService;
 import com.zdmj.knowledgeService.service.SystemKnowledgeImportService;
 import com.zdmj.testsupport.*;
 import java.net.InetSocketAddress;
@@ -77,6 +79,8 @@ class SystemKnowledgeCommandIT extends IntegrationTestBase {
                 assertThat(context.getBeansOfType(RedisConnectionFactory.class)).isEmpty();
                 assertThat(context.getBeansOfType(JavaMailSender.class)).isEmpty();
                 assertThat(context.getBean(SystemKnowledgeImportService.class)).isNotNull();
+                assertThat(context.getBeansOfType(KnowledgeEmbeddingService.class)).hasSize(1);
+                assertThat(context.getBeansOfType(KnowledgeFileStorageService.class)).isEmpty();
             }
             assertThat(calls).hasValue(0);
             String output = process(request, base, true);

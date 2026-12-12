@@ -67,7 +67,7 @@
           kv.chunk_index AS chunkIndex,
           kv.content,
           jsonb_build_object('documentTitle', kd.title,
-              'source', CASE WHEN kd.scope = #{userScope} AND kd.user_id IS NOT NULL AND kd.type = 1 AND kd.file_status = 1
+              'source', CASE WHEN kd.scope = #{userScope} AND kd.user_id IS NOT NULL AND kd.file_status = 1
                   THEN '/knowledge-document/' || kd.id || '/download' ELSE NULL END) AS metadata,
           kd.metadata->>'docCategory' AS docCategory,
           (1 - (kv.embedding <![CDATA[ <=> ]]> CAST(#{queryEmbedding} AS vector))) AS score
@@ -91,7 +91,7 @@
           kv.chunk_index AS chunkIndex,
           kv.content,
           jsonb_build_object('documentTitle', kd.title,
-              'source', CASE WHEN kd.scope = #{userScope} AND kd.user_id IS NOT NULL AND kd.type = 1 AND kd.file_status = 1
+              'source', CASE WHEN kd.scope = #{userScope} AND kd.user_id IS NOT NULL AND kd.file_status = 1
                   THEN '/knowledge-document/' || kd.id || '/download' ELSE NULL END) AS metadata,
           kd.metadata->>'docCategory' AS docCategory,
           (1 - (kv.embedding <![CDATA[ <=> ]]> CAST(#{queryEmbedding} AS vector))) AS score
