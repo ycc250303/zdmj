@@ -1,8 +1,11 @@
 package com.zdmj.knowledgeService.service;
 
 import com.zdmj.common.context.CurrentActor;
+import com.zdmj.knowledgeService.dto.KnowledgeDocumentSource;
+import com.zdmj.knowledgeService.dto.PreparedKnowledgeDocument;
 import com.zdmj.knowledgeService.entity.KnowledgeDocument;
 import com.zdmj.knowledgeService.entity.KnowledgeVector;
+import com.zdmj.knowledgeService.enums.KnowledgeScopeEnum;
 import java.util.List;
 import java.util.StringJoiner;
 
@@ -21,28 +24,31 @@ public interface KnowledgeEmbeddingService {
     KnowledgeDocument embed(CurrentActor actor, Long documentId, String fileKey);
 
     /**
-     * 提取本人文件正文并生成向量，文档归属与处理资格由调用方通过条件更新确认。
-     * @param actor 已认证操作者
-     * @param fileKey 已登记的个人文件标识
-     * @return 待发布的向量片段
+     * 在事务外准备文档，正文摘要相同且现有版本可检索时复用片段。
+     * @param previous 已核对归属的原文档，新增时为空
+     * @param source 已验证并绑定正文读取方式的来源
+     * @return 待发布的文档及片段
      */
-    List<KnowledgeVector> generateUser(CurrentActor actor, String fileKey);
+    PreparedKnowledgeDocument prepare(KnowledgeDocument previous, KnowledgeDocumentSource source);
 
     /**
-     * 在文档发布事务内保存个人文档向量，无返回值。
-     * @param id 文档编号
-     * @param userId 认证用户编号
-     * @param previous 原有片段数量，零表示无需删除旧片段
-     * @param rows 已生成的完整片段
+     * 在发布事务内替换已锁定或新增文档的向量，无返回值。
+     * @param scope 业务入口固定的个人或系统范围
+     * @param actor 个人文档的已认证操作者，仅系统导入为空
+     * @param documentId 已核对归属的文档编号
+     * @param previous 原片段数量，零表示无需删除
+     * @param rows 按正文顺序生成的完整非空片段
      */
-    void writeUser(Long id, Long userId, int previous, List<KnowledgeVector> rows);
+    void replace(KnowledgeScopeEnum scope, CurrentActor actor, Long documentId, int previous, List<KnowledgeVector> rows);
 
     /**
-     * 为系统资料生成待发布的向量片段。
-     * @param text 系统资料正文
-     * @return 按正文顺序排列的向量片段
+     * 在调用方事务内按文档范围删除片段，无返回值。
+     * @param scope 业务入口固定的个人或系统范围
+     * @param actor 个人文档的已认证操作者，仅系统导入为空
+     * @param documentId 已核对归属的文档编号
+     * @param expectedChunks 原片段数量，系统资料按发布前快照核对删除数量
      */
-    List<KnowledgeVector> generateSystem(String text);
+    void delete(KnowledgeScopeEnum scope, CurrentActor actor, Long documentId, int expectedChunks);
 
     /**
      * 将有限且非空的向量转换为 PostgreSQL 字面量，供入库与检索共用。
@@ -64,25 +70,4 @@ public interface KnowledgeEmbeddingService {
         }
         return result.toString();
     }
-
-    /**
-     * 在调用方事务内完整替换系统文档片段，无返回值。
-     *
-     * @param documentId 已锁定或本事务新增的系统文档编号
-     * @param expectedChunks 比较阶段读取的旧片段数量，零表示没有旧片段
-     * @param rows 已生成向量且按正文顺序排列的非空片段
-     * @throws IllegalArgumentException 待写入片段为空
-     * @throws IllegalStateException 删除或写入数量异常，由调用方事务回滚
-     */
-    void replaceSystem(Long documentId, int expectedChunks, List<KnowledgeVector> rows);
-
-    /**
-     * 在调用方事务内删除已锁定系统文档的旧片段，无返回值。
-     *
-     * @param documentId 已锁定的系统文档编号
-     * @param expectedChunks 比较阶段读取的预期旧片段数量
-     * @throws IllegalStateException 删除数量与预期不一致，由调用方事务回滚
-     */
-    void deleteSystem(Long documentId, int expectedChunks);
-
 }

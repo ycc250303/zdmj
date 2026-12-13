@@ -6,15 +6,15 @@ import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.common.exception.ProblemDetailSupport;
 import com.zdmj.common.model.PageDTO;
 import com.zdmj.common.model.PageRequests;
-import com.zdmj.knowledgeService.dto.KnowledgeDocumentResponse;
 import com.zdmj.knowledgeService.dto.KnowledgeDocumentRequest;
+import com.zdmj.knowledgeService.dto.KnowledgeDocumentResponse;
+import com.zdmj.knowledgeService.dto.KnowledgeDocumentSource;
 import com.zdmj.knowledgeService.dto.StoredFile;
 import com.zdmj.knowledgeService.entity.KnowledgeDocument;
-import com.zdmj.knowledgeService.entity.KnowledgeVector;
 import com.zdmj.knowledgeService.enums.KnowledgeEmbeddingStatusEnum;
 import com.zdmj.knowledgeService.enums.KnowledgeFileStatusEnum;
+import com.zdmj.knowledgeService.enums.KnowledgeScopeEnum;
 import com.zdmj.knowledgeService.mapper.KnowledgeDocumentMapper;
-import com.zdmj.knowledgeService.mapper.KnowledgeVectorMapper;
 import com.zdmj.knowledgeService.service.KnowledgeDocumentService;
 import com.zdmj.knowledgeService.service.KnowledgeEmbeddingService;
 import com.zdmj.knowledgeService.service.KnowledgeFileStorageService;
@@ -57,7 +57,6 @@ public class KnowledgeDocumentServiceImpl implements KnowledgeDocumentService {
     private final KnowledgeDocumentMapper knowledgeDocumentMapper;
     private final KnowledgeEmbeddingService knowledgeEmbeddingService;
     private final KnowledgeFileStorageService fileStorageService;
-    private final KnowledgeVectorMapper knowledgeVectorMapper;
     private final TransactionTemplate transactionTemplate;
     private final Clock clock;
 
@@ -131,7 +130,7 @@ public class KnowledgeDocumentServiceImpl implements KnowledgeDocumentService {
 
         // 2.向量通过文档校验归属，必须先删除向量
         transactionTemplate.executeWithoutResult(status -> {
-            knowledgeVectorMapper.deleteByDocumentIdAndUserId(id, actor.userId());
+            knowledgeEmbeddingService.delete(KnowledgeScopeEnum.USER, actor, id, document.getChunkCount());
             checkResult(knowledgeDocumentMapper.deleteOwned(id, actor.userId(), document.getContent()));
         });
     }
@@ -298,19 +297,20 @@ public class KnowledgeDocumentServiceImpl implements KnowledgeDocumentService {
         try {
             // 1.文件内容相同且原向量有效时，只更新文件和展示信息
             Map<?, ?> file = (Map<?, ?>) pending.getMetadata().get("pendingFile");
-            boolean reuse = file.get("contentHash").equals(pending.getContentHash())
-                    && pending.getEmbeddingStatus() == KnowledgeEmbeddingStatusEnum.SUCCESS.getCode();
-            List<KnowledgeVector> rows = reuse ? List.of() : knowledgeEmbeddingService.generateUser(actor, key);
+            var source = new KnowledgeDocumentSource(key, (String) file.get("contentHash"),
+                    () -> fileStorageService.openInputStream(actor, key));
+            var prepared = knowledgeEmbeddingService.prepare(pending, source);
             // 2.在同一事务发布文件和向量，任一写入失败时保留原版本
             return transactionTemplate.execute(status -> {
                 KnowledgeDocument saved = knowledgeDocumentMapper.switchFile(id, actor.userId(), pending.getContent(),
-                        key, reuse ? pending.getChunkCount() : rows.size(), reuse,
+                        prepared.source().key(), prepared.chunkCount(), prepared.reuseVectors(),
                         LocalDateTime.now(clock));
                 if (saved == null) {
                     throw writeError(actor, id);
                 }
-                if (!reuse) {
-                    knowledgeEmbeddingService.writeUser(id, actor.userId(), pending.getChunkCount(), rows);
+                if (!prepared.reuseVectors()) {
+                    knowledgeEmbeddingService.replace(KnowledgeScopeEnum.USER, actor, id,
+                            pending.getChunkCount(), prepared.rows());
                 }
                 return saved;
             });
@@ -503,17 +503,6 @@ public class KnowledgeDocumentServiceImpl implements KnowledgeDocumentService {
     }
 
     /**
-     * 判断当前已发布文件是否可用于知识检索。
-     * 
-     * @param document 本人文档
-     * @return 文件可用且向量已成功生成时为真
-     */
-    private boolean searchable(KnowledgeDocument document) {
-        return document.getFileStatus() == KnowledgeFileStatusEnum.READY.code()
-                && document.getEmbeddingStatus() == KnowledgeEmbeddingStatusEnum.SUCCESS.getCode();
-    }
-
-    /**
      * 判断失败替换是否保留了可恢复的原件。
      * 
      * @param document 本人文档
@@ -568,6 +557,6 @@ public class KnowledgeDocumentServiceImpl implements KnowledgeDocumentService {
         KnowledgeEmbeddingStatusEnum status = KnowledgeEmbeddingStatusEnum.fromCode(document.getEmbeddingStatus());
         return new KnowledgeDocumentResponse(document.getId(), downloadPath(document.getId()),
                 document.getFileStatus(), document.getTitle(), status == null ? null : status.getName(),
-                document.getLastEmbeddedAt(), document.getLastError(), publicMetadata(document), searchable(document));
+                document.getLastEmbeddedAt(), document.getLastError(), publicMetadata(document), document.searchable());
     }
 }

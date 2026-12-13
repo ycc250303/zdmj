@@ -94,7 +94,7 @@ class SystemKnowledgeImportIT extends IntegrationTestBase {
         assertThat(chunkIds(removed)).isEmpty();
         assertThat(chunkIds(documentId("java/c.md"))).isNotEmpty();
         var inputs = ArgumentCaptor.forClass(List.class);
-        verify(embeddingService, atLeastOnce()).embedSystem(inputs.capture());
+        verify(embeddingService, atLeastOnce()).embed(inputs.capture());
         assertThat(inputs.getAllValues().stream().flatMap(List::stream).toList()).contains(added).doesNotContain(stable);
         verify(vectors, never()).deleteSystemByDocumentId(b);
         verify(vectors).deleteSystemByDocumentId(a);
@@ -116,7 +116,7 @@ class SystemKnowledgeImportIT extends IntegrationTestBase {
         var next = fixture(texts, "d".repeat(40), "更新标题");
         service.importDocuments(next);
         service.importDocuments(next);
-        verify(embeddingService, never()).embedSystem(any());
+        verify(embeddingService, never()).embed(any());
         verify(vectors, never()).deleteSystemByDocumentId(any());
         verify(vectors, never()).batchInsert(any());
         assertThat(vectorSnapshot(a)).isEqualTo(before);
@@ -128,15 +128,15 @@ class SystemKnowledgeImportIT extends IntegrationTestBase {
     void 两种入口的模型输入分块摘要和顺序完全一致() throws Exception {
         String text = "# Java\n\n" + "Java并发与数据库事务知识。 ".repeat(700) + "短尾部";
         var request = fixture(Map.of("java/test.md", text));
-        List<List<String>> systemInputs = new ArrayList<>(), userInputs = new ArrayList<>();
+        List<List<String>> batches = new ArrayList<>();
         doAnswer(call -> {
             assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
-            systemInputs.add(List.copyOf(call.getArgument(0)));
+            batches.add(List.copyOf(call.getArgument(0)));
             return call.callRealMethod();
-        }).when(embeddingService).embedSystem(anyList());
-        doAnswer(call -> { userInputs.add(List.copyOf(call.getArgument(1))); return call.callRealMethod(); })
-                .when(embeddingService).embed(any(), anyList());
+        }).when(embeddingService).embed(anyList());
         service.importDocuments(request);
+        var systemInputs = List.copyOf(batches);
+        batches.clear();
         var user = users.createPair().userA();
         mvc.perform(multipart(ApiClient.PREFIX + "/knowledge-document")
                 .file(new MockMultipartFile("file", "test.md", "text/markdown", text.getBytes(StandardCharsets.UTF_8)))
@@ -146,8 +146,8 @@ class SystemKnowledgeImportIT extends IntegrationTestBase {
         mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
                 .post(ApiClient.PREFIX + "/knowledge-document/{id}/embedding", id)
                 .header("Authorization", "Bearer " + jwt.authorize(user))).andExpect(status().isOk());
-        assertThat(userInputs).isEqualTo(systemInputs).isNotEmpty();
-        assertThat(userInputs.stream().allMatch(batch -> batch.size() <= 10)).isTrue();
+        assertThat(batches).isEqualTo(systemInputs).isNotEmpty();
+        assertThat(batches.stream().allMatch(batch -> batch.size() <= 10)).isTrue();
         assertThat(jdbc.queryForList("SELECT scope FROM knowledge_documents WHERE user_id=?", Integer.class, user.getId()))
                 .containsExactly(1);
         assertThat(jdbc.queryForList("SELECT chunk_index,chunk_hash,token_count,content FROM knowledge_vectors WHERE document_id=(SELECT id FROM knowledge_documents WHERE user_id=?) ORDER BY chunk_index", user.getId()))
@@ -187,18 +187,47 @@ class SystemKnowledgeImportIT extends IntegrationTestBase {
         clearInvocations(embeddingService);
         var tampered = next;
         assertThatThrownBy(() -> service.importDocuments(tampered)).hasMessageContaining("摘要不一致");
-        verify(embeddingService, never()).embedSystem(any());
+        verify(embeddingService, never()).embed(any());
         next = fixture(Map.of("java/a.md", "正常的新资料"));
-        doThrow(new IllegalStateException("模型异常")).when(embeddingService).embedSystem(any());
+        doThrow(new IllegalStateException("模型异常")).when(embeddingService).embed(any());
         var valid = next;
         assertThatThrownBy(() -> service.importDocuments(valid)).isInstanceOf(IllegalStateException.class);
         assertThat(snapshot()).isEqualTo(before);
         clearInvocations(embeddingService);
-        doCallRealMethod().when(embeddingService).embedSystem(any());
+        doCallRealMethod().when(embeddingService).embed(any());
         service.importDocuments(valid);
-        verify(embeddingService).embedSystem(any());
+        verify(embeddingService).embed(any());
         assertThat(jdbc.queryForObject("SELECT content_hash FROM knowledge_documents WHERE id=?", String.class, documentId("java/a.md")))
                 .isEqualTo(hash("正常的新资料".getBytes(StandardCharsets.UTF_8)));
+    }
+
+    @Test
+    void 空清单不能清空已发布的资料和向量() throws Exception {
+        service.importDocuments(fixture(Map.of("java/a.md", "已有资料")));
+        var before = snapshot();
+        var empty = fixture(Map.of());
+        clearInvocations(embeddingService, vectors);
+
+        assertThatThrownBy(() -> service.importDocuments(empty)).hasMessageContaining("清单文档数量非法");
+
+        assertThat(snapshot()).isEqualTo(before);
+        verifyNoInteractions(embeddingService, vectors);
+    }
+
+    @Test
+    void 相同运行编号仅部分文档匹配时拒绝重放() throws Exception {
+        var request = fixture(Map.of("java/a.md", "资料甲", "java/b.md", "资料乙"));
+        service.importDocuments(request);
+        jdbc.update("UPDATE knowledge_documents SET metadata = metadata - 'importRunId' WHERE id = ?",
+                documentId("java/b.md"));
+        var before = snapshot();
+        clearInvocations(embeddingService);
+
+        assertThatThrownBy(() -> service.importDocuments(request))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("提交记录不完整");
+
+        assertThat(snapshot()).isEqualTo(before);
+        verifyNoInteractions(embeddingService);
     }
 
     @Test
@@ -213,7 +242,7 @@ class SystemKnowledgeImportIT extends IntegrationTestBase {
         assertThat(result.chunks()).isEqualTo(chunkIds(a).size());
         assertThat(vectorSnapshot(a)).isEqualTo(before);
         assertThat(chunkIds(b)).isEmpty();
-        verify(embeddingService, never()).embedSystem(any());
+        verify(embeddingService, never()).embed(any());
         verify(vectors, never()).batchInsert(any());
         verify(vectors).deleteSystemByDocumentId(b);
     }
@@ -228,7 +257,7 @@ class SystemKnowledgeImportIT extends IntegrationTestBase {
         assertThat(documentId("java/after.md")).isNotEqualTo(previous);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM knowledge_documents WHERE id=?", Integer.class, previous)).isZero();
         assertThat(jdbc.queryForList("SELECT id FROM knowledge_vectors", Long.class)).isNotEmpty().doesNotContainAnyElementsOf(oldIds);
-        verify(embeddingService).embedSystem(List.of("Java文档正文"));
+        verify(embeddingService).embed(List.of("Java文档正文"));
     }
 
     @Test
@@ -240,7 +269,7 @@ class SystemKnowledgeImportIT extends IntegrationTestBase {
         clearInvocations(embeddingService);
         assertThatThrownBy(() -> service.importDocuments(next)).isInstanceOf(IllegalStateException.class).hasMessageContaining("实际片段数量");
         assertThat(snapshot()).isEqualTo(before);
-        verify(embeddingService, never()).embedSystem(any());
+        verify(embeddingService, never()).embed(any());
     }
 
     @Test
@@ -253,7 +282,7 @@ class SystemKnowledgeImportIT extends IntegrationTestBase {
         doAnswer(call -> {
             jdbc.update("UPDATE knowledge_documents SET title='外部修改的标题' WHERE id=?", id);
             return call.callRealMethod();
-        }).when(embeddingService).embedSystem(any());
+        }).when(embeddingService).embed(any());
         assertThatThrownBy(() -> service.importDocuments(next)).isInstanceOf(IllegalStateException.class).hasMessageContaining("变化");
         assertThat(vectorSnapshot(id)).isEqualTo(before);
         assertThat(jdbc.queryForObject("SELECT metadata->>'importRunId' FROM knowledge_documents WHERE id=?", String.class, id)).isEqualTo(old.runId());

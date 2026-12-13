@@ -216,7 +216,7 @@ public class KnowledgeRagServiceImpl implements KnowledgeRagService {
         boolean dualPath = !query.equals(rewritten);
 
         List<String> queries = dualPath ? List.of(query, rewritten) : List.of(query);
-        List<float[]> vectors = embedQueries(actor, queries);
+        List<float[]> vectors = embedQueries(queries);
 
         // 4.保留每个问题在各资料库中的候选，再按片段去重排序
         List<KnowledgeRetrivalDTO> combined = new ArrayList<>();
@@ -289,7 +289,7 @@ public class KnowledgeRagServiceImpl implements KnowledgeRagService {
             if (scopes.isEmpty() || !StringUtils.hasText(query)) {
                 return List.of();
             }
-            String vector = KnowledgeEmbeddingService.toVector(embedQueries(actor, List.of(query)).getFirst());
+            String vector = KnowledgeEmbeddingService.toVector(embedQueries(List.of(query)).getFirst());
             List<KnowledgeRetrivalDTO> combined = new ArrayList<>();
             if (scopes.contains(KnowledgeScopeEnum.USER.getCode())) {
                 addAnnHits(combined, actor.userId(), KnowledgeScopeEnum.USER,
@@ -404,14 +404,13 @@ public class KnowledgeRagServiceImpl implements KnowledgeRagService {
 
     /**
      * 批量生成查询向量，统一传播外部调用故障。
-     * @param actor 已认证操作者
      * @param queries 原问题及不同的改写问题
      * @return 与输入顺序一致的查询向量
      */
-    private List<float[]> embedQueries(CurrentActor actor, List<String> queries) {
+    private List<float[]> embedQueries(List<String> queries) {
         List<float[]> vectors;
         try {
-            vectors = embeddingService.embed(actor, queries);
+            vectors = embeddingService.embed(queries);
         } catch (BusinessException exception) {
             throw new BusinessException(exception.getErrorCode(), exception.getErrorCode().getMessage(), exception);
         } catch (IllegalArgumentException | IllegalStateException | NullPointerException exception) {
@@ -420,8 +419,7 @@ public class KnowledgeRagServiceImpl implements KnowledgeRagService {
             log.error("RAG 外部调用失败 stage=embedding errorType={}", exception.getClass().getName());
             throw new BusinessException(ErrorCode.KNOWLEDGE_RETRIEVAL_FAILED, exception);
         }
-        if (vectors == null || vectors.size() != queries.size()
-                || vectors.stream().anyMatch(vector -> vector == null || vector.length == 0)) {
+        if (vectors.stream().anyMatch(vector -> vector == null || vector.length == 0)) {
             throw new BusinessException(ErrorCode.KNOWLEDGE_RETRIEVAL_FAILED, "查询向量生成失败");
         }
         return vectors;

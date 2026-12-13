@@ -72,9 +72,9 @@ class KnowledgeRagServiceImplTest {
 
     private void mockVectors(float... vector) {
         Mockito.doAnswer(call -> {
-            List<String> queries = call.getArgument(1);
+            List<String> queries = call.getArgument(0);
             return queries.stream().map(query -> vector.clone()).toList();
-        }).when(embeddingService).embed(any(), any());
+        }).when(embeddingService).embed(any());
     }
 
     @org.junit.jupiter.api.BeforeEach
@@ -129,7 +129,7 @@ class KnowledgeRagServiceImplTest {
         ragConfig.getRewrite().setEnabled(false);
         var started = new CountDownLatch(1);
         var interrupted = new CountDownLatch(1);
-        when(embeddingService.embed(any(), any())).thenAnswer(invocation -> {
+        when(embeddingService.embed(any())).thenAnswer(invocation -> {
             started.countDown();
             try {
                 if (!new CountDownLatch(1).await(5, TimeUnit.SECONDS)) {
@@ -166,7 +166,7 @@ class KnowledgeRagServiceImplTest {
     void streamAnswer_whenEmbeddingFails_shouldStopBeforeAnswer() {
         actor = new CurrentActor(401L);
         ragConfig.getRewrite().setEnabled(false);
-        when(embeddingService.embed(any(), any())).thenThrow(new RuntimeException("embed fail"));
+        when(embeddingService.embed(any())).thenThrow(new RuntimeException("embed fail"));
         KnowledgeRagServiceImpl service = new KnowledgeRagServiceImpl(
                 embeddingService, ragConfig, knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway, observationRegistry, aiObservations);
 
@@ -222,7 +222,7 @@ class KnowledgeRagServiceImplTest {
 
         assertEquals(List.of("rag-answer"), chunks);
         verify(knowledgeVectorMapper).searchBySimilarity(402L, KnowledgeScopeEnum.USER.getCode(), "[0.1,0.2]", ragConfig.getSearch().getTopkMedium());
-        verify(embeddingService).embed(same(actor), eq(List.of("hello question")));
+        verify(embeddingService).embed(eq(List.of("hello question")));
     }
 
     @Test
@@ -233,7 +233,7 @@ class KnowledgeRagServiceImplTest {
         when(modelGateway.generate(same(actor), argThat((ModelRequest req) -> "raw question".equals(req.message()) && "knowledgebase-query-rewrite".equals(req.promptName()))))
                 .thenReturn("rewritten question");
 
-        when(embeddingService.embed(actor, List.of("raw question", "rewritten question")))
+        when(embeddingService.embed(List.of("raw question", "rewritten question")))
                 .thenReturn(List.of(new float[] {0.3f, 0.4f}, new float[] {0.6f, 0.7f}));
 
         KnowledgeRetrivalDTO hit = new KnowledgeRetrivalDTO(2L, 901L, 1, "命中内容", 0.91, null, null);
@@ -250,7 +250,7 @@ class KnowledgeRagServiceImplTest {
         List<String> chunks = service.streamAnswer(actor, 15L, answerRequest("raw question", null), null, false).collectList().block();
 
         assertEquals(List.of("rewritten-rag-answer"), chunks);
-        verify(embeddingService).embed(same(actor), eq(List.of("raw question", "rewritten question")));
+        verify(embeddingService).embed(eq(List.of("raw question", "rewritten question")));
         verify(knowledgeVectorMapper).searchBySimilarity(eq(403L), eq(KnowledgeScopeEnum.USER.getCode()), eq("[0.3,0.4]"), anyInt());
         verify(knowledgeVectorMapper).searchBySimilarity(eq(403L), eq(KnowledgeScopeEnum.USER.getCode()), eq("[0.6,0.7]"), anyInt());
     }
@@ -320,7 +320,7 @@ class KnowledgeRagServiceImplTest {
 
         assertEquals(ErrorCode.KNOWLEDGE_RETRIEVAL_FAILED.getCode(), ex.getCode());
         assertEquals("rewrite fail", ex.getCause().getMessage());
-        verify(embeddingService, never()).embed(any(), any());
+        verify(embeddingService, never()).embed(any());
         verify(knowledgeVectorMapper, never()).searchBySimilarity(any(), any(), any(), anyInt());
         verify(modelGateway, never()).stream(any(), any());
     }
@@ -337,7 +337,7 @@ class KnowledgeRagServiceImplTest {
 
         assertEquals(ErrorCode.KNOWLEDGE_RETRIEVAL_FAILED.getCode(), ex.getCode());
         assertEquals("查询改写没有返回可用文本", ex.getMessage());
-        verify(embeddingService, never()).embed(any(), any());
+        verify(embeddingService, never()).embed(any());
         verify(knowledgeVectorMapper, never()).searchBySimilarity(any(), any(), any(), anyInt());
     }
 
@@ -470,7 +470,7 @@ class KnowledgeRagServiceImplTest {
         assertEquals(topK, out.hits().size());
         assertEquals(0L, out.hits().get(0).id());
         assertEquals((long) (topK - 1), out.hits().get(topK - 1).id());
-        verify(embeddingService).embed(same(actor), eq(List.of("hello question")));
+        verify(embeddingService).embed(eq(List.of("hello question")));
     }
 
     @ParameterizedTest
@@ -533,14 +533,14 @@ class KnowledgeRagServiceImplTest {
                 if (rewriteFailure) {
                     when(modelGateway.generate(any(), any())).thenThrow(cause);
                 } else {
-                    Mockito.doThrow(cause).when(embeddingService).embed(any(), any());
+                    Mockito.doThrow(cause).when(embeddingService).embed(any());
                 }
                 BusinessException error = assertThrows(BusinessException.class,
                         () -> service.retrieveRanked(actor, secret, null, false));
                 assertSame(cause, error.getCause());
             }
             var providerFailure = new BusinessException(ErrorCode.USER_LLM_NOT_CONFIGURED, secret);
-            Mockito.doThrow(providerFailure).when(embeddingService).embed(any(), any());
+            Mockito.doThrow(providerFailure).when(embeddingService).embed(any());
             BusinessException wrapped = assertThrows(BusinessException.class,
                     () -> service.retrieveRanked(actor, secret, null, false));
             assertEquals(providerFailure.getErrorCode(), wrapped.getErrorCode());
@@ -574,7 +574,7 @@ class KnowledgeRagServiceImplTest {
         assertSame(defect, assertThrows(IllegalStateException.class,
                 () -> service.retrieveRanked(actor, "问题", null, false)));
         ragConfig.getRewrite().setEnabled(false);
-        when(embeddingService.embed(any(), any())).thenThrow(defect);
+        when(embeddingService.embed(any())).thenThrow(defect);
         assertSame(defect, assertThrows(IllegalStateException.class,
                 () -> service.retrieveRanked(actor, "问题", null, false)));
     }
@@ -600,7 +600,7 @@ class KnowledgeRagServiceImplTest {
         assertEquals("学习路径", hits.getFirst().content());
         assertEquals(0.8, hits.getFirst().reference().score());
         Mockito.verifyNoInteractions(modelGateway);
-        verify(embeddingService).embed(actor, List.of("学习需求"));
+        verify(embeddingService).embed(List.of("学习需求"));
     }
 
     @Test
@@ -680,7 +680,7 @@ class KnowledgeRagServiceImplTest {
         var service = new KnowledgeRagServiceImpl(embeddingService, ragConfig,
                 knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway, observationRegistry, captured);
         ragConfig.getRewrite().setEnabled(false);
-        when(embeddingService.embed(any(), any())).thenAnswer(invocation -> {
+        when(embeddingService.embed(any())).thenAnswer(invocation -> {
             Observation.start("embedding-test", observationRegistry).stop();
             return List.of(new float[] {0.1f});
         });
@@ -718,7 +718,7 @@ class KnowledgeRagServiceImplTest {
     void 流式问答经过检索观测且回答在检索结束后启动() {
         List<Observation.Context> stopped = recordObservations(aiObservations);
         ragConfig.getRewrite().setEnabled(false);
-        when(embeddingService.embed(any(), any())).thenAnswer(invocation -> {
+        when(embeddingService.embed(any())).thenAnswer(invocation -> {
             assertEquals("retrieve-knowledge", observationRegistry.getCurrentObservation().getContext().getName());
             return List.of(new float[] {0.1f});
         });
@@ -752,7 +752,7 @@ class KnowledgeRagServiceImplTest {
         assertEquals("0", stopped.getFirst().getHighCardinalityKeyValue("langfuse.observation.metadata.hitCount").getValue());
 
         var cause = new IllegalStateException("嵌入故障");
-        Mockito.doThrow(cause).when(embeddingService).embed(any(), any());
+        Mockito.doThrow(cause).when(embeddingService).embed(any());
         assertSame(cause, assertThrows(IllegalStateException.class,
                 () -> service.retrieveLearningPaths(actor, "学习需求")));
         assertEquals(2, stopped.size());

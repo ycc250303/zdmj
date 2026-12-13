@@ -1,20 +1,22 @@
 package com.zdmj.knowledgeService.service.impl;
 
-import com.zdmj.knowledgeService.service.EmbeddingService;
 import com.zdmj.common.context.CurrentActor;
+import com.zdmj.common.document.DocumentTextExtractor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
-import com.zdmj.knowledgeService.service.KnowledgeFileStorageService;
-import com.zdmj.knowledgeService.service.KnowledgeEmbeddingService;
-import java.time.LocalDateTime;
-import com.zdmj.common.document.DocumentTextExtractor;
 import com.zdmj.knowledgeService.config.KnowledgeDocumentConfig;
+import com.zdmj.knowledgeService.dto.KnowledgeDocumentSource;
+import java.time.LocalDateTime;
 import com.zdmj.knowledgeService.entity.KnowledgeDocument;
 import com.zdmj.knowledgeService.entity.KnowledgeVector;
-import com.zdmj.knowledgeService.enums.KnowledgeScopeEnum;
 import com.zdmj.knowledgeService.enums.KnowledgeEmbeddingStatusEnum;
+import com.zdmj.knowledgeService.enums.KnowledgeFileStatusEnum;
+import com.zdmj.knowledgeService.enums.KnowledgeScopeEnum;
 import com.zdmj.knowledgeService.mapper.KnowledgeDocumentMapper;
 import com.zdmj.knowledgeService.mapper.KnowledgeVectorMapper;
+import com.zdmj.knowledgeService.service.EmbeddingService;
+import com.zdmj.knowledgeService.service.KnowledgeEmbeddingService;
+import com.zdmj.knowledgeService.service.KnowledgeFileStorageService;
 import java.io.IOException;
 import java.io.InputStream;
 import java.time.Clock;
@@ -66,6 +68,85 @@ class KnowledgeEmbeddingServiceImplTest {
     private final KnowledgeDocumentConfig documentConfig = new KnowledgeDocumentConfig(200_000);
 
     @Test
+    void 个人替换和系统导入复用同摘要的可检索片段且不读取正文() {
+        var service = newService();
+        String hash = "a".repeat(64);
+        var previous = projectDocument(42L, "user-1/original.md");
+        previous.setContentHash(hash);
+        previous.setEmbeddingStatus(KnowledgeEmbeddingStatusEnum.SUCCESS.getCode());
+        previous.setChunkCount(3);
+
+        var userSource = new KnowledgeDocumentSource("user-1/new.md", hash,
+                () -> fileStorageService.openInputStream(actor, "user-1/new.md"));
+        var user = service.prepare(previous, userSource);
+        assertThat(user.source()).isSameAs(userSource);
+        assertThat(user.reuseVectors()).isTrue();
+        assertThat(user.chunkCount()).isEqualTo(3);
+
+        var systemSource = new KnowledgeDocumentSource("javaguide:docs/java.md", hash,
+                () -> { throw new AssertionError("复用向量时不应读取正文"); });
+        previous.setUserId(null);
+        previous.setScope(KnowledgeScopeEnum.SYSTEM.getCode());
+        previous.setContent(systemSource.key());
+        var system = service.prepare(previous, systemSource);
+        assertThat(system.source()).isSameAs(systemSource);
+        assertThat(system.reuseVectors()).isTrue();
+        assertThat(system.chunkCount()).isEqualTo(3);
+        verifyNoInteractions(fileStorageService, textExtractor, textSplitter, embeddingService, knowledgeVectorMapper);
+    }
+
+    @Test
+    void 系统原文件不可用时即使摘要相同也重新提取且使用平台模型() throws IOException {
+        String hash = "a".repeat(64);
+        var source = new KnowledgeDocumentSource("javaguide:docs/java.md", hash, () -> input);
+        var previous = projectDocument(42L, source.key());
+        previous.setUserId(null);
+        previous.setScope(KnowledgeScopeEnum.SYSTEM.getCode());
+        previous.setContentHash(hash);
+        previous.setFileStatus(KnowledgeFileStatusEnum.FAILED.code());
+        previous.setEmbeddingStatus(KnowledgeEmbeddingStatusEnum.SUCCESS.getCode());
+        previous.setChunkCount(3);
+        when(textExtractor.extractText(input, documentConfig.maxExtractedChars())).thenReturn("系统正文");
+        when(textSplitter.apply(any())).thenReturn(List.of(new Document("系统正文")));
+        when(embeddingService.embed(List.of("系统正文"))).thenReturn(List.of(new float[]{0.5f}));
+
+        var prepared = newService().prepare(previous, source);
+
+        assertThat(prepared.reuseVectors()).isFalse();
+        assertThat(prepared.chunkCount()).isEqualTo(1);
+        assertThat(prepared.rows()).extracting(KnowledgeVector::getContent).containsExactly("系统正文");
+        verify(input).close();
+        verify(embeddingService).embed(List.of("系统正文"));
+        verifyNoInteractions(fileStorageService, knowledgeVectorMapper);
+    }
+
+    @Test
+    void 未登录时拒绝个人文档处理且不访问文件和模型() {
+        var service = newService();
+        var failure = assertThrows(BusinessException.class, () -> service.embed(null, 42L, "user-1/test.md"));
+        assertEquals(ErrorCode.USER_NOT_LOGIN, failure.getErrorCode());
+        verifyNoInteractions(knowledgeDocumentMapper, fileStorageService, embeddingService, knowledgeVectorMapper);
+    }
+
+    @Test
+    void 写入或删除时拒绝身份与范围不一致及学习路径() {
+        var service = newService();
+        assertThatThrownBy(() -> service.replace(KnowledgeScopeEnum.USER, null, 42L, 0, rows(1)))
+                .isInstanceOf(BusinessException.class).extracting("code").isEqualTo(ErrorCode.USER_NOT_LOGIN.getCode());
+        assertThatThrownBy(() -> service.delete(KnowledgeScopeEnum.USER, null, 42L, 1))
+                .isInstanceOf(BusinessException.class).extracting("code").isEqualTo(ErrorCode.USER_NOT_LOGIN.getCode());
+        for (var scope : List.of(KnowledgeScopeEnum.SYSTEM, KnowledgeScopeEnum.LEARNING_PATH)) {
+            assertThatThrownBy(() -> service.replace(scope, actor, 42L, 0, rows(1)))
+                    .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> service.delete(scope, actor, 42L, 1))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+        assertThatThrownBy(() -> service.delete(KnowledgeScopeEnum.LEARNING_PATH, null, 42L, 1))
+                .isInstanceOf(IllegalArgumentException.class);
+        verifyNoInteractions(knowledgeVectorMapper);
+    }
+
+    @Test
     void embedNotFound_shouldThrowDocumentNotFound() {
         when(knowledgeDocumentMapper.findOwned(999L, 1L)).thenReturn(null);
         KnowledgeEmbeddingServiceImpl service = newService();
@@ -112,7 +193,7 @@ class KnowledgeEmbeddingServiceImplTest {
             return "项目说明";
         });
         when(textSplitter.apply(any())).thenReturn(List.of(new Document("项目说明")));
-        when(embeddingService.embed(any(), anyList())).thenAnswer(invocation -> {
+        when(embeddingService.embed(anyList())).thenAnswer(invocation -> {
             assertFalse(inWrite.get());
             return List.of(new float[] {0.25f});
         });
@@ -134,7 +215,7 @@ class KnowledgeEmbeddingServiceImplTest {
         order.verify(fileStorageService).openInputStream(Mockito.same(actor), Mockito.eq(kd.getContent()));
         order.verify(textExtractor).extractText(input, documentConfig.maxExtractedChars());
         order.verify(input).close();
-        order.verify(embeddingService).embed(Mockito.same(actor), anyList());
+        order.verify(embeddingService).embed(anyList());
         order.verify(knowledgeVectorMapper).deleteByDocumentIdAndUserId(110L, 1L);
         order.verify(knowledgeVectorMapper).batchInsert(any());
     }
@@ -147,7 +228,7 @@ class KnowledgeEmbeddingServiceImplTest {
         when(textExtractor.extractText(input, documentConfig.maxExtractedChars())).thenReturn("正文");
         when(textSplitter.apply(any())).thenReturn(IntStream.range(0, 11)
                 .mapToObj(index -> new Document("正文" + index)).toList());
-        when(embeddingService.embed(any(), anyList()))
+        when(embeddingService.embed(anyList()))
                 .thenReturn(IntStream.range(0, 10).mapToObj(index -> new float[] {0.5f}).toList())
                 .thenThrow(new RuntimeException("embed down"));
         KnowledgeEmbeddingServiceImpl service = newService();
@@ -158,7 +239,7 @@ class KnowledgeEmbeddingServiceImplTest {
         verify(knowledgeDocumentMapper).failEmbedding(any(), eq(1L), any(), any(), any());
         verify(knowledgeVectorMapper, never()).deleteByDocumentIdAndUserId(120L, 1L);
         verify(knowledgeVectorMapper, never()).batchInsert(any());
-        verify(embeddingService, times(2)).embed(any(), anyList());
+        verify(embeddingService, times(2)).embed(anyList());
     }
 
     @Test
@@ -170,14 +251,14 @@ class KnowledgeEmbeddingServiceImplTest {
         when(fileStorageService.openInputStream(actor, loaded.getContent())).thenReturn(input);
         when(textExtractor.extractText(input, documentConfig.maxExtractedChars())).thenReturn("旧正文");
         when(textSplitter.apply(any())).thenReturn(List.of(new Document("旧正文")));
-        doReturn(List.of(new float[] {0.5f})).when(embeddingService).embed(any(), anyList());
+        doReturn(List.of(new float[] {0.5f})).when(embeddingService).embed(anyList());
         KnowledgeEmbeddingServiceImpl service = newService();
 
         BusinessException ex = assertThrows(BusinessException.class, () -> service.embed(actor, 130L, loaded.getContent()));
 
         assertEquals(ErrorCode.KNOWLEDGE_DOCUMENT_STATE_CONFLICT.getCode(), ex.getCode());
         verify(knowledgeVectorMapper, never()).batchInsert(any());
-        verify(embeddingService).embed(any(), anyList());
+        verify(embeddingService).embed(anyList());
     }
 
     @Test
@@ -223,7 +304,7 @@ class KnowledgeEmbeddingServiceImplTest {
         when(fileStorageService.openInputStream(actor, document.getContent())).thenReturn(input);
         when(textExtractor.extractText(input, documentConfig.maxExtractedChars())).thenReturn("文档");
         when(textSplitter.apply(any())).thenReturn(List.of(new Document("文档")));
-        when(embeddingService.embed(any(), anyList())).thenReturn(List.of(new float[]{0.25f}));
+        when(embeddingService.embed(anyList())).thenReturn(List.of(new float[]{0.25f}));
         when(knowledgeVectorMapper.batchInsert(any())).thenReturn(count);
 
         var failure = assertThrows(IllegalStateException.class,
@@ -380,7 +461,7 @@ class KnowledgeEmbeddingServiceImplTest {
     @ValueSource(ints = {-1, 0, 2})
     void 系统旧片段删除数量异常时禁止插入(int deleted) {
         when(knowledgeVectorMapper.deleteSystemByDocumentId(42L)).thenReturn(deleted);
-        assertThatThrownBy(() -> newService().replaceSystem(42L, 1, rows(1)))
+        assertThatThrownBy(() -> newService().replace(KnowledgeScopeEnum.SYSTEM, null, 42L, 1, rows(1)))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("删除数量");
         verify(knowledgeVectorMapper, never()).batchInsert(anyList());
     }
@@ -388,7 +469,7 @@ class KnowledgeEmbeddingServiceImplTest {
     @Test
     void 新增和刚替换的个人文档没有旧片段时直接写入() {
         when(knowledgeVectorMapper.batchInsert(anyList())).thenReturn(1);
-        newService().writeUser(42L, 7L, 0, rows(1));
+        newService().replace(KnowledgeScopeEnum.USER, new CurrentActor(7L), 42L, 0, rows(1));
         verify(knowledgeVectorMapper, never()).deleteByDocumentIdAndUserId(any(), any());
         verify(knowledgeVectorMapper).batchInsert(anyList());
     }
@@ -396,7 +477,7 @@ class KnowledgeEmbeddingServiceImplTest {
     @Test
     void 新增系统文档没有旧片段时直接写入() {
         when(knowledgeVectorMapper.batchInsert(anyList())).thenReturn(1);
-        newService().replaceSystem(42L, 0, rows(1));
+        newService().replace(KnowledgeScopeEnum.SYSTEM, null, 42L, 0, rows(1));
         verify(knowledgeVectorMapper, never()).deleteSystemByDocumentId(any());
         verify(knowledgeVectorMapper).batchInsert(anyList());
     }
@@ -410,8 +491,8 @@ class KnowledgeEmbeddingServiceImplTest {
     }
 
     private void replace(boolean system, List<KnowledgeVector> rows) {
-        if (system) { newService().replaceSystem(42L, 1, rows); }
-        else { newService().writeUser(42L, 7L, 1, rows); }
+        if (system) { newService().replace(KnowledgeScopeEnum.SYSTEM, null, 42L, 1, rows); }
+        else { newService().replace(KnowledgeScopeEnum.USER, new CurrentActor(7L), 42L, 1, rows); }
     }
 
     private static List<KnowledgeVector> rows(int count) {

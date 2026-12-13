@@ -11,7 +11,6 @@ import com.zdmj.knowledgeService.entity.KnowledgeDocument;
 import com.zdmj.knowledgeService.enums.KnowledgeEmbeddingStatusEnum;
 import com.zdmj.knowledgeService.enums.KnowledgeScopeEnum;
 import com.zdmj.knowledgeService.mapper.KnowledgeDocumentMapper;
-import com.zdmj.knowledgeService.mapper.KnowledgeVectorMapper;
 import com.zdmj.knowledgeService.service.KnowledgeEmbeddingService;
 import java.util.*;
 import org.junit.jupiter.api.Test;
@@ -31,12 +30,11 @@ class KnowledgeDocumentServiceImplTest {
     private final KnowledgeDocumentMapper mapper = mock(KnowledgeDocumentMapper.class);
     private final KnowledgeEmbeddingService embedding = mock(KnowledgeEmbeddingService.class);
     private final KnowledgeFileStorageService files = mock(KnowledgeFileStorageService.class);
-    private final KnowledgeVectorMapper vectors = mock(KnowledgeVectorMapper.class);
 
     private KnowledgeDocumentServiceImpl service() {
         var manager = mock(PlatformTransactionManager.class);
         when(manager.getTransaction(any())).thenReturn(mock(TransactionStatus.class));
-        return new KnowledgeDocumentServiceImpl(mapper, embedding, files, vectors, new TransactionTemplate(manager), new TimeConfiguration().applicationClock());
+        return new KnowledgeDocumentServiceImpl(mapper, embedding, files, new TransactionTemplate(manager), new TimeConfiguration().applicationClock());
     }
 
     @Test void 无权查看文档_不读取原文件() {
@@ -59,22 +57,23 @@ class KnowledgeDocumentServiceImplTest {
         RuntimeException failure = new BusinessException(ErrorCode.FILE_STORAGE_UNAVAILABLE);
         doThrow(failure).when(files).delete(actor, document.getContent());
         assertThatThrownBy(() -> service().delete(actor, 9L)).isSameAs(failure);
-        verify(vectors, never()).deleteByDocumentIdAndUserId(any(), any());
+        verifyNoInteractions(embedding);
         verify(mapper, never()).deleteOwned(9L, 1L, document.getContent());
     }
 
     @Test void 删除中记录可继续删除_同时清理待写入和旧原文件() {
         KnowledgeDocument document = document(3);
+        document.setChunkCount(2);
         document.getMetadata().put("pendingKey", "new");
         document.getMetadata().put("retiredFile", "old");
         when(mapper.startDelete(eq(9L), eq(1L), any())).thenReturn(document);
         when(mapper.deleteOwned(9L, 1L, document.getContent())).thenReturn(1);
         service().delete(actor, 9L);
-        var order = inOrder(files, vectors, mapper);
+        var order = inOrder(files, embedding, mapper);
         order.verify(files).delete(actor, document.getContent());
         order.verify(files).delete(actor, "new");
         order.verify(files).delete(actor, "old");
-        order.verify(vectors).deleteByDocumentIdAndUserId(9L, 1L);
+        order.verify(embedding).delete(KnowledgeScopeEnum.USER, actor, 9L, 2);
         order.verify(mapper).deleteOwned(9L, 1L, document.getContent());
     }
 
@@ -82,7 +81,7 @@ class KnowledgeDocumentServiceImplTest {
         when(mapper.findOwned(9L, 1L)).thenReturn(document(0));
         assertThatThrownBy(() -> service().delete(actor, 9L)).extracting("code")
                 .isEqualTo(ErrorCode.KNOWLEDGE_DOCUMENT_STATE_CONFLICT.getCode());
-        verifyNoInteractions(files, vectors);
+        verifyNoInteractions(files, embedding);
     }
 
     @ParameterizedTest
@@ -141,7 +140,7 @@ class KnowledgeDocumentServiceImplTest {
                     assertThat(response.getCause().getSuppressed()).containsExactly(markingFailure);
                     assertThat(response.getBody().getProperties()).containsEntry("documentId", 9L);
                 });
-        verifyNoInteractions(embedding, vectors);
+        verifyNoInteractions(embedding);
     }
 
     @Test void 标题修改保留文件元数据_公开结果不暴露内部清理标识() {
@@ -151,7 +150,7 @@ class KnowledgeDocumentServiceImplTest {
         var result = service().update(actor, request("职业规划"), null);
         assertThat(result.content()).isEqualTo("/knowledge-document/9/download");
         assertThat(result.metadata()).containsEntry("fileName", "a.md").doesNotContainKey("retiredFile");
-        verifyNoInteractions(files, embedding, vectors);
+        verifyNoInteractions(files, embedding);
     }
 
     @Test void 更新提交原文件_向量化进行中拒绝替换_不写入文件或向量() {
@@ -167,7 +166,7 @@ class KnowledgeDocumentServiceImplTest {
                 .isEqualTo(ErrorCode.KNOWLEDGE_DOCUMENT_STATE_CONFLICT.getCode());
         verify(files, never()).save(any(), any(), any());
         verify(mapper).startReplace(eq(9L), eq(1L), eq(target.key()), any());
-        verifyNoInteractions(embedding, vectors);
+        verifyNoInteractions(embedding);
     }
 
     @Test void 非法标题拒绝() {
@@ -194,7 +193,7 @@ class KnowledgeDocumentServiceImplTest {
                             .isInstanceOf(BusinessException.class).extracting("code")
                             .isEqualTo(ErrorCode.KNOWLEDGE_DOCUMENT_STATE_CONFLICT.getCode());
                 });
-        verifyNoInteractions(embedding, vectors);
+        verifyNoInteractions(embedding);
     }
 
     @Test
@@ -209,7 +208,7 @@ class KnowledgeDocumentServiceImplTest {
 
         verify(files).delete(actor, "old");
         verify(mapper).clearRetired(eq(9L), eq(1L), eq(snapshot.getContent()), eq("old"), any());
-        verifyNoInteractions(embedding, vectors);
+        verifyNoInteractions(embedding);
     }
 
     @Test
@@ -224,7 +223,7 @@ class KnowledgeDocumentServiceImplTest {
 
         verify(files).delete(actor, "pending-old");
         verify(mapper).restoreFile(eq(9L), eq(1L), eq(snapshot.getContent()), eq("pending-old"), any());
-        verifyNoInteractions(embedding, vectors);
+        verifyNoInteractions(embedding);
     }
 
     @ParameterizedTest

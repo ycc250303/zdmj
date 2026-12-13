@@ -107,7 +107,7 @@ class KnowledgeFlowIT extends IntegrationTestBase {
             Mockito.verifyNoInteractions(embedding);
             uploadId(token, "available.md", "有效资料正文");
             Mockito.doThrow(new RuntimeException("敏感检索问题标识"))
-                    .when(embedding).embed(ArgumentMatchers.any(), ArgumentMatchers.anyList());
+                    .when(embedding).embed(ArgumentMatchers.anyList());
             ApiClient.assertProblem(api.post(token, "/knowledge/retrievals",
                     "{\"query\":\"敏感检索问题标识\",\"ragDocumentIds\":null}"), 400, 8015);
             for (var event : appender.list) {
@@ -341,7 +341,7 @@ class KnowledgeFlowIT extends IntegrationTestBase {
         ApiClient.requireOk(api.delete(token, "/knowledge-document/" + failed));
         Mockito.reset(files);
         Mockito.doThrow(new IllegalStateException("embedding unavailable"))
-                .when(embedding).embed(ArgumentMatchers.any(), ArgumentMatchers.anyList());
+                .when(embedding).embed(ArgumentMatchers.anyList());
         var embeddingFailure = uploadResult(token, "retry.md", "等待重新处理");
         ApiClient.assertProblem(embeddingFailure, 500, 1008);
         String embeddingProblem = embeddingFailure.getResponse().getContentAsString();
@@ -519,7 +519,7 @@ class KnowledgeFlowIT extends IntegrationTestBase {
         jdbcTemplate.update("UPDATE knowledge_documents SET embedding_status=4 WHERE id=?", id);
         Mockito.clearInvocations(embedding);
         String view = ApiClient.requireOk(replaceResult(token, id, "new.md", "相同正文"));
-        Mockito.verify(embedding).embed(ArgumentMatchers.any(), ArgumentMatchers.anyList());
+        Mockito.verify(embedding).embed(ArgumentMatchers.anyList());
         assertThat(JsonPath.<Boolean>read(view, "$.data.searchable")).isTrue();
         assertThat(jdbcTemplate.queryForList("SELECT metadata FROM knowledge_vectors WHERE document_id=?", id))
                 .isNotEmpty().allSatisfy(row -> assertThat(row.get("metadata")).isNull());
@@ -553,7 +553,7 @@ class KnowledgeFlowIT extends IntegrationTestBase {
         var before = jdbcTemplate.queryForMap(fields, id);
         var vectors = jdbcTemplate.queryForList("SELECT * FROM knowledge_vectors WHERE document_id=?", id);
         Mockito.doThrow(new IllegalStateException("模型不可用"))
-                .when(embedding).embed(ArgumentMatchers.any(), ArgumentMatchers.anyList());
+                .when(embedding).embed(ArgumentMatchers.anyList());
         ApiClient.assertProblem(replaceResult(token, id, "new.md", "新正文"), 500, 1008);
         assertThat(jdbcTemplate.queryForMap(fields, id)).isEqualTo(before);
         assertThat(jdbcTemplate.queryForList("SELECT * FROM knowledge_vectors WHERE document_id=?", id)).isEqualTo(vectors);
@@ -612,7 +612,7 @@ class KnowledgeFlowIT extends IntegrationTestBase {
             ApiClient.assertProblem(replaceResult(token, id, "concurrent.md", "并发替换"), 409, 8016);
             ApiClient.assertProblem(api.delete(token, "/knowledge-document/" + id), 409, 8016);
             return call.callRealMethod();
-        }).when(embedding).embed(ArgumentMatchers.any(), ArgumentMatchers.anyList());
+        }).when(embedding).embed(ArgumentMatchers.anyList());
         Mockito.doAnswer(call -> {
             editTitle(token, id, "清理期间");
             return call.callRealMethod();
@@ -652,7 +652,7 @@ class KnowledgeFlowIT extends IntegrationTestBase {
             started.countDown();
             assertThat(release.await(10, TimeUnit.SECONDS)).isTrue();
             return invocation.callRealMethod();
-        }).when(embedding).embed(ArgumentMatchers.any(), ArgumentMatchers.anyList());
+        }).when(embedding).embed(ArgumentMatchers.anyList());
         try (var executor = Executors.newSingleThreadExecutor()) {
             var future = executor.submit(() -> knowledgeEmbeddingService.embed(new CurrentActor(user.getId()), id, fileKey(id)));
             try {
@@ -712,7 +712,7 @@ class KnowledgeFlowIT extends IntegrationTestBase {
                 assertThat(jdbcTemplate.queryForMap("SELECT * FROM knowledge_documents WHERE id=?", id)).isEqualTo(saved);
                 assertThat(jdbcTemplate.queryForList(
                         "SELECT * FROM knowledge_vectors WHERE document_id=? ORDER BY id", id)).isEqualTo(chunks);
-                Mockito.verify(embedding).embed(ArgumentMatchers.any(), ArgumentMatchers.anyList());
+                Mockito.verify(embedding).embed(ArgumentMatchers.anyList());
             } finally {
                 release.countDown();
             }
@@ -745,7 +745,7 @@ class KnowledgeFlowIT extends IntegrationTestBase {
             modelStarted.countDown();
             assertThat(modelRelease.await(10, TimeUnit.SECONDS)).isTrue();
             return invocation.callRealMethod();
-        }).when(embedding).embed(ArgumentMatchers.any(), ArgumentMatchers.anyList());
+        }).when(embedding).embed(ArgumentMatchers.anyList());
 
         try (var executor = Executors.newFixedThreadPool(2)) {
             java.util.concurrent.Callable<MvcResult> retry = () -> {
@@ -777,7 +777,7 @@ class KnowledgeFlowIT extends IntegrationTestBase {
         assertThat(jdbcTemplate.queryForMap("SELECT file_status,embedding_status,jsonb_exists(metadata,'pendingKey') AS pending,jsonb_exists(metadata,'retiredFile') AS retired FROM knowledge_documents WHERE id=?", id))
                 .containsEntry("file_status", 1).containsEntry("embedding_status", 3)
                 .containsEntry("pending", false).containsEntry("retired", false);
-        Mockito.verify(embedding).embed(ArgumentMatchers.any(), ArgumentMatchers.anyList());
+        Mockito.verify(embedding).embed(ArgumentMatchers.anyList());
     }
 
     @Test

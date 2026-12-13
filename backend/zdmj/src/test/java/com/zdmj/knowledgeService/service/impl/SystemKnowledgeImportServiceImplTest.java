@@ -2,8 +2,6 @@ package com.zdmj.knowledgeService.service.impl;
 
 import tools.jackson.databind.ObjectMapper;
 import com.zdmj.common.exception.BusinessException;
-import com.zdmj.common.document.DocumentTextExtractor;
-import com.zdmj.knowledgeService.config.KnowledgeDocumentConfig;
 import com.zdmj.knowledgeService.config.SystemKnowledgeImportConfig;
 import com.zdmj.knowledgeService.dto.SystemKnowledgeImportRequest;
 import com.zdmj.knowledgeService.mapper.KnowledgeDocumentMapper;
@@ -25,12 +23,17 @@ class SystemKnowledgeImportServiceImplTest {
     private final String run = "20261127T000000Z-012345abcdef";
 
     @Test
-    void 读取固定提交全文并复制字节数组() throws Exception {
+    void 重复读取使用已验证的正文快照且互不影响() throws Exception {
         var request = fixture("docs/java/test.md", "SYSTEM", false);
-        var source = service().readSources(request).getFirst();
-        assertThat(new String(source.bytes(), StandardCharsets.UTF_8)).isEqualTo("# Java\n知识内容\n");
-        byte[] changed = source.bytes(); changed[0] = 0;
-        assertThat(source.bytes()[0]).isEqualTo((byte) '#');
+        var source = service().readSources(request).getFirst().document();
+        assertThat(source.key()).isEqualTo("javaguide:docs/java/test.md");
+        Files.writeString(root.resolve("current/docs/java/test.md"), "后续修改");
+        try (var first = source.reader().get(); var second = source.reader().get()) {
+            byte[] bytes = first.readAllBytes();
+            assertThat(new String(bytes, StandardCharsets.UTF_8)).isEqualTo("# Java\n知识内容\n");
+            bytes[0] = 0;
+            assertThat(second.read()).isEqualTo((int) '#');
+        }
     }
 
     @Test
@@ -71,7 +74,6 @@ class SystemKnowledgeImportServiceImplTest {
 
     private SystemKnowledgeImportServiceImpl service() throws Exception {
         return new SystemKnowledgeImportServiceImpl(new SystemKnowledgeImportConfig(root.toRealPath().toString()), json,
-                mock(DocumentTextExtractor.class), new KnowledgeDocumentConfig(1_000_000),
                 mock(KnowledgeDocumentMapper.class), mock(KnowledgeVectorMapper.class),
                 mock(KnowledgeEmbeddingService.class), mock(TransactionTemplate.class), Clock.systemUTC());
     }

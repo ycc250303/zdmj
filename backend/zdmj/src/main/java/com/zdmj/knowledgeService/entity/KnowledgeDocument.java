@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler;
 import com.zdmj.common.model.BaseEntity;
+import com.zdmj.knowledgeService.enums.KnowledgeEmbeddingStatusEnum;
 import com.zdmj.knowledgeService.enums.KnowledgeFileStatusEnum;
 import com.zdmj.knowledgeService.enums.KnowledgeScopeEnum;
 import lombok.Data;
@@ -15,8 +16,7 @@ import java.time.LocalDateTime;
 import java.util.Map;
 
 /**
- * 知识文档实体
- * 对应表：knowledge_documents
+ * 映射 knowledge_documents，记录文档归属、来源和处理状态，判断当前版本能否检索。
  */
 @Data
 @EqualsAndHashCode(callSuper = true)
@@ -32,12 +32,12 @@ public class KnowledgeDocument extends BaseEntity {
     private Integer scope;
 
     /**
-     * 用户ID
+     * 文档所有者，对应 user_id，私有文档为所属用户编号，公共资料为空。
      */
     private Long userId;
     
     /**
-     * 私有文档为 user-{id}/{uuid}.pdf 或 .md 相对标识；系统资料为稳定来源路径。
+     * 来源标识对应 content，私有文档为 user-{id}/{uuid}.pdf 或 .md 相对标识；系统资料为稳定来源路径。
      */
     private String content;
 
@@ -45,7 +45,7 @@ public class KnowledgeDocument extends BaseEntity {
     private Integer fileStatus;
 
     /**
-     * 文档标题
+     * 文档标题，对应 title，最多 500 个字符。
      */
     private String title;
 
@@ -55,28 +55,37 @@ public class KnowledgeDocument extends BaseEntity {
     private String contentHash;
 
     /**
-     * 文档向量化状态，码值见 {@link com.zdmj.knowledgeService.enums.KnowledgeEmbeddingStatusEnum}
+     * 文档向量化状态，对应 embedding_status，码值见 {@link KnowledgeEmbeddingStatusEnum}。
      */
     private Integer embeddingStatus;
 
     /**
-     * 文档分块数量
+     * 已发布片段数，对应 chunk_count，尚未生成时为零。
      */
     private Integer chunkCount;
 
     /**
-     * 最近一次向量化完成时间
+     * 最近一次向量化完成时间，对应 last_embedded_at，复用片段时保持原值。
      */
     private LocalDateTime lastEmbeddedAt;
 
     /**
-     * 最近一次向量化错误信息
+     * 最近一次向量化错误信息，对应 last_error，处理成功时为空。
      */
     private String lastError;
 
     /**
-     * 非空文档元数据，对应 metadata；包含下载信息及替换期间的待处理标识。
+     * 非空文档元数据，对应 metadata，保存用户文件信息或系统资料来源及导入批次。
      */
     @TableField(typeHandler = JacksonTypeHandler.class)
     private Map<String, Object> metadata;
+
+    /**
+     * 判断当前版本是否可供检索，无参数。
+     * @return 文件可用且向量化成功时为真
+     */
+    public boolean searchable() {
+        return fileStatus == KnowledgeFileStatusEnum.READY.code()
+                && embeddingStatus == KnowledgeEmbeddingStatusEnum.SUCCESS.getCode();
+    }
 }

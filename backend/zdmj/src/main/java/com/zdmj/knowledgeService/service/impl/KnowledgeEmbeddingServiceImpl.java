@@ -1,15 +1,18 @@
 package com.zdmj.knowledgeService.service.impl;
 
-import com.zdmj.knowledgeService.service.EmbeddingService;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.document.DocumentTextExtractor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.knowledgeService.config.KnowledgeDocumentConfig;
+import com.zdmj.knowledgeService.dto.KnowledgeDocumentSource;
+import com.zdmj.knowledgeService.dto.PreparedKnowledgeDocument;
 import com.zdmj.knowledgeService.entity.KnowledgeDocument;
 import com.zdmj.knowledgeService.entity.KnowledgeVector;
+import com.zdmj.knowledgeService.enums.KnowledgeScopeEnum;
 import com.zdmj.knowledgeService.mapper.KnowledgeDocumentMapper;
 import com.zdmj.knowledgeService.mapper.KnowledgeVectorMapper;
+import com.zdmj.knowledgeService.service.EmbeddingService;
 import com.zdmj.knowledgeService.service.KnowledgeEmbeddingService;
 import com.zdmj.knowledgeService.service.KnowledgeFileStorageService;
 import java.io.IOException;
@@ -22,7 +25,6 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
-import java.util.function.Function;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.document.Document;
@@ -59,7 +61,7 @@ public class KnowledgeEmbeddingServiceImpl implements KnowledgeEmbeddingService 
      * 完成本人私有文档的文本提取、分块、向量生成和持久化。
      * 模型调用在事务外执行，单条条件更新登记状态，结果保存使用短事务并核对文件快照。
      *
-     * @param actor      已认证操作者，包含用于校验文档归属和调用模型的用户编号
+     * @param actor      已认证操作者，包含用于校验文档归属的用户编号
      * @param documentId 待向量化的本人私有文档编号
      * @param fileKey 本次预期处理的服务器文件标识
      * @return 本次成功提交的文档快照
@@ -70,6 +72,7 @@ public class KnowledgeEmbeddingServiceImpl implements KnowledgeEmbeddingService 
     @Override
     public KnowledgeDocument embed(CurrentActor actor, Long documentId, String fileKey) {
         // 1.按预期文件登记处理，只有成功登记的请求可以读取文件
+        checkScope(KnowledgeScopeEnum.USER, actor);
         KnowledgeDocument document = knowledgeDocumentMapper.startEmbedding(documentId, actor.userId(), fileKey,
                 LocalDateTime.now(clock));
         if (document == null) {
@@ -78,7 +81,7 @@ public class KnowledgeEmbeddingServiceImpl implements KnowledgeEmbeddingService 
         log.info("开始向量化并存储知识库: documentId={}, userId={}", documentId, actor.userId());
         try {
             // 2.在事务外提取正文并调用模型
-            var rows = generateUser(actor, fileKey);
+            var rows = generate(fileStorageProvider.getObject().openInputStream(actor, fileKey));
             KnowledgeDocument saved = save(actor, document, rows);
             log.info("向量化完成: documentId={}, chunks={}", documentId, rows.size());
             return saved;
@@ -123,52 +126,46 @@ public class KnowledgeEmbeddingServiceImpl implements KnowledgeEmbeddingService 
     }
 
     /**
-     * 提取本人文件正文并生成向量，文档归属与处理资格由调用方通过条件更新确认。
-     * @param actor 已认证操作者
-     * @param fileKey 已登记的个人文件标识
-     * @return 待发布的向量片段
+     * 为个人替换或系统导入准备文档，复用有效片段时跳过读取、解析和模型调用。
+     * @param previous 已确认归属的原文档，新增时为空
+     * @param source 业务入口验证的文件或系统正文来源
+     * @return 待发布的文档及片段
      */
     @Override
-    public List<KnowledgeVector> generateUser(CurrentActor actor, String fileKey) {
-        return generate(extract(actor, fileKey), texts -> embeddingService.embed(actor, texts));
+    public PreparedKnowledgeDocument prepare(KnowledgeDocument previous, KnowledgeDocumentSource source) {
+        if (previous != null && source.hash().equals(previous.getContentHash()) && previous.searchable()) {
+            return new PreparedKnowledgeDocument(source, true, previous.getChunkCount(), List.of());
+        }
+        var rows = generate(source.reader().get());
+        return new PreparedKnowledgeDocument(source, false, rows.size(), rows);
     }
 
     /**
-     * 使用系统资料的模型配置生成向量，供导入流程统一发布。
-     * @param text 已提取的系统资料正文
-     * @return 按正文顺序排列的向量片段
-     */
-    @Override
-    public List<KnowledgeVector> generateSystem(String text) {
-        return generate(text, embeddingService::embedSystem);
-    }
-
-    /**
-     * 生成完整正文的知识片段及对应向量，供用户文档和系统资料保存流程共用。
-     *
-     * @param text         已由文档解析器规范化的完整正文
-     * @param embed        根据一批文本生成对应向量的模型调用函数
-     * @return 按正文顺序排列的片段，包含向量、序号、内容摘要和 Token 估算数量，文档关联由保存流程设置
-     * @throws BusinessException        分块结果为空
+     * 提取完整正文并按原文顺序生成知识片段及向量，在调用模型前关闭输入流。
+     * @param input 通过来源校验后打开的正文输入流
+     * @return 包含向量、序号、内容摘要和 Token 估算数量的片段，文档关联由保存流程设置
+     * @throws BusinessException 文件读取、正文解析或分块失败
      * @throws IllegalArgumentException 模型返回空向量或包含非有限数值
-     * @throws IllegalStateException    模型返回的向量数量与文本数量不一致
+     * @throws IllegalStateException 模型返回的向量数量与文本数量不一致
      */
-    private List<KnowledgeVector> generate(String text,
-            Function<List<String>, List<float[]>> embed) {
+    private List<KnowledgeVector> generate(InputStream input) {
+        String text;
+        try (input) {
+            text = textExtractor.extractText(input, documentConfig.maxExtractedChars());
+        } catch (IOException exception) {
+            throw new BusinessException(ErrorCode.FILE_STORAGE_UNAVAILABLE, "知识文档原文件读取失败", exception);
+        }
         // 1.按统一规则拆分完整正文，拒绝没有片段的处理结果。
         List<Document> chunks = textSplitter.apply(List.of(new Document(text)));
         if (chunks.isEmpty()) {
             throw new BusinessException(ErrorCode.KNOWLEDGE_DOCUMENT_EMBEDDING_FAILED, "分块结果为空");
         }
         List<KnowledgeVector> rows = new ArrayList<>(chunks.size());
-        // 2.按模型批量上限生成向量，校验每批返回数量与文本数量一致。
+        // 2.分批调用平台模型，由嵌入服务核对返回数量。
         for (int start = 0; start < chunks.size(); start += EMBEDDING_BATCH_SIZE) {
             var texts = chunks.subList(start, Math.min(start + EMBEDDING_BATCH_SIZE, chunks.size()))
                     .stream().map(Document::getText).toList();
-            var embeddings = embed.apply(texts);
-            if (embeddings == null || embeddings.size() != texts.size()) {
-                throw new IllegalStateException("嵌入结果数量与文本数量不一致");
-            }
+            var embeddings = embeddingService.embed(texts);
             // 3.按正文顺序组装向量、片段序号、内容摘要和 Token 估算数量。
             for (int index = 0; index < texts.size(); index++) {
                 String content = texts.get(index);
@@ -177,7 +174,7 @@ public class KnowledgeEmbeddingServiceImpl implements KnowledgeEmbeddingService 
                 row.setContent(content);
                 row.setChunkIndex(start + index);
                 row.setChunkHash(hash(content));
-                row.setTokenCount(content.isBlank() ? 0 : Math.max(1, content.length() / 4));
+                row.setTokenCount(Math.max(1, content.length() / 4));
                 rows.add(row);
             }
         }
@@ -200,7 +197,7 @@ public class KnowledgeEmbeddingServiceImpl implements KnowledgeEmbeddingService 
                 throw writeError(actor, id);
             }
             // 2.最后一批写入成功后再读取应用时钟，记录实际完成时间
-            writeUser(id, actor.userId(), document.getChunkCount(), rows);
+            replace(KnowledgeScopeEnum.USER, actor, id, document.getChunkCount(), rows);
             KnowledgeDocument result = knowledgeDocumentMapper.finishEmbedding(id, actor.userId(), fileKey, rows.size(),
                     LocalDateTime.now(clock));
             if (result == null) {
@@ -211,102 +208,69 @@ public class KnowledgeEmbeddingServiceImpl implements KnowledgeEmbeddingService 
     }
 
     /**
-     * 读取知识文档原文件，按知识库配置的容量提取完整文本。
-     *
-     * @param actor    已认证操作者
-     * @param fileKey 已完成归属校验的文件标识
-     * @return 规范化后的完整文本
-     * @throws BusinessException 文本超过配置容量、文件读取失败或解析失败
-     */
-    private String extract(CurrentActor actor, String fileKey) {
-        try (InputStream input = fileStorageProvider.getObject().openInputStream(actor, fileKey)) {
-            return textExtractor.extractText(input, documentConfig.maxExtractedChars());
-        } catch (IOException exception) {
-            throw new BusinessException(ErrorCode.FILE_STORAGE_UNAVAILABLE, "知识文档原文件读取失败", exception);
-        }
-    }
-
-    /**
-     * 在调用方事务内替换已锁定的本人私有文档片段，无返回值。
-     *
-     * @param documentId 已锁定的私有文档编号
-     * @param userId     文档所属用户编号，用于限制旧片段的删除范围
-     * @param previous   当前文件原有的片段数，零表示没有旧片段
-     * @param rows       已完成向量生成且按正文顺序排列的非空片段
-     * @throws IllegalArgumentException 待写入片段为空
-     * @throws IllegalStateException    任意批次插入数量异常，由调用方事务回滚
+     * 在调用方事务内按所属范围删除旧片段，系统资料额外核对快照数量，无返回值。
+     * @param scope 服务端指定的个人或系统范围
+     * @param actor 个人文档所属的已认证操作者，系统导入为空
+     * @param documentId 已核对归属的文档编号
+     * @param expectedChunks 片段原数量，系统导入取自发布前快照
      */
     @Override
-    public void writeUser(Long documentId, Long userId, int previous, List<KnowledgeVector> rows) {
-        checkRows(rows);
-        if (previous > 0) {
-            knowledgeVectorMapper.deleteByDocumentIdAndUserId(documentId, userId);
-        }
-        write(documentId, rows);
-    }
-
-    /**
-     * 在调用方事务内替换已锁定的系统文档片段，无返回值。
-     *
-     * @param documentId     已锁定或本事务新增的系统文档编号
-     * @param expectedChunks 比较阶段读取的旧片段数量，零表示没有旧片段
-     * @param rows           已完成向量生成且按正文顺序排列的非空片段
-     * @throws IllegalArgumentException 待写入片段为空
-     * @throws IllegalStateException    删除或任意批次插入数量异常，由调用方事务回滚
-     */
-    @Override
-    public void replaceSystem(Long documentId, int expectedChunks, List<KnowledgeVector> rows) {
-        checkRows(rows);
-        if (expectedChunks > 0) {
-            deleteSystem(documentId, expectedChunks);
-        }
-        write(documentId, rows);
-    }
-
-    /**
-     * 删除已锁定系统文档的旧片段，并校验删除数量，无返回值。
-     *
-     * @param documentId     已锁定的系统文档编号
-     * @param expectedChunks 比较阶段读取的预期旧片段数量
-     * @throws IllegalStateException 删除数量与预期不一致，由调用方事务回滚
-     */
-    @Override
-    public void deleteSystem(Long documentId, int expectedChunks) {
-        if (knowledgeVectorMapper.deleteSystemByDocumentId(documentId) != expectedChunks) {
+    public void delete(KnowledgeScopeEnum scope, CurrentActor actor, Long documentId, int expectedChunks) {
+        checkScope(scope, actor);
+        if (scope == KnowledgeScopeEnum.USER) {
+            knowledgeVectorMapper.deleteByDocumentIdAndUserId(documentId, actor.userId());
+        } else if (knowledgeVectorMapper.deleteSystemByDocumentId(documentId) != expectedChunks) {
             throw new IllegalStateException("系统旧片段删除数量与读取数量不一致，文档编号=" + documentId);
         }
     }
 
     /**
-     * 设置知识片段的文档关联，并按批次完整写入，无返回值。
-     *
-     * @param documentId 片段所属文档编号
-     * @param rows       已完成向量生成且需要写入的非空片段
+     * 校验写入范围与操作身份匹配，学习路径不参与文档发布，无返回值。
+     * @param scope 业务入口指定的文档范围
+     * @param actor 个人文档所属的已认证操作者，系统导入为空
+     */
+    private void checkScope(KnowledgeScopeEnum scope, CurrentActor actor) {
+        if (scope == KnowledgeScopeEnum.USER) {
+            if (actor == null) {
+                throw new BusinessException(ErrorCode.USER_NOT_LOGIN);
+            }
+        } else if (scope != KnowledgeScopeEnum.SYSTEM || actor != null) {
+            throw new IllegalArgumentException("文档范围与写入身份不匹配");
+        }
+    }
+
+    /**
+     * 在发布事务内完整替换文档片段，先校验新片段，再按来源限制删除旧片段，无返回值。
+     * @param scope 服务端指定的个人或系统范围
+     * @param actor 个人文档所属的已认证操作者，系统导入为空
+     * @param documentId 已锁定或本事务新增的文档编号
+     * @param previous 原有片段数，零表示无需删除
+     * @param rows 按正文顺序排列的新片段
      * @throws IllegalStateException 任意批次写入数量与待写入数量不一致，由调用方事务回滚
      */
-    private void write(Long documentId, List<KnowledgeVector> rows) {
-        // 1.为全部片段设置所属文档编号，来源由检索时关联的文档提供
+    @Override
+    public void replace(KnowledgeScopeEnum scope, CurrentActor actor, Long documentId, int previous,
+            List<KnowledgeVector> rows) {
+        // 1.确认身份和新片段有效后再删除旧片段
+        if (rows == null || rows.isEmpty()) {
+            throw new IllegalArgumentException("待写入片段不能为空");
+        }
+        if (previous > 0) {
+            delete(scope, actor, documentId, previous);
+        } else {
+            checkScope(scope, actor);
+        }
+        // 2.为全部片段设置所属文档编号，来源由检索时关联的文档提供
         for (var row : rows) {
             row.setDocumentId(documentId);
         }
-        // 2.按数据库批量上限写入片段，任意批次数量异常时立即终止。
+        // 3.按数据库批量上限写入片段，任意批次数量异常时立即终止。
         for (int start = 0; start < rows.size(); start += INSERT_BATCH_SIZE) {
             var batch = rows.subList(start, Math.min(start + INSERT_BATCH_SIZE, rows.size()));
             int inserted = knowledgeVectorMapper.batchInsert(batch);
             if (inserted != batch.size()) {
                 throw new IllegalStateException("向量写入数量与分块数量不一致，expected=" + batch.size() + "，actual=" + inserted);
             }
-        }
-    }
-
-    /**
-     * 校验片段集合满足完整替换契约，无返回值。
-     * @param rows 待写入的非空片段集合
-     * @throws IllegalArgumentException 集合为空或没有片段
-     */
-    private static void checkRows(List<KnowledgeVector> rows) {
-        if (rows == null || rows.isEmpty()) {
-            throw new IllegalArgumentException("待写入片段不能为空");
         }
     }
 

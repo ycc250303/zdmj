@@ -65,13 +65,13 @@ class EmbeddingHttpConfigTest {
                         assertThat(context).hasNotFailed();
                         assertThat(context).hasSingleBean(EmbeddingModel.class);
                         var service = context.getBean(EmbeddingService.class);
-                        assertThat(service.embedSystem(List.of("技术资料")).getFirst())
+                        assertThat(service.embed(List.of("技术资料")).getFirst())
                                 .containsExactly(1.0F, 0.0F);
                         assertThat(authorization.get()).isEqualTo("Bearer embedding-key");
                         var json = new ObjectMapper().readTree(body.get());
                         assertThat(json.path("model").asText()).isEqualTo("text-embedding-v4");
                         assertThat(json.path("dimensions").asInt()).isEqualTo(1024);
-                        assertThatThrownBy(() -> service.embedSystem(List.of("技术资料")))
+                        assertThatThrownBy(() -> service.embed(List.of("技术资料")))
                                 .isInstanceOf(RuntimeException.class);
                         assertThat(requests).hasValue(2);
                     });
