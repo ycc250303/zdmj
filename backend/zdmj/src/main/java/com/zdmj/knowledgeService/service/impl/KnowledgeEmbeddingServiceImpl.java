@@ -1,6 +1,6 @@
 package com.zdmj.knowledgeService.service.impl;
 
-import com.zdmj.aiService.api.EmbeddingGateway;
+import com.zdmj.knowledgeService.service.EmbeddingService;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.document.DocumentTextExtractor;
 import com.zdmj.common.exception.BusinessException;
@@ -45,7 +45,7 @@ public class KnowledgeEmbeddingServiceImpl implements KnowledgeEmbeddingService 
     private static final int INSERT_BATCH_SIZE = 500;
 
     private final TextSplitter textSplitter;
-    private final EmbeddingGateway embeddingGateway;
+    private final EmbeddingService embeddingService;
     private final KnowledgeDocumentMapper knowledgeDocumentMapper;
     private final KnowledgeVectorMapper knowledgeVectorMapper;
     private final DocumentTextExtractor textExtractor;
@@ -130,7 +130,7 @@ public class KnowledgeEmbeddingServiceImpl implements KnowledgeEmbeddingService 
      */
     @Override
     public List<KnowledgeVector> generateUser(CurrentActor actor, String fileKey) {
-        return generate(extract(actor, fileKey), texts -> embeddingGateway.embed(actor, texts));
+        return generate(extract(actor, fileKey), texts -> embeddingService.embed(actor, texts));
     }
 
     /**
@@ -140,7 +140,7 @@ public class KnowledgeEmbeddingServiceImpl implements KnowledgeEmbeddingService 
      */
     @Override
     public List<KnowledgeVector> generateSystem(String text) {
-        return generate(text, embeddingGateway::embedSystem);
+        return generate(text, embeddingService::embedSystem);
     }
 
     /**

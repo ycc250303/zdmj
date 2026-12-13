@@ -240,7 +240,6 @@ public class KnowledgeDocumentServiceImpl implements KnowledgeDocumentService {
                 metadata(request), LocalDateTime.now(clock));
         if (result == null) {
             KnowledgeDocument current = getOwned(actor, id);
-            checkReady(current);
             if (key != null && !key.equals(current.getContent())) {
                 throw new BusinessException(ErrorCode.VALIDATION_ERROR, "替换原文件请提交文件表单");
             }

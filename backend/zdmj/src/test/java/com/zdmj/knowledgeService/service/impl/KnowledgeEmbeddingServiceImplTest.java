@@ -1,6 +1,6 @@
 package com.zdmj.knowledgeService.service.impl;
 
-import com.zdmj.aiService.api.EmbeddingGateway;
+import com.zdmj.knowledgeService.service.EmbeddingService;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
@@ -57,7 +57,7 @@ class KnowledgeEmbeddingServiceImplTest {
     private final CurrentActor actor = new CurrentActor(1L);
 
     private final TextSplitter textSplitter = Mockito.mock(TextSplitter.class);
-    private final EmbeddingGateway embeddingGateway = Mockito.mock(EmbeddingGateway.class);
+    private final EmbeddingService embeddingService = Mockito.mock(EmbeddingService.class);
     private final KnowledgeDocumentMapper knowledgeDocumentMapper = Mockito.mock(KnowledgeDocumentMapper.class);
     private final KnowledgeVectorMapper knowledgeVectorMapper = Mockito.mock(KnowledgeVectorMapper.class);
     private final KnowledgeFileStorageService fileStorageService = Mockito.mock(KnowledgeFileStorageService.class);
@@ -89,7 +89,7 @@ class KnowledgeEmbeddingServiceImplTest {
 
         assertEquals(ErrorCode.KNOWLEDGE_DOCUMENT_NOT_FOUND.getCode(), vectorize.getCode());
         verify(knowledgeDocumentMapper, never()).lockEmbedding(any(), any(), any());
-        Mockito.verifyNoInteractions(textExtractor, textSplitter, embeddingGateway, knowledgeVectorMapper);
+        Mockito.verifyNoInteractions(textExtractor, textSplitter, embeddingService, knowledgeVectorMapper);
     }
 
     @Test
@@ -112,7 +112,7 @@ class KnowledgeEmbeddingServiceImplTest {
             return "项目说明";
         });
         when(textSplitter.apply(any())).thenReturn(List.of(new Document("项目说明")));
-        when(embeddingGateway.embed(any(), anyList())).thenAnswer(invocation -> {
+        when(embeddingService.embed(any(), anyList())).thenAnswer(invocation -> {
             assertFalse(inWrite.get());
             return List.of(new float[] {0.25f});
         });
@@ -130,11 +130,11 @@ class KnowledgeEmbeddingServiceImplTest {
         assertThat(completed.getLastEmbeddedAt()).isNotNull();
 
         verify(knowledgeDocumentMapper).finishEmbedding(eq(110L), eq(1L), eq(kd.getContent()), eq(1), any());
-        InOrder order = inOrder(fileStorageService, textExtractor, input, embeddingGateway, knowledgeVectorMapper);
+        InOrder order = inOrder(fileStorageService, textExtractor, input, embeddingService, knowledgeVectorMapper);
         order.verify(fileStorageService).openInputStream(Mockito.same(actor), Mockito.eq(kd.getContent()));
         order.verify(textExtractor).extractText(input, documentConfig.maxExtractedChars());
         order.verify(input).close();
-        order.verify(embeddingGateway).embed(Mockito.same(actor), anyList());
+        order.verify(embeddingService).embed(Mockito.same(actor), anyList());
         order.verify(knowledgeVectorMapper).deleteByDocumentIdAndUserId(110L, 1L);
         order.verify(knowledgeVectorMapper).batchInsert(any());
     }
@@ -147,7 +147,7 @@ class KnowledgeEmbeddingServiceImplTest {
         when(textExtractor.extractText(input, documentConfig.maxExtractedChars())).thenReturn("正文");
         when(textSplitter.apply(any())).thenReturn(IntStream.range(0, 11)
                 .mapToObj(index -> new Document("正文" + index)).toList());
-        when(embeddingGateway.embed(any(), anyList()))
+        when(embeddingService.embed(any(), anyList()))
                 .thenReturn(IntStream.range(0, 10).mapToObj(index -> new float[] {0.5f}).toList())
                 .thenThrow(new RuntimeException("embed down"));
         KnowledgeEmbeddingServiceImpl service = newService();
@@ -158,7 +158,7 @@ class KnowledgeEmbeddingServiceImplTest {
         verify(knowledgeDocumentMapper).failEmbedding(any(), eq(1L), any(), any(), any());
         verify(knowledgeVectorMapper, never()).deleteByDocumentIdAndUserId(120L, 1L);
         verify(knowledgeVectorMapper, never()).batchInsert(any());
-        verify(embeddingGateway, times(2)).embed(any(), anyList());
+        verify(embeddingService, times(2)).embed(any(), anyList());
     }
 
     @Test
@@ -170,14 +170,14 @@ class KnowledgeEmbeddingServiceImplTest {
         when(fileStorageService.openInputStream(actor, loaded.getContent())).thenReturn(input);
         when(textExtractor.extractText(input, documentConfig.maxExtractedChars())).thenReturn("旧正文");
         when(textSplitter.apply(any())).thenReturn(List.of(new Document("旧正文")));
-        doReturn(List.of(new float[] {0.5f})).when(embeddingGateway).embed(any(), anyList());
+        doReturn(List.of(new float[] {0.5f})).when(embeddingService).embed(any(), anyList());
         KnowledgeEmbeddingServiceImpl service = newService();
 
         BusinessException ex = assertThrows(BusinessException.class, () -> service.embed(actor, 130L, loaded.getContent()));
 
         assertEquals(ErrorCode.KNOWLEDGE_DOCUMENT_STATE_CONFLICT.getCode(), ex.getCode());
         verify(knowledgeVectorMapper, never()).batchInsert(any());
-        verify(embeddingGateway).embed(any(), anyList());
+        verify(embeddingService).embed(any(), anyList());
     }
 
     @Test
@@ -194,7 +194,7 @@ class KnowledgeEmbeddingServiceImplTest {
         assertEquals(ErrorCode.FILE_STORAGE_UNAVAILABLE, failure.getErrorCode());
         assertEquals(cause, failure.getCause());
         verify(input).close();
-        Mockito.verifyNoInteractions(textSplitter, embeddingGateway, knowledgeVectorMapper);
+        Mockito.verifyNoInteractions(textSplitter, embeddingService, knowledgeVectorMapper);
         verify(knowledgeDocumentMapper).failEmbedding(any(), eq(1L), any(), any(), any());
     }
 
@@ -210,7 +210,7 @@ class KnowledgeEmbeddingServiceImplTest {
                 () -> newService().embed(actor, 150L, document.getContent())));
 
         verify(input).close();
-        Mockito.verifyNoInteractions(textSplitter, embeddingGateway, knowledgeVectorMapper);
+        Mockito.verifyNoInteractions(textSplitter, embeddingService, knowledgeVectorMapper);
         verify(knowledgeDocumentMapper).failEmbedding(any(), eq(1L), any(), any(), any());
     }
 
@@ -223,7 +223,7 @@ class KnowledgeEmbeddingServiceImplTest {
         when(fileStorageService.openInputStream(actor, document.getContent())).thenReturn(input);
         when(textExtractor.extractText(input, documentConfig.maxExtractedChars())).thenReturn("文档");
         when(textSplitter.apply(any())).thenReturn(List.of(new Document("文档")));
-        when(embeddingGateway.embed(any(), anyList())).thenReturn(List.of(new float[]{0.25f}));
+        when(embeddingService.embed(any(), anyList())).thenReturn(List.of(new float[]{0.25f}));
         when(knowledgeVectorMapper.batchInsert(any())).thenReturn(count);
 
         var failure = assertThrows(IllegalStateException.class,
@@ -245,7 +245,7 @@ class KnowledgeEmbeddingServiceImplTest {
                 .isEqualTo(ErrorCode.KNOWLEDGE_DOCUMENT_STATE_CONFLICT.getCode());
 
         verify(knowledgeDocumentMapper, never()).lockEmbedding(any(), any(), any());
-        verifyNoInteractions(fileStorageService, textExtractor, textSplitter, embeddingGateway, knowledgeVectorMapper);
+        verifyNoInteractions(fileStorageService, textExtractor, textSplitter, embeddingService, knowledgeVectorMapper);
     }
 
     @Test
@@ -257,7 +257,7 @@ class KnowledgeEmbeddingServiceImplTest {
                 .isInstanceOf(BusinessException.class).extracting("code")
                 .isEqualTo(ErrorCode.KNOWLEDGE_DOCUMENT_STATE_CONFLICT.getCode());
 
-        verifyNoInteractions(fileStorageService, textExtractor, textSplitter, embeddingGateway, knowledgeVectorMapper);
+        verifyNoInteractions(fileStorageService, textExtractor, textSplitter, embeddingService, knowledgeVectorMapper);
     }
 
     @Test
@@ -277,7 +277,7 @@ class KnowledgeEmbeddingServiceImplTest {
 
     private KnowledgeEmbeddingServiceImpl newService(TransactionTemplate transactionTemplate) {
         return new KnowledgeEmbeddingServiceImpl(
-                textSplitter, embeddingGateway, knowledgeDocumentMapper, knowledgeVectorMapper,
+                textSplitter, embeddingService, knowledgeDocumentMapper, knowledgeVectorMapper,
                 textExtractor, new StaticListableBeanFactory(Map.of("fileStorageService", fileStorageService))
                         .getBeanProvider(KnowledgeFileStorageService.class),
                 transactionTemplate, documentConfig, Clock.system(ZoneId.of("Asia/Shanghai")));

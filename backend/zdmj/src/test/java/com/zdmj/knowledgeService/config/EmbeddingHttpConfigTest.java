@@ -1,8 +1,10 @@
-package com.zdmj.aiService.config;
+package com.zdmj.knowledgeService.config;
 
 import tools.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
-import com.zdmj.aiService.service.impl.EmbeddingGatewayImpl;
+import com.zdmj.common.config.OpenAiClientResources;
+import com.zdmj.knowledgeService.service.EmbeddingService;
+import com.zdmj.knowledgeService.service.impl.EmbeddingServiceImpl;
 import io.micrometer.observation.ObservationRegistry;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -22,7 +24,7 @@ class EmbeddingHttpConfigTest {
     void 平台嵌入缺少密钥_启动立即失败() {
         new ApplicationContextRunner()
                 .withConfiguration(AutoConfigurations.of(OpenAiEmbeddingAutoConfiguration.class))
-                .withUserConfiguration(EmbeddingGatewayImpl.class)
+                .withUserConfiguration(EmbeddingConfig.class, OpenAiClientResources.class, EmbeddingServiceImpl.class)
                 .withBean(ObservationRegistry.class, ObservationRegistry::create)
                 .withPropertyValues("spring.ai.openai.base-url=http://127.0.0.1", "spring.ai.openai.api-key=")
                 .run(context -> assertThat(context.getStartupFailure())
@@ -33,8 +35,10 @@ class EmbeddingHttpConfigTest {
     @Test
     void 平台嵌入发送配置模型与维度且供应商错误只调用一次() throws Exception {
         var requests = new AtomicInteger(); var body = new AtomicReference<String>();
+        var authorization = new AtomicReference<String>();
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/v1/embeddings", exchange -> {
+            authorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
             body.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
             int index = requests.incrementAndGet();
             String response = index == 1
@@ -50,21 +54,24 @@ class EmbeddingHttpConfigTest {
             new ApplicationContextRunner()
                     .withConfiguration(AutoConfigurations.of(RestClientAutoConfiguration.class,
                             OpenAiEmbeddingAutoConfiguration.class))
-                    .withUserConfiguration(EmbeddingGatewayImpl.class)
+                    .withUserConfiguration(EmbeddingConfig.class, OpenAiClientResources.class, EmbeddingServiceImpl.class)
                     .withBean(ObservationRegistry.class, ObservationRegistry::create)
                     .withPropertyValues("spring.ai.openai.base-url=http://127.0.0.1:" + server.getAddress().getPort(),
-                            "spring.ai.openai.api-key=test-only", "spring.ai.openai.max-retries=0",
+                            "spring.ai.openai.api-key=common-key", "spring.ai.openai.max-retries=0",
+                            "spring.ai.openai.embedding.api-key=embedding-key",
                             "spring.ai.openai.embedding.model=text-embedding-v4",
                             "spring.ai.openai.embedding.dimensions=1024")
                     .run(context -> {
                         assertThat(context).hasNotFailed();
-                        var gateway = new EmbeddingGatewayImpl(context.getBean(EmbeddingModel.class));
-                        assertThat(gateway.embedSystem(List.of("技术资料")).getFirst())
+                        assertThat(context).hasSingleBean(EmbeddingModel.class);
+                        var service = context.getBean(EmbeddingService.class);
+                        assertThat(service.embedSystem(List.of("技术资料")).getFirst())
                                 .containsExactly(1.0F, 0.0F);
+                        assertThat(authorization.get()).isEqualTo("Bearer embedding-key");
                         var json = new ObjectMapper().readTree(body.get());
                         assertThat(json.path("model").asText()).isEqualTo("text-embedding-v4");
                         assertThat(json.path("dimensions").asInt()).isEqualTo(1024);
-                        assertThatThrownBy(() -> gateway.embedSystem(List.of("技术资料")))
+                        assertThatThrownBy(() -> service.embedSystem(List.of("技术资料")))
                                 .isInstanceOf(RuntimeException.class);
                         assertThat(requests).hasValue(2);
                     });

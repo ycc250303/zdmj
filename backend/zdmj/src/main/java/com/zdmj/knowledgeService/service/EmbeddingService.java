@@ -1,4 +1,4 @@
-package com.zdmj.aiService.api;
+package com.zdmj.knowledgeService.service;
 
 import java.util.List;
 
@@ -7,9 +7,9 @@ import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
 
 /**
- * 平台嵌入入口。向量使用 {@code spring.ai.openai} 的默认嵌入配置，不使用用户对话密钥。
+ * 为知识文档、系统资料和检索问题提供文本向量化能力，统一使用平台凭据。
  */
-public interface EmbeddingGateway {
+public interface EmbeddingService {
 
     /**
      * 为服务器命令行导入计算平台向量。
@@ -18,11 +18,10 @@ public interface EmbeddingGateway {
      */
     List<float[]> embedSystem(List<String> texts);
 
-
     /**
      * 按文本顺序计算向量。
      *
-     * @param actor 当前操作者，用户主键为空时抛出 {@link ErrorCode#USER_NOT_LOGIN}
+     * @param actor 当前操作者，缺失时抛出 {@link ErrorCode#USER_NOT_LOGIN}
      * @param texts 待嵌入文本，空列表或空白项抛出 {@link IllegalArgumentException}
      * @return 与 {@code texts} 顺序一致的向量
      * @throws BusinessException        用户未登录

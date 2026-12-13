@@ -101,11 +101,13 @@ class ModuleArchitectureTest {
             .should().dependOnClassesThat().resideInAPackage("com.zdmj.jobService..");
 
     @ArchTest
-    static final ArchRule embedding_model_stays_inside_ai = noClasses()
-            .that().resideOutsideOfPackage("com.zdmj.aiService..")
+    static final ArchRule embedding_model_stays_inside_knowledge = noClasses()
+            .that().resideOutsideOfPackage("com.zdmj.knowledgeService..")
             .should().dependOnClassesThat().haveFullyQualifiedName(
                     "org.springframework.ai.embedding.EmbeddingModel")
-            .as("只有 aiService 依赖 EmbeddingModel");
+            .orShould().dependOnClassesThat().haveFullyQualifiedName(
+                    "org.springframework.ai.openai.OpenAiEmbeddingModel")
+            .as("只有 knowledgeService 依赖嵌入模型");
 
     @ArchTest
     static final ArchRule role_detection_implementation_stays_inside_job = noClasses()

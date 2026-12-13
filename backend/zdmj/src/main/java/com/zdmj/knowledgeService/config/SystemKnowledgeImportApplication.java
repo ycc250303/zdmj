@@ -2,13 +2,12 @@ package com.zdmj.knowledgeService.config;
 
 import com.baomidou.mybatisplus.autoconfigure.MybatisPlusAutoConfiguration;
 import tools.jackson.databind.ObjectMapper;
-import com.zdmj.aiService.api.EmbeddingGateway;
+import com.zdmj.common.config.OpenAiClientResources;
 import com.zdmj.common.config.MybatisObjectHandlerConfig;
 import com.zdmj.common.config.MybatisPlusConfig;
 import com.zdmj.common.config.TimeConfiguration;
 import com.zdmj.common.document.DocumentTextExtractor;
-import com.zdmj.knowledgeService.config.EmbeddingConfig;
-import com.zdmj.knowledgeService.config.SystemKnowledgeImportConfig;
+import com.zdmj.knowledgeService.service.impl.EmbeddingServiceImpl;
 import com.zdmj.knowledgeService.dto.SystemKnowledgeImportRequest;
 import com.zdmj.knowledgeService.dto.SystemKnowledgeImportResult;
 import com.zdmj.knowledgeService.service.SystemKnowledgeImportService;
@@ -29,8 +28,6 @@ import org.springframework.boot.transaction.autoconfigure.TransactionAutoConfigu
 import org.springframework.boot.restclient.autoconfigure.RestClientAutoConfiguration;
 import org.springframework.boot.micrometer.observation.autoconfigure.ObservationAutoConfiguration;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
-import org.springframework.context.annotation.ComponentScan;
-import org.springframework.context.annotation.FilterType;
 import org.springframework.context.annotation.Import;
 import org.springframework.core.env.MapPropertySource;
 
@@ -41,12 +38,11 @@ import org.springframework.core.env.MapPropertySource;
 @ImportAutoConfiguration({DataSourceAutoConfiguration.class, DataSourceTransactionManagerAutoConfiguration.class,
         TransactionAutoConfiguration.class, MybatisPlusAutoConfiguration.class, JacksonAutoConfiguration.class,
         RestClientAutoConfiguration.class, ObservationAutoConfiguration.class, OpenAiEmbeddingAutoConfiguration.class})
-@Import({EmbeddingConfig.class, MybatisPlusConfig.class, MybatisObjectHandlerConfig.class, TimeConfiguration.class,
+@Import({EmbeddingConfig.class, EmbeddingServiceImpl.class, OpenAiClientResources.class,
+        MybatisPlusConfig.class, MybatisObjectHandlerConfig.class, TimeConfiguration.class,
         DocumentTextExtractor.class, KnowledgeEmbeddingServiceImpl.class, SystemKnowledgeImportServiceImpl.class})
 @EnableConfigurationProperties(SystemKnowledgeImportConfig.class)
 @MapperScan("com.zdmj.knowledgeService.mapper")
-@ComponentScan(basePackages = "com.zdmj.aiService", useDefaultFilters = false,
-        includeFilters = @ComponentScan.Filter(type = FilterType.ASSIGNABLE_TYPE, classes = EmbeddingGateway.class))
 public class SystemKnowledgeImportApplication {
     /**
      * 校验命令行，启动独立处理上下文，等待数据库提交并关闭资源后输出成功摘要。

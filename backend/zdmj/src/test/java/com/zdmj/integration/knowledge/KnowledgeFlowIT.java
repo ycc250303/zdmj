@@ -5,7 +5,7 @@ import ch.qos.logback.classic.spi.ThrowableProxyUtil;
 import ch.qos.logback.core.read.ListAppender;
 
 import com.jayway.jsonpath.JsonPath;
-import com.zdmj.aiService.api.EmbeddingGateway;
+import com.zdmj.knowledgeService.service.EmbeddingService;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
@@ -260,7 +260,7 @@ class KnowledgeFlowIT extends IntegrationTestBase {
     private KnowledgeFileStorageService files;
 
     @MockitoSpyBean
-    private EmbeddingGateway embedding;
+    private EmbeddingService embedding;
 
     @MockitoSpyBean
     private com.zdmj.aiService.api.ModelGateway modelGateway;

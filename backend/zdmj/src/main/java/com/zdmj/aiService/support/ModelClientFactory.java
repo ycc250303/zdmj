@@ -1,26 +1,21 @@
 package com.zdmj.aiService.support;
 
-import com.openai.client.OpenAIClientImpl;
 import com.openai.core.ClientOptions;
-import com.openai.core.Timeout;
 import com.zdmj.aiService.enums.ModelCode;
+import com.zdmj.common.config.OpenAiClientResources;
+import io.micrometer.observation.ObservationRegistry;
 import java.io.IOException;
 import okhttp3.Interceptor;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
 import okio.Okio;
-import io.micrometer.observation.ObservationRegistry;
-import jakarta.annotation.PreDestroy;
-import java.time.Duration;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.openai.OpenAiChatOptions;
-import org.springframework.ai.openai.OpenAiEmbeddingModel;
-import org.springframework.ai.openai.OpenAiEmbeddingOptions;
-import org.springframework.ai.openai.http.okhttp.SpringAiOpenAiHttpClient;
+import org.springframework.context.annotation.Bean;
 import org.springframework.stereotype.Component;
 
 /**
- * 统一创建业务对话、连通性探测和平台嵌入模型，并管理这些模型共用的网络与执行资源。
+ * 创建用户对话和连通性探测使用的模型，并提供流式响应取消处理。
  */
 @Component
 public class ModelClientFactory {
@@ -33,25 +28,29 @@ public class ModelClientFactory {
     private static final int PROBE_CONNECT_TIMEOUT_MS = 5_000;
     /** 连通性探测读取超时，单位为毫秒。 */
     private static final int PROBE_READ_TIMEOUT_MS = 30_000;
-    /** 平台嵌入读取超时，单位为毫秒。 */
-    private static final int EMBEDDING_READ_TIMEOUT_MS = 120_000;
 
     private final ObservationRegistry observationRegistry;
-    private final SpringAiOpenAiHttpClient httpClient;
-    private final ClientOptions sharedClientOptions;
+    private final OpenAiClientResources resources;
 
     /**
-     * 创建模型客户端工厂，初始化模型调用共用的资源。
+     * 创建使用共享连接资源的对话模型工厂。
      *
-     * @param observationRegistry 应用观测注册表，用于记录模型及网络请求的观测信息
+     * @param observationRegistry 记录对话模型调用的观测注册表
+     * @param resources 应用共享的模型连接资源
      */
-    public ModelClientFactory(ObservationRegistry observationRegistry) {
-        // 1.创建接入应用观测和流式响应关闭处理的共享 HTTP 客户端。
+    public ModelClientFactory(ObservationRegistry observationRegistry, OpenAiClientResources resources) {
         this.observationRegistry = observationRegistry;
-        this.httpClient = SpringAiOpenAiHttpClient.builder().observationRegistry(observationRegistry)
-                .interceptor(this::cancelStreamingCallOnClose).build();
-        // 2.创建管理共享资源生命周期的配置模板，实际调用时使用已校验的密钥覆盖空值。
-        this.sharedClientOptions = ClientOptions.builder().httpClient(httpClient).apiKey("").maxRetries(0).build();
+        this.resources = resources;
+    }
+
+    /**
+     * 为应用的模型客户端提供流式响应取消处理，无参数。
+     *
+     * @return 在关闭流式响应时取消当前网络请求的拦截器
+     */
+    @Bean
+    public static Interceptor openAiStreamingInterceptor() {
+        return ModelClientFactory::cancelStreamingCallOnClose;
     }
 
     /**
@@ -77,22 +76,6 @@ public class ModelClientFactory {
     }
 
     /**
-     * 创建用于将文本转换为向量的平台嵌入模型。
-     *
-     * @param baseUrl 平台模型服务的根地址，不包含末尾斜线和版本路径
-     * @param apiKey 已校验的平台模型密钥
-     * @param options 嵌入模型名称、向量维度等默认选项
-     * @return 使用平台凭据和嵌入专属连接配置的模型
-     */
-    public OpenAiEmbeddingModel buildEmbeddingModel(String baseUrl, String apiKey, OpenAiEmbeddingOptions options) {
-        // 1.使用平台连接配置创建同步客户端，并装配嵌入选项和应用观测注册表。
-        return OpenAiEmbeddingModel.builder()
-                .openAiClient(new OpenAIClientImpl(clientOptions(baseUrl, apiKey,
-                        CHAT_CONNECT_TIMEOUT_MS, EMBEDDING_READ_TIMEOUT_MS)))
-                .options(options).observationRegistry(observationRegistry).build();
-    }
-
-    /**
      * 根据模型目录项和密钥创建指定用途的对话模型。
      *
      * @param model 对话模型的目录项
@@ -104,9 +87,10 @@ public class ModelClientFactory {
         // 1.按业务或探测入口选择连接和读取超时，禁止 SDK 自动重试。
         int connectTimeout = connectivityProbe ? PROBE_CONNECT_TIMEOUT_MS : CHAT_CONNECT_TIMEOUT_MS;
         int readTimeout = connectivityProbe ? PROBE_READ_TIMEOUT_MS : CHAT_READ_TIMEOUT_MS;
-        ClientOptions clientOptions = clientOptions(model.baseUrl(), apiKey, connectTimeout, readTimeout);
+        ClientOptions clientOptions = resources.clientOptions(model.baseUrl(), apiKey, connectTimeout, readTimeout);
         // 2.业务调用和连通性探测共用客户端装配，分别使用对应的模型选项。
-        return new ModelClient(httpClient, clientOptions, chatOptions(model, connectivityProbe), observationRegistry);
+        return new ModelClient(resources.transport(), clientOptions, chatOptions(model, connectivityProbe),
+                observationRegistry);
     }
 
     /**
@@ -128,31 +112,13 @@ public class ModelClientFactory {
     }
 
     /**
-     * 生成当前模型调用的客户端连接与认证配置。
-     *
-     * @param baseUrl 模型服务的根地址，不包含末尾斜线和版本路径
-     * @param apiKey 当前调用使用的模型密钥
-     * @param connectTimeoutMs 建立连接的超时时间，单位为毫秒
-     * @param readTimeoutMs 等待网络读取的超时时间，单位为毫秒
-     * @return 复用共享资源并包含当前地址、密钥及超时设置的客户端配置
-     */
-    private ClientOptions clientOptions(String baseUrl, String apiKey, int connectTimeoutMs, int readTimeoutMs) {
-        // 1.设置连接和空闲读取超时，写入和整个请求不设置超时上限。
-        Timeout timeout = Timeout.builder().connect(Duration.ofMillis(connectTimeoutMs))
-                .read(Duration.ofMillis(readTimeoutMs)).write(Duration.ZERO).request(Duration.ZERO).build();
-        // 2.基于共享配置写入本次调用的版本路径、密钥和请求标识，并关闭自动重试。
-        return sharedClientOptions.toBuilder().baseUrl(baseUrl + "/v1").apiKey(apiKey)
-                .timeout(timeout).maxRetries(0).putHeader("User-Agent", "spring-ai").build();
-    }
-
-    /**
      * 获取 HTTP 响应，并为流式响应装配支持安全取消的正文输入源。
      *
      * @param chain 当前 HTTP 请求的拦截器调用链，提供请求及其网络调用对象
      * @return 流式响应返回已适配的响应，其他响应保持原样返回
      * @throws IOException HTTP 请求执行失败时抛出
      */
-    private Response cancelStreamingCallOnClose(Interceptor.Chain chain) throws IOException {
+    private static Response cancelStreamingCallOnClose(Interceptor.Chain chain) throws IOException {
         // 1.执行请求并读取响应类型，仅对服务端事件流的正文进行适配。
         Response response = chain.proceed(chain.request());
         ResponseBody body = response.body();
@@ -163,15 +129,5 @@ public class ModelClientFactory {
         // 2.包装正文输入源，使关闭正文时先取消网络调用，再等待读取结束后释放输入源。
         return response.newBuilder().body(ResponseBody.create(body.contentType(), body.contentLength(),
                 Okio.buffer(new ModelResponseSource(body.source(), chain.call())))).build();
-    }
-
-    /**
-     * 在应用停止时释放工厂管理的共享网络与执行资源。
-     *
-     * <p>输入参数：无。返回值：无。
-     */
-    @PreDestroy
-    public void close() {
-        sharedClientOptions.close();
     }
 }

@@ -1,6 +1,6 @@
 package com.zdmj.knowledgeService.service.impl;
 
-import com.zdmj.aiService.api.EmbeddingGateway;
+import com.zdmj.knowledgeService.service.EmbeddingService;
 import com.zdmj.aiService.api.ModelGateway;
 import com.zdmj.aiService.api.ModelRequest;
 import com.zdmj.common.context.AiObservations;
@@ -56,7 +56,7 @@ public class KnowledgeRagServiceImpl implements KnowledgeRagService {
 
     private static final String CONTEXT_SEPARATOR = "\n\n---\n\n";
 
-    private final EmbeddingGateway embeddingGateway;
+    private final EmbeddingService embeddingService;
     private final RagConfig ragConfig;
     private final KnowledgeDocumentMapper knowledgeDocumentMapper;
     private final KnowledgeVectorMapper knowledgeVectorMapper;
@@ -411,7 +411,7 @@ public class KnowledgeRagServiceImpl implements KnowledgeRagService {
     private List<float[]> embedQueries(CurrentActor actor, List<String> queries) {
         List<float[]> vectors;
         try {
-            vectors = embeddingGateway.embed(actor, queries);
+            vectors = embeddingService.embed(actor, queries);
         } catch (BusinessException exception) {
             throw new BusinessException(exception.getErrorCode(), exception.getErrorCode().getMessage(), exception);
         } catch (IllegalArgumentException | IllegalStateException | NullPointerException exception) {
