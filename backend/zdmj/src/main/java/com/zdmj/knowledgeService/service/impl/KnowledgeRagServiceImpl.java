@@ -1,8 +1,6 @@
 package com.zdmj.knowledgeService.service.impl;
 
 import com.zdmj.knowledgeService.service.EmbeddingService;
-import com.zdmj.aiService.api.ModelGateway;
-import com.zdmj.aiService.api.ModelRequest;
 import com.zdmj.common.context.AiObservations;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
@@ -18,6 +16,9 @@ import com.zdmj.knowledgeService.enums.KnowledgeScopeEnum;
 import com.zdmj.knowledgeService.mapper.KnowledgeDocumentMapper;
 import com.zdmj.knowledgeService.mapper.KnowledgeVectorMapper;
 import com.zdmj.knowledgeService.service.KnowledgeEmbeddingService;
+import com.zdmj.llmService.api.ModelGateway;
+import com.zdmj.llmService.api.ModelRequest;
+
 import io.micrometer.observation.Observation;
 import io.micrometer.observation.ObservationRegistry;
 import java.util.ArrayList;

@@ -10,16 +10,19 @@ import org.springframework.ai.chat.prompt.ChatOptions;
 import com.openai.errors.OpenAIException;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import com.zdmj.aiService.dto.ResolvedModelConfig;
-import com.zdmj.aiService.dto.UserLlmConfigRequest;
-import com.zdmj.aiService.enums.ModelCode;
-import com.zdmj.aiService.mapper.UserLlmConfigMapper;
-import com.zdmj.aiService.support.ModelClientFactory;
 import org.springframework.security.crypto.encrypt.TextEncryptor;
-import com.zdmj.aiService.entity.UserLlmConfig;
+
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
+import com.zdmj.llmService.dto.ResolvedModelConfig;
+import com.zdmj.llmService.dto.UserLlmConfigRequest;
+import com.zdmj.llmService.entity.UserLlmConfig;
+import com.zdmj.llmService.enums.ModelCode;
+import com.zdmj.llmService.mapper.UserLlmConfigMapper;
+import com.zdmj.llmService.service.impl.UserLlmConfigServiceImpl;
+import com.zdmj.llmService.support.ModelClientFactory;
+
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;

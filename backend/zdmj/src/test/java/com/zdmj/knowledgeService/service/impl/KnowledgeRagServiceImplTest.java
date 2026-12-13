@@ -7,10 +7,10 @@ import ch.qos.logback.core.read.ListAppender;
 
 import tools.jackson.databind.ObjectMapper;
 import com.zdmj.knowledgeService.service.EmbeddingService;
-import com.zdmj.aiService.api.ModelGateway;
-import com.zdmj.aiService.api.ModelHistoryMessage;
-import com.zdmj.aiService.api.ModelMessageRole;
-import com.zdmj.aiService.api.ModelRequest;
+import com.zdmj.llmService.api.ModelGateway;
+import com.zdmj.llmService.api.ModelHistoryMessage;
+import com.zdmj.llmService.api.ModelMessageRole;
+import com.zdmj.llmService.api.ModelRequest;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.context.AiObservations;
 import io.micrometer.observation.Observation;

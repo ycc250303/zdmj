@@ -8,8 +8,6 @@ import reactor.core.publisher.BaseSubscriber;
 import reactor.core.scheduler.Schedulers;
 
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
-import com.zdmj.aiService.api.ModelRequest;
-import com.zdmj.aiService.api.UserLlmConfigChecker;
 import com.zdmj.common.context.AiObservations;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
@@ -24,6 +22,9 @@ import com.zdmj.conversationService.enums.MessageGenerationStatusEnum;
 import com.zdmj.conversationService.mapper.ConversationMapper;
 import com.zdmj.conversationService.mapper.MessageMapper;
 import com.zdmj.knowledgeService.api.KnowledgeRagService;
+import com.zdmj.llmService.api.ModelRequest;
+import com.zdmj.llmService.api.UserLlmConfigChecker;
+
 import io.micrometer.observation.Observation;
 import io.micrometer.observation.ObservationHandler;
 import io.micrometer.observation.ObservationRegistry;

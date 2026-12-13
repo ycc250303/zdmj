@@ -7,12 +7,12 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doAnswer;
 
 import com.jayway.jsonpath.JsonPath;
-import com.zdmj.aiService.api.ModelGateway;
-import com.zdmj.aiService.api.ModelRequest;
 import com.zdmj.careerReportService.dto.CareerReportUpdateRequest;
 import com.zdmj.careerReportService.mapper.CareerDevelopmentReportMapper;
 import com.zdmj.careerReportService.service.CareerDevelopmentReportService;
 import com.zdmj.common.context.CurrentActor;
+import com.zdmj.llmService.api.ModelGateway;
+import com.zdmj.llmService.api.ModelRequest;
 import com.zdmj.testsupport.ApiClient;
 import com.zdmj.testsupport.DatabaseCleaner;
 import com.zdmj.testsupport.ExternalAiStubConfig;

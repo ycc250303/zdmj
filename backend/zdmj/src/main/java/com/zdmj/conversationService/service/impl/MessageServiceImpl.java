@@ -2,10 +2,7 @@ package com.zdmj.conversationService.service.impl;
 
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
-import com.zdmj.aiService.api.ModelHistoryMessage;
-import com.zdmj.aiService.api.ModelMessageRole;
-import com.zdmj.aiService.api.ModelRequest;
-import com.zdmj.aiService.api.UserLlmConfigChecker;
+
 import com.zdmj.common.context.AiObservations;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.context.TraceIdAccessor;
@@ -28,6 +25,11 @@ import com.zdmj.conversationService.mapper.ConversationMapper;
 import com.zdmj.conversationService.mapper.MessageMapper;
 import com.zdmj.conversationService.service.MessageService;
 import com.zdmj.knowledgeService.api.KnowledgeRagService;
+import com.zdmj.llmService.api.ModelHistoryMessage;
+import com.zdmj.llmService.api.ModelMessageRole;
+import com.zdmj.llmService.api.ModelRequest;
+import com.zdmj.llmService.api.UserLlmConfigChecker;
+
 import io.micrometer.common.KeyValue;
 import io.micrometer.observation.Observation;
 import io.micrometer.observation.ObservationRegistry;

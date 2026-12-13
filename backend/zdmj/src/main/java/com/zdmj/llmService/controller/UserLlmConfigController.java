@@ -1,4 +1,4 @@
-package com.zdmj.aiService.controller;
+package com.zdmj.llmService.controller;
 
 import io.swagger.v3.oas.annotations.Parameter;
 import java.util.concurrent.TimeUnit;
@@ -10,13 +10,13 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import com.zdmj.aiService.dto.UserLlmConfigRequest;
-import com.zdmj.aiService.dto.UserLlmConfigResponse;
-import com.zdmj.aiService.service.UserLlmConfigService;
 import com.zdmj.common.annotation.RateLimit;
 import com.zdmj.common.annotation.RateLimitDimension;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.model.Result;
+import com.zdmj.llmService.dto.UserLlmConfigRequest;
+import com.zdmj.llmService.dto.UserLlmConfigResponse;
+import com.zdmj.llmService.service.UserLlmConfigService;
 
 import io.swagger.v3.oas.annotations.tags.Tag;
 

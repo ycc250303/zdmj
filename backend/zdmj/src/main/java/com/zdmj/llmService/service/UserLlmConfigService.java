@@ -1,9 +1,10 @@
-package com.zdmj.aiService.service;
+package com.zdmj.llmService.service;
 
-import com.zdmj.aiService.dto.UserLlmConfigRequest;
-import com.zdmj.aiService.dto.UserLlmConfigResponse;
-import com.zdmj.aiService.dto.ResolvedModelConfig;
 import com.zdmj.common.context.CurrentActor;
+import com.zdmj.llmService.dto.ResolvedModelConfig;
+import com.zdmj.llmService.dto.UserLlmConfigRequest;
+import com.zdmj.llmService.dto.UserLlmConfigResponse;
+
 import java.util.Optional;
 
 /** 管理用户模型配置，为配置展示和模块内部模型调用提供统一读取契约。 */

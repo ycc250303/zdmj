@@ -1,4 +1,4 @@
-package com.zdmj.aiService.api;
+package com.zdmj.llmService.api;
 
 import java.util.Collections;
 import java.util.LinkedHashMap;

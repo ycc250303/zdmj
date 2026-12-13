@@ -1,7 +1,8 @@
 package com.zdmj.knowledgeService.api;
 
 import com.zdmj.common.context.CurrentActor;
-import com.zdmj.aiService.api.ModelRequest;
+import com.zdmj.llmService.api.ModelRequest;
+
 import java.util.List;
 import reactor.core.publisher.Flux;
 

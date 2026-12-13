@@ -1,4 +1,4 @@
-package com.zdmj.aiService.service.impl;
+package com.zdmj.llmService.service.impl;
 
 import java.util.Map;
 import java.util.Objects;
@@ -17,15 +17,16 @@ import org.springframework.ai.converter.WhitespaceCleaner;
 import org.springframework.ai.converter.ThinkingTagCleaner;
 import org.springframework.ai.converter.MarkdownCodeBlockCleaner;
 import org.springframework.util.Assert;
-import com.zdmj.aiService.api.ModelGateway;
-import com.zdmj.aiService.api.ModelRequest;
-import com.zdmj.aiService.support.ModelClientFactory;
-import com.zdmj.aiService.dto.ResolvedModelConfig;
-import com.zdmj.aiService.service.UserLlmConfigService;
+
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.common.prompt.PromptLoader;
+import com.zdmj.llmService.api.ModelGateway;
+import com.zdmj.llmService.api.ModelRequest;
+import com.zdmj.llmService.dto.ResolvedModelConfig;
+import com.zdmj.llmService.service.UserLlmConfigService;
+import com.zdmj.llmService.support.ModelClientFactory;
 import com.zdmj.common.context.AiObservations;
 import io.micrometer.observation.Observation;
 import io.micrometer.observation.ObservationRegistry;

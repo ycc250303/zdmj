@@ -1,8 +1,9 @@
-package com.zdmj.aiService.support;
+package com.zdmj.llmService.support;
 
 import com.openai.core.ClientOptions;
-import com.zdmj.aiService.enums.ModelCode;
 import com.zdmj.common.config.OpenAiClientResources;
+import com.zdmj.llmService.enums.ModelCode;
+
 import io.micrometer.observation.ObservationRegistry;
 import java.io.IOException;
 import okhttp3.Interceptor;

@@ -1,4 +1,4 @@
-package com.zdmj.aiService.api;
+package com.zdmj.llmService.api;
 
 /** 模型历史消息角色，对应供应商消息中的 user 和 assistant。 */
 public enum ModelMessageRole {

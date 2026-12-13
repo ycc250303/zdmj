@@ -1,7 +1,7 @@
 package com.zdmj.conversationService.dto;
 
-import com.zdmj.aiService.api.ModelRequest;
 import com.zdmj.conversationService.entity.Message;
+import com.zdmj.llmService.api.ModelRequest;
 import com.zdmj.conversationService.entity.Conversation;
 
 /**

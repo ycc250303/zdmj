@@ -2,13 +2,13 @@ package com.zdmj.integration.career;
 
 import tools.jackson.databind.ObjectMapper;
 import com.jayway.jsonpath.JsonPath;
-import com.zdmj.aiService.api.ModelGateway;
-import com.zdmj.aiService.api.ModelRequest;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.jobService.api.JobReader;
 import com.zdmj.knowledgeService.api.KnowledgeRagService;
 import com.zdmj.knowledgeService.enums.KnowledgeScopeEnum;
 import com.zdmj.knowledgeService.mapper.KnowledgeVectorMapper;
+import com.zdmj.llmService.api.ModelGateway;
+import com.zdmj.llmService.api.ModelRequest;
 import com.zdmj.matchService.api.JobMatchAnalysis;
 import com.zdmj.testsupport.ApiClient;
 import com.zdmj.testsupport.DatabaseCleaner;

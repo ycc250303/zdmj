@@ -1,4 +1,4 @@
-package com.zdmj.aiService.dto;
+package com.zdmj.llmService.dto;
 
 import jakarta.validation.constraints.NotBlank;
 

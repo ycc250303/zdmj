@@ -1,4 +1,4 @@
-package com.zdmj.aiService.enums;
+package com.zdmj.llmService.enums;
 
 import java.util.Map;
 import com.fasterxml.jackson.annotation.JsonFormat;

@@ -1,4 +1,4 @@
-package com.zdmj.aiService.support;
+package com.zdmj.llmService.support;
 
 import com.openai.core.RequestOptions;
 import com.openai.core.http.HttpClient;

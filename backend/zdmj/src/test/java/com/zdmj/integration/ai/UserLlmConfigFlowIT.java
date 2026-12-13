@@ -1,15 +1,15 @@
 package com.zdmj.integration.ai;
 
 import com.jayway.jsonpath.JsonPath;
-import com.zdmj.aiService.api.ModelGateway;
-import com.zdmj.aiService.api.UserLlmConfigChecker;
-import com.zdmj.aiService.api.ModelRequest;
-import com.zdmj.aiService.enums.ModelCode;
-import com.zdmj.aiService.service.impl.ModelGatewayImpl;
-import com.zdmj.aiService.support.ModelClientFactory;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
+import com.zdmj.llmService.api.ModelGateway;
+import com.zdmj.llmService.api.ModelRequest;
+import com.zdmj.llmService.api.UserLlmConfigChecker;
+import com.zdmj.llmService.enums.ModelCode;
+import com.zdmj.llmService.service.impl.ModelGatewayImpl;
+import com.zdmj.llmService.support.ModelClientFactory;
 import com.zdmj.testsupport.ApiClient;
 import com.zdmj.testsupport.DatabaseCleaner;
 import com.zdmj.testsupport.IntegrationTestBase;

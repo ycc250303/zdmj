@@ -1,8 +1,8 @@
 package com.zdmj.jobService.service.impl;
 
 import com.zdmj.jobService.dto.JobRoleModelResponse;
-import com.zdmj.aiService.api.ModelGateway;
-import com.zdmj.aiService.api.ModelRequest;
+import com.zdmj.llmService.api.ModelGateway;
+import com.zdmj.llmService.api.ModelRequest;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.jobService.api.JobRole;
 import org.junit.jupiter.api.Test;

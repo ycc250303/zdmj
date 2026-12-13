@@ -1,4 +1,4 @@
-package com.zdmj.aiService.support;
+package com.zdmj.llmService.support;
 
 import java.io.IOException;
 import okhttp3.Call;

@@ -3,17 +3,20 @@ package com.zdmj.aiService.service.impl;
 import com.zdmj.common.context.AiObservations;
 import io.micrometer.observation.ObservationRegistry;
 import org.springframework.ai.chat.prompt.ChatOptions;
-import com.zdmj.aiService.api.ModelHistoryMessage;
-import com.zdmj.aiService.api.ModelMessageRole;
-import com.zdmj.aiService.api.ModelRequest;
-import com.zdmj.aiService.dto.ResolvedModelConfig;
-import com.zdmj.aiService.enums.ModelCode;
-import com.zdmj.aiService.support.ModelClientFactory;
-import com.zdmj.aiService.service.UserLlmConfigService;
+
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.common.prompt.PromptLoader;
+import com.zdmj.llmService.api.ModelHistoryMessage;
+import com.zdmj.llmService.api.ModelMessageRole;
+import com.zdmj.llmService.api.ModelRequest;
+import com.zdmj.llmService.dto.ResolvedModelConfig;
+import com.zdmj.llmService.enums.ModelCode;
+import com.zdmj.llmService.service.UserLlmConfigService;
+import com.zdmj.llmService.service.impl.ModelGatewayImpl;
+import com.zdmj.llmService.support.ModelClientFactory;
+
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;

@@ -1,7 +1,8 @@
-package com.zdmj.aiService.dto;
+package com.zdmj.llmService.dto;
 
-import com.zdmj.aiService.enums.ModelCode;
 import java.util.Objects;
+
+import com.zdmj.llmService.enums.ModelCode;
 
 /**
  * 已解析的用户配置。密钥用于构建客户端或生成展示掩码，明文禁止写入日志、响应或缓存。

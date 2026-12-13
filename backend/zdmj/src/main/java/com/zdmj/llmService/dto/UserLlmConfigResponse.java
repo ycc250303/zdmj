@@ -1,9 +1,10 @@
-package com.zdmj.aiService.dto;
+package com.zdmj.llmService.dto;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import com.zdmj.aiService.enums.ModelCode;
+
+import com.zdmj.llmService.enums.ModelCode;
 
 /**
  * 模型设置页面数据，包含当前配置、密钥掩码与可选模型目录。

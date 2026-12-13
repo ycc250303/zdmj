@@ -1,4 +1,4 @@
-package com.zdmj.aiService.entity;
+package com.zdmj.llmService.entity;
 
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;

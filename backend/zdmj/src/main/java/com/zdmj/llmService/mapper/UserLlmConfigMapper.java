@@ -1,7 +1,8 @@
-package com.zdmj.aiService.mapper;
+package com.zdmj.llmService.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
-import com.zdmj.aiService.entity.UserLlmConfig;
+import com.zdmj.llmService.entity.UserLlmConfig;
+
 import org.apache.ibatis.annotations.Mapper;
 
 /**

@@ -1,8 +1,7 @@
-package com.zdmj.aiService.service.impl;
+package com.zdmj.llmService.service.impl;
 
 import com.openai.errors.OpenAIException;
-import com.zdmj.aiService.api.UserLlmConfigChecker;
-import com.zdmj.aiService.dto.ResolvedModelConfig;
+
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.Arrays;
@@ -19,16 +18,19 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.client.RestClientException;
 import org.springframework.util.StringUtils;
-import com.zdmj.aiService.dto.UserLlmConfigRequest;
-import com.zdmj.aiService.dto.UserLlmConfigResponse;
-import com.zdmj.aiService.entity.UserLlmConfig;
-import com.zdmj.aiService.enums.ModelCode;
-import com.zdmj.aiService.mapper.UserLlmConfigMapper;
-import com.zdmj.aiService.service.UserLlmConfigService;
-import com.zdmj.aiService.support.ModelClientFactory;
+
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
+import com.zdmj.llmService.api.UserLlmConfigChecker;
+import com.zdmj.llmService.dto.ResolvedModelConfig;
+import com.zdmj.llmService.dto.UserLlmConfigRequest;
+import com.zdmj.llmService.dto.UserLlmConfigResponse;
+import com.zdmj.llmService.entity.UserLlmConfig;
+import com.zdmj.llmService.enums.ModelCode;
+import com.zdmj.llmService.mapper.UserLlmConfigMapper;
+import com.zdmj.llmService.service.UserLlmConfigService;
+import com.zdmj.llmService.support.ModelClientFactory;
 import com.zdmj.common.context.AiObservations;
 import io.micrometer.observation.Observation;
 import io.micrometer.observation.ObservationRegistry;

@@ -2,12 +2,13 @@ package com.zdmj.resumeService.service.impl;
 
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
-import com.zdmj.aiService.api.ModelGateway;
-import com.zdmj.aiService.api.UserLlmConfigChecker;
-import com.zdmj.aiService.api.ModelRequest;
+
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
+import com.zdmj.llmService.api.ModelGateway;
+import com.zdmj.llmService.api.ModelRequest;
+import com.zdmj.llmService.api.UserLlmConfigChecker;
 import com.zdmj.common.document.DocumentTextExtractor;
 import com.zdmj.resumeService.dto.*;
 import com.zdmj.resumeService.dto.ResumeImportAwardItem;

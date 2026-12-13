@@ -1,4 +1,4 @@
-package com.zdmj.aiService.api;
+package com.zdmj.llmService.api;
 
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
