@@ -4,7 +4,7 @@ import {
   fetchDeleteKnowledgeDocument,
   fetchDownloadKnowledgeDocument,
   fetchGetKnowledgeDocumentList,
-  fetchRetryKnowledgeEmbedding
+  fetchProcessKnowledgeDocument
 } from '@/service/api/knowledge';
 import type { KnowledgeApi } from '@/service/api/knowledge';
 import { $t } from '@/locales';
@@ -36,8 +36,12 @@ const embeddingStatusLabels = computed<
 // 获取向量化状态显示
 function getEmbeddingStatus(item: KnowledgeApi.KnowledgeDocumentDTO) {
   if (item.fileStatus === 0) return { text: '正在保存', type: 'warning' as const, icon: '⏳' };
-  if (item.fileStatus === 2) return { text: '文件保存失败', type: 'error' as const, icon: '⚠️' };
   if (item.fileStatus === 3) return { text: '删除尚未完成', type: 'warning' as const, icon: '⏳' };
+  if (item.metadata.canRestoreOriginal) return { text: '替换失败', type: 'error' as const, icon: '⚠️' };
+  if (item.metadata.cleanupPending) return { text: '旧文件待清理', type: 'warning' as const, icon: '⚠️' };
+  if (item.fileStatus === 2) return { text: '文件保存失败', type: 'error' as const, icon: '⚠️' };
+  if (item.metadata.processingPending) return { text: '新文件待处理', type: 'warning' as const, icon: '⏳' };
+  if (item.metadata.replacing) return { text: '正在替换', type: 'warning' as const, icon: '⏳' };
   const status = item.embeddingStatus || 'PENDING';
   return embeddingStatusLabels.value[status] || embeddingStatusLabels.value.PENDING;
 }
@@ -50,15 +54,11 @@ async function loadData() {
       limit: pagination.limit
     });
 
-    console.log('API 返回数据:', { data, error });
-
     if (!error && data) {
-      // 后端分页结构：list, total, page, limit
-      knowledgeList.value = data.list || [];
-      pagination.total = data.total || 0;
-      pagination.page = data.page || 1;
-      pagination.limit = data.limit || 20;
-      console.log('处理后的列表:', knowledgeList.value);
+      knowledgeList.value = data.list;
+      pagination.total = data.total;
+      pagination.page = data.page;
+      pagination.limit = data.limit;
     }
   } finally {
     loading.value = false;
@@ -89,19 +89,17 @@ function formatEmbeddedAt(value: string | null) {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN');
 }
 
-function canDownload(item: KnowledgeApi.KnowledgeDocumentDTO) {
-  return item.fileStatus === 1 && item.id !== null && item.id !== undefined;
-}
-
-function canRetry(item: KnowledgeApi.KnowledgeDocumentDTO) {
-  return (
-    (item.fileStatus === 1 && item.embeddingStatus !== 'SUCCESS') ||
-    (item.fileStatus === 2 && Boolean(item.metadata?.canRestoreOriginal))
-  );
+function processLabel(item: KnowledgeApi.KnowledgeDocumentDTO) {
+  if (item.fileStatus === 3) return '';
+  if (item.metadata.canRestoreOriginal) return '恢复原件';
+  if (item.metadata.cleanupPending) return '清理旧文件';
+  if (item.metadata.processingPending) return '继续替换';
+  if (item.metadata.replacing || item.fileStatus !== 1) return '';
+  if (item.embeddingStatus === 'PENDING') return '处理资料';
+  return item.embeddingStatus === 'FAILED' ? '重新处理' : '';
 }
 
 async function handleDownload(item: KnowledgeApi.KnowledgeDocumentDTO) {
-  if (!canDownload(item) || item.id === null || item.id === undefined) return;
   downloadingId.value = item.id;
   try {
     const { data, error } = await fetchDownloadKnowledgeDocument(item.id);
@@ -109,7 +107,7 @@ async function handleDownload(item: KnowledgeApi.KnowledgeDocumentDTO) {
     const url = URL.createObjectURL(data);
     const anchor = document.createElement('a');
     anchor.href = url;
-    anchor.download = String(item.metadata?.fileName || item.title);
+    anchor.download = String(item.metadata.fileName || item.title);
     document.body.appendChild(anchor);
     anchor.click();
     anchor.remove();
@@ -120,11 +118,11 @@ async function handleDownload(item: KnowledgeApi.KnowledgeDocumentDTO) {
 }
 
 async function handleRetry(item: KnowledgeApi.KnowledgeDocumentDTO) {
-  if (!canRetry(item) || item.id === null || item.id === undefined) return;
+  if (retryingId.value !== null) return;
   retryingId.value = item.id;
   try {
-    const { error } = await fetchRetryKnowledgeEmbedding(item.id);
-    if (!error) window.$message?.success('文档向量化成功');
+    const { error } = await fetchProcessKnowledgeDocument(item.id);
+    if (!error) window.$message?.success('文档处理成功');
     await loadData();
   } finally {
     retryingId.value = null;
@@ -136,14 +134,12 @@ function handlePageChange(page: number) {
   loadData();
 }
 
-function onFormSuccess() {
+function onSaved() {
   isEditing.value = false;
   loadData();
 }
 
-onMounted(() => {
-  loadData();
-});
+onMounted(loadData);
 </script>
 
 <template>
@@ -204,7 +200,7 @@ onMounted(() => {
                   <h3 class="text-lg text-gray-800 font-bold dark:text-gray-200">{{ item.title }}</h3>
                   <NTag :type="getEmbeddingStatus(item).type" size="small">
                     <template #icon>
-                      <div :class="getEmbeddingStatus(item).icon"></div>
+                      {{ getEmbeddingStatus(item).icon }}
                     </template>
                     {{ getEmbeddingStatus(item).text }}
                   </NTag>
@@ -212,7 +208,7 @@ onMounted(() => {
                 <div class="mb-3 flex items-center gap-4 text-xs text-gray-400 dark:text-gray-500">
                   <span class="max-w-lg truncate">
                     <span class="mr-1">🔗</span>
-                    {{ item.metadata?.fileName || item.title }}
+                    {{ item.metadata.fileName || item.title }}
                   </span>
                   <span class="shrink-0 text-gray-500 dark:text-gray-400">
                     {{ $t('page.knowledge.lastVectorTime') }}：{{ formatEmbeddedAt(item.lastEmbeddedAt) }}
@@ -228,27 +224,43 @@ onMounted(() => {
                   size="small"
                   tertiary
                   type="primary"
-                  :disabled="!canDownload(item)"
+                  :disabled="item.fileStatus !== 1"
                   :loading="downloadingId === item.id"
                   @click="handleDownload(item)"
                 >
                   {{ $t('page.knowledge.downloadFile') }}
                 </NButton>
                 <NButton
-                  v-if="canRetry(item)"
+                  v-if="processLabel(item)"
+                  :disabled="retryingId !== null"
                   size="small"
                   secondary
                   :loading="retryingId === item.id"
                   @click="handleRetry(item)"
                 >
-                  重新处理
+                  {{ processLabel(item) }}
                 </NButton>
-                <NButton size="small" secondary @click="handleEdit(item as KnowledgeApi.KnowledgeDocumentUpdate)">
+                <NButton
+                  size="small"
+                  secondary
+                  :disabled="
+                    item.fileStatus !== 1 ||
+                    item.metadata.replacing ||
+                    item.metadata.canRestoreOriginal ||
+                    item.metadata.cleanupPending
+                  "
+                  @click="handleEdit(item)"
+                >
                   {{ $t('page.profile.common.edit') }}
                 </NButton>
-                <NPopconfirm @positive-click="handleDelete(item.id!)">
+                <NPopconfirm @positive-click="handleDelete(item.id)">
                   <template #trigger>
-                    <NButton size="small" type="error" ghost>
+                    <NButton
+                      size="small"
+                      type="error"
+                      ghost
+                      :disabled="item.fileStatus === 0 || item.metadata.replacing"
+                    >
                       {{ $t('page.profile.common.delete') }}
                     </NButton>
                   </template>
@@ -273,12 +285,7 @@ onMounted(() => {
 
     <!-- 编辑表单 -->
     <div v-else class="py-4">
-      <KnowledgeForm
-        :initial-data="currentEditData"
-        @success="onFormSuccess"
-        @refresh="loadData"
-        @cancel="isEditing = false"
-      />
+      <KnowledgeForm :initial-data="currentEditData" @saved="onSaved" @cancel="isEditing = false" />
     </div>
   </div>
 </template>

@@ -3,7 +3,6 @@ import { computed, nextTick, onMounted, ref } from 'vue';
 import { useDialog, useMessage } from 'naive-ui';
 import { fetchChatStream, fetchDeleteConversation, fetchGetMessages } from '@/service/api/conversation';
 import type { ConversationApi } from '@/service/api/conversation';
-import type { KnowledgeApi } from '@/service/api/knowledge';
 import { useLlmConfigGuard } from '@/composables/useLlmConfigGuard';
 import { useChatCatalog } from './use-chat-catalog';
 import { renderMessageMarkdown } from './markdown';
@@ -32,6 +31,7 @@ const {
   knowledgeLoading,
   pageSize,
   documentRangeMode,
+  knowledgeSelectionEmpty,
   useSystemKnowledge,
   configSaving,
   loadConversations,
@@ -159,8 +159,6 @@ const startKnowledgePanelResize = (event: MouseEvent) => {
   document.addEventListener('mouseup', handleMouseUp);
 };
 
-const knowledgeEmbeddingReady = (item: KnowledgeApi.KnowledgeDocumentDTO) => item.embeddingStatus === 'SUCCESS';
-
 let messageRequest = 0;
 
 // 新建会话
@@ -222,19 +220,25 @@ const handleDeleteConversation = (id: number, event: Event) => {
   });
 };
 
-// 发送消息
-const handleSend = async () => {
-  if (
+const sendBlocked = computed(
+  () =>
     checkingLlmConfig.value ||
     !inputText.value.trim() ||
     sending.value ||
     configSaving.value ||
     loading.value ||
     !messagesReady.value
-  )
-    return;
+);
 
-  if (!(await ensureLlmConfigured())) return;
+// 发送消息
+const handleSend = async () => {
+  if (sendBlocked.value) return;
+  if (knowledgeSelectionEmpty.value) {
+    message.warning('请至少选择一份可用文档');
+    return;
+  }
+
+  if (!(await ensureLlmConfigured()) || knowledgeSelectionEmpty.value || sendBlocked.value) return;
 
   // 如果没有当前会话，先创建一个（此时尚无消息，config 仍可改）
   if (!currentConversationId.value) {
@@ -365,7 +369,7 @@ onMounted(() => {
       <div class="flex gap-2 p-3">
         <NButton
           class="flex-1 transition-all duration-200 !border !border-blue-200 !rounded-lg !bg-white !text-gray-700 hover:shadow-md [&_.n-button__content]:!justify-center dark:!border-blue-800 hover:!border-blue-300 dark:!bg-gray-800 hover:!bg-blue-50 dark:!text-gray-300 hover:!text-blue-600 dark:hover:!border-blue-600 dark:hover:!bg-gray-700 dark:hover:!text-blue-400"
-          :disabled="configSaving || sending || loading"
+          :disabled="configSaving || sending || loading || knowledgeSelectionEmpty"
           @click="handleNewChat"
         >
           <template #icon>
@@ -564,7 +568,7 @@ onMounted(() => {
                   circle
                   type="primary"
                   size="medium"
-                  :disabled="!inputText.trim() || sending || configSaving || loading || !messagesReady"
+                  :disabled="sendBlocked || knowledgeSelectionEmpty"
                   :loading="sending"
                   class="!bg-blue-500 hover:!bg-blue-600"
                   @click="handleSend"
@@ -671,7 +675,7 @@ onMounted(() => {
                     circle
                     type="primary"
                     size="medium"
-                    :disabled="!inputText.trim() || sending || configSaving || loading || !messagesReady"
+                    :disabled="sendBlocked || knowledgeSelectionEmpty"
                     :loading="sending"
                     class="!bg-blue-500 hover:!bg-blue-600"
                     @click="handleSend"
@@ -784,7 +788,9 @@ onMounted(() => {
               <NRadio value="none">不使用</NRadio>
             </NSpace>
           </NRadioGroup>
-          <p v-if="documentRangeMode === 'selected'" class="px-3 text-xs text-gray-500">请选择文档，跨页选择会保留</p>
+          <p v-if="documentRangeMode === 'selected'" class="px-3 text-xs text-gray-500">
+            请至少选择一份可用文档，跨页选择会保留
+          </p>
 
           <div v-if="knowledgeLoading" class="flex justify-center py-8">
             <NSpin size="small" />
@@ -809,26 +815,17 @@ onMounted(() => {
                     {{ item.title }}
                   </div>
                   <div class="mt-1 text-xs text-gray-400 dark:text-gray-500">
-                    <span v-if="knowledgeEmbeddingReady(item)">{{ item.embeddingStatus }}</span>
+                    <span v-if="item.searchable">可用于问答</span>
                     <span v-else class="text-amber-600 dark:text-amber-400">
                       {{ $t('page.chat.knowledgeNotEmbedded') }}
                     </span>
                   </div>
                 </div>
                 <NSwitch
-                  :value="isDocumentEnabled(item.id)"
-                  :disabled="
-                    configFrozen ||
-                    configSaving ||
-                    documentRangeMode !== 'selected' ||
-                    !knowledgeEmbeddingReady(item) ||
-                    item.id === null ||
-                    item.id === undefined
-                  "
+                  :value="item.searchable && isDocumentEnabled(item.id)"
+                  :disabled="configFrozen || configSaving || documentRangeMode !== 'selected' || !item.searchable"
                   size="small"
-                  @update:value="
-                    (enabled: boolean) => item.id !== null && item.id !== undefined && toggleDocument(item.id, enabled)
-                  "
+                  @update:value="(enabled: boolean) => toggleDocument(item.id, enabled)"
                 />
               </div>
             </div>

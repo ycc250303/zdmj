@@ -267,7 +267,7 @@
 | `created_at`       | `TIMESTAMP`    | 创建时间                           | `DEFAULT CURRENT_TIMESTAMP`                 | -                                               |
 | `updated_at`       | `TIMESTAMP`    | 更新时间                           | `DEFAULT CURRENT_TIMESTAMP`                 | -                                               |
 
-原文件标识采用 `user-{id}/{32位UUID}.pdf|md`；metadata 的 `fileName/fileSize/contentType` 用于下载，内部 `pendingKey/pendingFile/pendingTitle/retiredFile` 用于替换与故障清理。文件与嵌入状态独立；首次写入失败保留记录，失败替换可恢复原件，删除失败保留删除中状态。发布前检查原文件、长度和摘要。
+原文件标识采用 `user-{id}/{32位UUID}.pdf|md`。下载使用 `metadata` 中的 `fileName/fileSize/contentType`。替换时用 `pendingKey` 登记文件，保存成功后用 `pendingFile` 保存标题、摘要和文件属性，第二次请求用 `pendingRunning` 标记处理。发布前保留原件及向量，失败标记 `pendingFailed` 供恢复，发布后用 `retiredFile` 标记待清理的旧文件。
 
 **归属约束**：`ck_knowledge_documents_scope_owner` 检查私有正数用户及系统空用户组合，范围只允许1、2、3。
 
@@ -285,7 +285,7 @@
 | `document_id`  | `BIGINT`       | 文档ID       | `NOT NULL`，逻辑外键 `knowledge_documents.id` | 归属由文档确定                            |
 | `embedding`    | `VECTOR(1024)` | 文档块向量   | `NOT NULL`                                  | 维度 `1024`（与 `text-embedding-v4` 配置一致）                |
 | `content`      | `TEXT`         | 文档块内容   | 可空                                          | -                                                                 |
-| `metadata`     | `JSONB`        | 文档块元数据 | 可空                                          | 示例：`{"knowledgeDocumentId":"文档ID","source":"文件名或URL"}` |
+| `metadata`     | `JSONB`        | 文档块元数据 | 可空                                          | 仅存片段独有属性，新片段留空，来源从文档获取 |
 | `chunk_index`  | `INTEGER`      | 分块序号     | `NOT NULL CHECK >=0`                                          | -                                                                 |
 | `chunk_hash`   | `VARCHAR(64)`  | 分块哈希     | 可空                                          | -                                                                 |
 | `token_count`  | `INTEGER`      | Token 数量   | 可空                                          | -                                                                 |

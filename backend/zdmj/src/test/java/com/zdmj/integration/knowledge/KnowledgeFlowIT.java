@@ -32,8 +32,12 @@ import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import org.assertj.core.data.Offset;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
 import ch.qos.logback.classic.Logger;
@@ -101,6 +105,7 @@ class KnowledgeFlowIT extends IntegrationTestBase {
             }
             assertThat(ExternalAiStubConfig.modelTransactionObservations()).isEmpty();
             Mockito.verifyNoInteractions(embedding);
+            uploadId(token, "available.md", "有效资料正文");
             Mockito.doThrow(new RuntimeException("敏感检索问题标识"))
                     .when(embedding).embed(ArgumentMatchers.any(), ArgumentMatchers.anyList());
             ApiClient.assertProblem(api.post(token, "/knowledge/retrievals",
@@ -120,6 +125,24 @@ class KnowledgeFlowIT extends IntegrationTestBase {
     }
 
     @Test
+    void 授权范围没有可用资料时不调用改写和嵌入模型() throws Exception {
+        var pair = testUsers.createPair();
+        String token = testJwt.authorize(pair.userA());
+        long foreign = uploadId(testJwt.authorize(pair.userB()), "other.md", "其他人的文档");
+        long failed = uploadId(token, "failed.md", "无法检索的文档");
+        jdbcTemplate.update("UPDATE knowledge_documents SET embedding_status=4 WHERE id=?", failed);
+        Mockito.clearInvocations(embedding, modelGateway);
+        for (String ids : List.of("null", "[]", "[" + foreign + "]", "[" + failed + "]")) {
+            String result = ApiClient.requireOk(api.post(token, "/knowledge/retrievals",
+                    """
+                    {"query":"职业规划","ragDocumentIds":%s,"useSystemKnowledge":true}
+                    """.formatted(ids)));
+            assertThat(JsonPath.<Integer>read(result, "$.data.hits.length()")).isZero();
+        }
+        Mockito.verifyNoInteractions(embedding, modelGateway);
+    }
+
+    @Test
     void 知识库检索_创建文档并写入固定向量_归属正确且范围过滤只命中指定文档() throws Exception {
         User user = testUsers.createPair().userA();
         String token = testJwt.authorize(user);
@@ -129,8 +152,8 @@ class KnowledgeFlowIT extends IntegrationTestBase {
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT user_id FROM knowledge_documents WHERE id = ?", Long.class, alphaId)).isEqualTo(user.getId());
 
-        knowledgeEmbeddingService.vectorizeAndStore(new CurrentActor(user.getId()), alphaId);
-        knowledgeEmbeddingService.vectorizeAndStore(new CurrentActor(user.getId()), betaId);
+        knowledgeEmbeddingService.embed(new CurrentActor(user.getId()), alphaId, fileKey(alphaId));
+        knowledgeEmbeddingService.embed(new CurrentActor(user.getId()), betaId, fileKey(betaId));
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT count(*) FROM knowledge_vectors v JOIN knowledge_documents d ON d.id=v.document_id WHERE v.document_id = ? AND d.scope=? AND d.user_id = ?",
                 Integer.class, alphaId, KnowledgeScopeEnum.USER.getCode(), user.getId())).isPositive();
@@ -203,6 +226,9 @@ class KnowledgeFlowIT extends IntegrationTestBase {
                 "{\"query\":\"知识\",\"useSystemKnowledge\":true}"));
         assertThat(JsonPath.<List<Number>>read(combined, "$.data.hits[*].documentId"))
                 .extracting(Number::longValue).containsExactlyInAnyOrder(own, system).doesNotContain(learning);
+        for (long id : List.of(system, learning)) {
+            ApiClient.assertProblem(api.get(token, "/knowledge-document/" + id + "/download"), 404, 8012);
+        }
         ApiClient.assertProblem(api.get(token, "/knowledge-document/" + system), 404, 8012);
         ApiClient.assertProblem(api.delete(token, "/knowledge-document/" + learning), 404, 8012);
     }
@@ -218,7 +244,7 @@ class KnowledgeFlowIT extends IntegrationTestBase {
         assertThat(beforeVectors).isNotEmpty();
         CurrentActor otherActor = new CurrentActor(pair.userB().getId());
 
-        assertThatThrownBy(() -> knowledgeEmbeddingService.vectorizeAndStore(otherActor, documentId))
+        assertThatThrownBy(() -> knowledgeEmbeddingService.embed(otherActor, documentId, beforeDocument.get("content").toString()))
                 .isInstanceOf(BusinessException.class).extracting("code")
                 .isEqualTo(ErrorCode.KNOWLEDGE_DOCUMENT_NOT_FOUND.getCode());
         ApiClient.assertProblem(api.delete(testJwt.authorize(pair.userB()), "/knowledge-document/" + documentId), 404, 8012);
@@ -235,6 +261,12 @@ class KnowledgeFlowIT extends IntegrationTestBase {
 
     @MockitoSpyBean
     private EmbeddingGateway embedding;
+
+    @MockitoSpyBean
+    private com.zdmj.aiService.api.ModelGateway modelGateway;
+
+    @MockitoSpyBean
+    private KnowledgeEmbeddingService documentEmbedding;
 
     @Autowired private Environment environment;
     @Autowired private KnowledgeDocumentService documents;
@@ -282,6 +314,7 @@ class KnowledgeFlowIT extends IntegrationTestBase {
                 .param("title", "新标题").param("id", Long.toString(id))
                 .with(request -> { request.setMethod("PUT"); return request; });
         ApiClient.requireOk(api.exchange(replace, token, null));
+        ApiClient.requireOk(api.post(token, "/knowledge-document/" + id + "/embedding", null));
         assertThat(root().resolve(key)).doesNotExist();
         assertThat(api.get(token, "/knowledge-document/" + id + "/download").getResponse().getContentAsByteArray())
                 .isEqualTo("替换后的原始文档内容".getBytes(StandardCharsets.UTF_8));
@@ -299,7 +332,7 @@ class KnowledgeFlowIT extends IntegrationTestBase {
         var storageFailure = uploadResult(token, "failed.md", "保存失败");
         ApiClient.assertProblem(storageFailure, 503, 1013);
         String problem = storageFailure.getResponse().getContentAsString();
-        assertThat(JsonPath.<String>read(problem, "$.instance")).isEqualTo(ApiClient.PREFIX + "/knowledge-document");
+        assertThat(JsonPath.<String>read(problem, "$.instance")).startsWith(ApiClient.PREFIX + "/knowledge-document");
         assertThat(JsonPath.<String>read(problem, "$.traceId"))
                 .isEqualTo(storageFailure.getResponse().getHeader("X-Trace-Id"));
         long failed = jdbcTemplate.queryForObject("SELECT id FROM knowledge_documents", Long.class);
@@ -354,6 +387,10 @@ class KnowledgeFlowIT extends IntegrationTestBase {
                     .with(request -> { request.setMethod("PUT"); return request; });
             ApiClient.assertProblem(api.exchange(invalidTitle, token, null), 400, 1001);
         }
+        var invalidSource = multipart(ApiClient.PREFIX + "/knowledge-document")
+                .param("id", Long.toString(id)).param("title", "新标题").param("content", "other.md")
+                .with(request -> { request.setMethod("PUT"); return request; });
+        ApiClient.assertProblem(api.exchange(invalidSource, token, null), 400, 1001);
         var emptyFile = multipart(ApiClient.PREFIX + "/knowledge-document").file(file("empty.md", ""))
                 .param("id", Long.toString(id)).param("title", "新标题")
                 .with(request -> { request.setMethod("PUT"); return request; });
@@ -377,6 +414,234 @@ class KnowledgeFlowIT extends IntegrationTestBase {
     }
 
     @Test
+    void 替换事务失败保留原件和向量_恢复时兼容旧的待处理属性() throws Exception {
+        String token = testJwt.authorize(testUsers.createPair().userA());
+        long id = uploadId(token, "before.md", "原文件正文");
+        String fields = "SELECT content, title, content_hash, chunk_count, last_embedded_at FROM knowledge_documents WHERE id=?";
+        String chunks = "SELECT * FROM knowledge_vectors WHERE document_id=? ORDER BY id";
+        var original = jdbcTemplate.queryForMap(fields, id);
+        var vectors = jdbcTemplate.queryForList(chunks, id);
+        jdbcTemplate.execute("""
+                CREATE FUNCTION reject_vector_removal() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN RAISE EXCEPTION 'injected failure'; END $$
+                """);
+        try {
+            jdbcTemplate.execute("""
+                    CREATE TRIGGER reject_vector_removal BEFORE DELETE ON knowledge_vectors
+                    FOR EACH ROW EXECUTE FUNCTION reject_vector_removal()
+                    """);
+            ApiClient.assertProblem(replaceResult(token, id, "after.md", "替换正文"), 500, 1008);
+        } finally {
+            jdbcTemplate.execute("DROP TRIGGER IF EXISTS reject_vector_removal ON knowledge_vectors");
+            jdbcTemplate.execute("DROP FUNCTION reject_vector_removal()");
+        }
+        assertThat(jdbcTemplate.queryForMap(fields, id)).isEqualTo(original);
+        assertThat(jdbcTemplate.queryForList(chunks, id)).isEqualTo(vectors);
+        String pending = jdbcTemplate.queryForObject(
+                "SELECT metadata->>'pendingKey' FROM knowledge_documents WHERE id=? AND file_status=1", String.class, id);
+        assertThat(root().resolve(pending)).exists();
+        jdbcTemplate.update("""
+                UPDATE knowledge_documents SET metadata = metadata || '{"pendingFile":{},"pendingTitle":"旧标题"}'::jsonb
+                WHERE id=?
+                """, id);
+        String detail = ApiClient.requireOk(api.get(token, "/knowledge-document/" + id));
+        assertThat(JsonPath.<Boolean>read(detail, "$.data.metadata.canRestoreOriginal")).isTrue();
+        assertThat(detail).doesNotContain("pendingFile", "pendingKey", "pendingTitle", pending);
+        ApiClient.requireOk(api.post(token, "/knowledge-document/" + id + "/embedding", null));
+        assertThat(root().resolve(pending)).doesNotExist();
+        assertThat(jdbcTemplate.queryForObject("SELECT metadata::text FROM knowledge_documents WHERE id=?", String.class, id))
+                .doesNotContain("pendingFile", "pendingKey", "pendingTitle");
+        assertThat(fileKey(id)).isEqualTo(original.get("content"));
+    }
+
+    @Test
+    void 清理旧文件失败_保留新文件及清理标识直到重试成功() throws Exception {
+        String token = testJwt.authorize(testUsers.createPair().userA());
+        long id = uploadId(token, "before.md", "原始正文");
+        String old = fileKey(id);
+        Mockito.doThrow(new BusinessException(ErrorCode.FILE_STORAGE_UNAVAILABLE)).doCallRealMethod()
+                .when(files).delete(ArgumentMatchers.any(), ArgumentMatchers.eq(old));
+        ApiClient.assertProblem(replaceResult(token, id, "after.md", "新的正文"), 503, 1013);
+        assertThat(jdbcTemplate.queryForMap("""
+                SELECT file_status, embedding_status, metadata->>'retiredFile' AS retired
+                FROM knowledge_documents WHERE id=?
+                """, id)).containsEntry("file_status", 1).containsEntry("embedding_status", 3).containsEntry("retired", old);
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM knowledge_vectors WHERE document_id=?", Integer.class, id))
+                .isGreaterThan(0);
+        Mockito.clearInvocations(embedding);
+        assertThat(root().resolve(old)).exists();
+        assertThat(api.get(token, "/knowledge-document/" + id + "/download").getResponse().getContentAsByteArray())
+                .isEqualTo("新的正文".getBytes(StandardCharsets.UTF_8));
+        ApiClient.requireOk(api.post(token, "/knowledge-document/" + id + "/embedding", null));
+        assertThat(root().resolve(old)).doesNotExist();
+        Mockito.verifyNoInteractions(embedding);
+        assertThat(jdbcTemplate.queryForMap("""
+                SELECT embedding_status, metadata->>'retiredFile' AS retired FROM knowledge_documents WHERE id=?
+                """, id)).containsEntry("embedding_status", 3).containsEntry("retired", null);
+    }
+
+    @Test
+    void 两个同步请求分开执行_相同摘要替换保留全部原向量及完成时间() throws Exception {
+        String token = testJwt.authorize(testUsers.createPair().userA());
+        var save = multipart(ApiClient.PREFIX + "/knowledge-document").file(file("first.md", "相同正文"))
+                .param("title", "原标题");
+        Mockito.clearInvocations(embedding);
+        MvcResult uploaded = api.exchange(save, token, null);
+        long id = ApiClient.dataId(uploaded);
+        assertThat(JsonPath.<String>read(uploaded.getResponse().getContentAsString(), "$.data.embeddingStatus")).isEqualTo("PENDING");
+        Mockito.verifyNoInteractions(embedding);
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM knowledge_vectors WHERE document_id=?", Integer.class, id)).isZero();
+        ApiClient.requireOk(api.post(token, "/knowledge-document/" + id + "/embedding", null));
+        var rows = jdbcTemplate.queryForList("SELECT * FROM knowledge_vectors WHERE document_id=? ORDER BY id", id);
+        var completed = jdbcTemplate.queryForObject("SELECT last_embedded_at FROM knowledge_documents WHERE id=?", java.sql.Timestamp.class, id);
+        String old = fileKey(id);
+        Mockito.clearInvocations(embedding);
+        var replace = multipart(ApiClient.PREFIX + "/knowledge-document").file(file("renamed.md", "相同正文"))
+                .param("title", "新标题").param("id", Long.toString(id))
+                .with(request -> { request.setMethod("PUT"); return request; });
+        ApiClient.requireOk(api.exchange(replace, token, null));
+        assertThat(fileKey(id)).isEqualTo(old);
+        Mockito.verifyNoInteractions(embedding);
+        ((KnowledgeDocumentServiceImpl) org.springframework.test.util.AopTestUtils.getTargetObject(documents)).recover();
+        String processed = ApiClient.requireOk(api.post(token, "/knowledge-document/" + id + "/embedding", null));
+        assertThat(JsonPath.<String>read(processed, "$.data.title")).isEqualTo("新标题");
+        assertThat(JsonPath.<String>read(processed, "$.data.metadata.fileName")).isEqualTo("renamed.md");
+        Mockito.verifyNoInteractions(embedding);
+        assertThat(jdbcTemplate.queryForList("SELECT * FROM knowledge_vectors WHERE document_id=? ORDER BY id", id)).isEqualTo(rows);
+        assertThat(jdbcTemplate.queryForObject("SELECT last_embedded_at FROM knowledge_documents WHERE id=?", java.sql.Timestamp.class, id)).isEqualTo(completed);
+        assertThat(root().resolve(old)).doesNotExist();
+    }
+
+    @Test
+    void 替换摘要相同但原向量失效时重新生成() throws Exception {
+        String token = testJwt.authorize(testUsers.createPair().userA());
+        long id = uploadId(token, "old.md", "相同正文");
+        jdbcTemplate.update("UPDATE knowledge_documents SET embedding_status=4 WHERE id=?", id);
+        Mockito.clearInvocations(embedding);
+        String view = ApiClient.requireOk(replaceResult(token, id, "new.md", "相同正文"));
+        Mockito.verify(embedding).embed(ArgumentMatchers.any(), ArgumentMatchers.anyList());
+        assertThat(JsonPath.<Boolean>read(view, "$.data.searchable")).isTrue();
+        assertThat(jdbcTemplate.queryForList("SELECT metadata FROM knowledge_vectors WHERE document_id=?", id))
+                .isNotEmpty().allSatisfy(row -> assertThat(row.get("metadata")).isNull());
+    }
+
+    @Test
+    void 替换处理被中断时恢复原件且保留原向量() throws Exception {
+        String token = testJwt.authorize(testUsers.createPair().userA());
+        long id = uploadId(token, "old.md", "旧正文");
+        String old = fileKey(id);
+        var replace = multipart(ApiClient.PREFIX + "/knowledge-document").file(file("new.md", "新正文"))
+                .param("title", "新标题").param("id", Long.toString(id))
+                .with(request -> { request.setMethod("PUT"); return request; });
+        String saved = ApiClient.requireOk(api.exchange(replace, token, null));
+        assertThat(JsonPath.<Boolean>read(saved, "$.data.metadata.processingPending")).isTrue();
+        jdbcTemplate.update("UPDATE knowledge_documents SET metadata=metadata || jsonb_build_object('pendingRunning', true) WHERE id=?", id);
+        ((KnowledgeDocumentServiceImpl) documents).recover();
+        String view = ApiClient.requireOk(api.get(token, "/knowledge-document/" + id));
+        assertThat(JsonPath.<Boolean>read(view, "$.data.metadata.canRestoreOriginal")).isTrue();
+        Mockito.clearInvocations(embedding);
+        ApiClient.requireOk(api.post(token, "/knowledge-document/" + id + "/embedding", null));
+        Mockito.verifyNoInteractions(embedding);
+        assertThat(fileKey(id)).isEqualTo(old);
+    }
+
+    @Test
+    void 替换模型失败保持原版本_恢复不重复生成原向量() throws Exception {
+        String token = testJwt.authorize(testUsers.createPair().userA());
+        long id = uploadId(token, "old.md", "原始正文");
+        String fields = "SELECT content,title,content_hash,chunk_count,last_embedded_at,embedding_status,file_status FROM knowledge_documents WHERE id=?";
+        var before = jdbcTemplate.queryForMap(fields, id);
+        var vectors = jdbcTemplate.queryForList("SELECT * FROM knowledge_vectors WHERE document_id=?", id);
+        Mockito.doThrow(new IllegalStateException("模型不可用"))
+                .when(embedding).embed(ArgumentMatchers.any(), ArgumentMatchers.anyList());
+        ApiClient.assertProblem(replaceResult(token, id, "new.md", "新正文"), 500, 1008);
+        assertThat(jdbcTemplate.queryForMap(fields, id)).isEqualTo(before);
+        assertThat(jdbcTemplate.queryForList("SELECT * FROM knowledge_vectors WHERE document_id=?", id)).isEqualTo(vectors);
+        String view = ApiClient.requireOk(api.get(token, "/knowledge-document/" + id));
+        assertThat(JsonPath.<Boolean>read(view, "$.data.searchable")).isTrue();
+        assertThat(JsonPath.<Boolean>read(view, "$.data.metadata.canRestoreOriginal")).isTrue();
+        Mockito.clearInvocations(embedding);
+        ApiClient.requireOk(api.post(token, "/knowledge-document/" + id + "/embedding", null));
+        Mockito.verifyNoInteractions(embedding);
+        assertThat(jdbcTemplate.queryForMap(fields, id)).isEqualTo(before);
+        assertThat(jdbcTemplate.queryForList("SELECT * FROM knowledge_vectors WHERE document_id=?", id)).isEqualTo(vectors);
+    }
+
+    @Test
+    void 替换写入期间拒绝第二次替换且只登记待写入标识() throws Exception {
+        String token = testJwt.authorize(testUsers.createPair().userA());
+        long id = uploadId(token, "before.md", "替换前的内容");
+        var started = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        Mockito.doAnswer(call -> {
+            started.countDown();
+            assertThat(release.await(10, TimeUnit.SECONDS)).isTrue();
+            return call.callRealMethod();
+        }).when(files).save(ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any());
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            var first = executor.submit(() -> replaceResult(token, id, "first.md", "第一次替换"));
+            try {
+                assertThat(started.await(10, TimeUnit.SECONDS)).isTrue();
+                ApiClient.assertProblem(replaceResult(token, id, "second.md", "第二次替换"), 409, 8016);
+                assertThat(jdbcTemplate.queryForObject("SELECT metadata::text FROM knowledge_documents WHERE id=?",
+                        String.class, id)).contains("pendingKey").doesNotContain("pendingFile", "pendingTitle");
+            } finally {
+                release.countDown();
+            }
+            ApiClient.requireOk(first.get(10, TimeUnit.SECONDS));
+        }
+        assertThat(api.get(token, "/knowledge-document/" + id + "/download").getResponse().getContentAsByteArray())
+                .isEqualTo("第一次替换".getBytes(StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void 替换准备期间原资料仍可检索下载_新向量成功后一起发布() throws Exception {
+        var user = testUsers.createPair().userA();
+        String token = testJwt.authorize(user);
+        long id = uploadId(token, "before.md", "替换前的正文");
+        String key = fileKey(id);
+        var original = jdbcTemplate.queryForList("SELECT * FROM knowledge_vectors WHERE document_id=?", id);
+        Mockito.doAnswer(call -> {
+            assertThat(fileKey(id)).isEqualTo(key);
+            assertThat(jdbcTemplate.queryForList("SELECT * FROM knowledge_vectors WHERE document_id=?", id)).isEqualTo(original);
+            String view = ApiClient.requireOk(api.get(token, "/knowledge-document/" + id));
+            assertThat(JsonPath.<Boolean>read(view, "$.data.searchable")).isTrue();
+            assertThat(api.get(token, "/knowledge-document/" + id + "/download").getResponse().getContentAsByteArray())
+                    .isEqualTo("替换前的正文".getBytes(StandardCharsets.UTF_8));
+            ApiClient.assertProblem(api.post(token, "/knowledge-document/" + id + "/embedding", null), 409, 8016);
+            ApiClient.assertProblem(replaceResult(token, id, "concurrent.md", "并发替换"), 409, 8016);
+            ApiClient.assertProblem(api.delete(token, "/knowledge-document/" + id), 409, 8016);
+            return call.callRealMethod();
+        }).when(embedding).embed(ArgumentMatchers.any(), ArgumentMatchers.anyList());
+        Mockito.doAnswer(call -> {
+            editTitle(token, id, "清理期间");
+            return call.callRealMethod();
+        }).when(files).delete(ArgumentMatchers.any(), ArgumentMatchers.eq(key));
+        String result = ApiClient.requireOk(replaceResult(token, id, "after.md", "新文档内容"));
+        assertThat(JsonPath.<String>read(result, "$.data.title")).isEqualTo("清理期间");
+        assertThat(JsonPath.<Boolean>read(result, "$.data.searchable")).isTrue();
+        assertThat(fileKey(id)).isNotEqualTo(key);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 2, 3})
+    void 原文件不可用时拒绝向量化_保留文档和向量且不调用模型(int fileStatus) throws Exception {
+        String token = testJwt.authorize(testUsers.createPair().userA());
+        long id = uploadId(token, "original.md", "已经生成向量的资料");
+        jdbcTemplate.update("UPDATE knowledge_documents SET file_status=? WHERE id=?", fileStatus, id);
+        var document = jdbcTemplate.queryForMap("SELECT * FROM knowledge_documents WHERE id=?", id);
+        var vectors = jdbcTemplate.queryForList("SELECT * FROM knowledge_vectors WHERE document_id=? ORDER BY id", id);
+        Mockito.clearInvocations(embedding);
+
+        ApiClient.assertProblem(api.post(token, "/knowledge-document/" + id + "/embedding", null), 409, 8016);
+
+        Mockito.verifyNoInteractions(embedding);
+        assertThat(jdbcTemplate.queryForMap("SELECT * FROM knowledge_documents WHERE id=?", id)).isEqualTo(document);
+        assertThat(jdbcTemplate.queryForList("SELECT * FROM knowledge_vectors WHERE document_id=? ORDER BY id", id))
+                .isEqualTo(vectors);
+    }
+
+    @Test
     void 向量化期间删除文档_结束后不能重新插入向量() throws Exception {
         var user = testUsers.createPair().userA();
         String token = testJwt.authorize(user);
@@ -389,7 +654,7 @@ class KnowledgeFlowIT extends IntegrationTestBase {
             return invocation.callRealMethod();
         }).when(embedding).embed(ArgumentMatchers.any(), ArgumentMatchers.anyList());
         try (var executor = Executors.newSingleThreadExecutor()) {
-            var future = executor.submit(() -> knowledgeEmbeddingService.vectorizeAndStore(new CurrentActor(user.getId()), id));
+            var future = executor.submit(() -> knowledgeEmbeddingService.embed(new CurrentActor(user.getId()), id, fileKey(id)));
             try {
                 assertThat(started.await(10, TimeUnit.SECONDS)).isTrue();
                 ApiClient.assertProblem(api.post(token, "/knowledge-document/" + id + "/embedding", null), 409, 8016);
@@ -404,6 +669,115 @@ class KnowledgeFlowIT extends IntegrationTestBase {
                     .isInstanceOf(ExecutionException.class);
         }
         assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM knowledge_vectors WHERE document_id=?", Integer.class, id)).isZero();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"create", "retry"})
+    void 文件确认后被再次替换_原请求拒绝处理后续文件(String operation) throws Exception {
+        var user = testUsers.createPair().userA();
+        String token = testJwt.authorize(user);
+        long existing = uploadId(token, "before.md", "已经保存的原文件内容");
+        Mockito.clearInvocations(embedding);
+        var paused = new AtomicBoolean();
+        var documentId = new AtomicLong();
+        var started = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        Mockito.doAnswer(invocation -> {
+            if (paused.compareAndSet(false, true)) {
+                documentId.set(invocation.getArgument(1));
+                started.countDown();
+                assertThat(release.await(10, TimeUnit.SECONDS)).isTrue();
+            }
+            return invocation.callRealMethod();
+        }).when(documentEmbedding).embed(ArgumentMatchers.any(), ArgumentMatchers.anyLong(), ArgumentMatchers.anyString());
+
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            var pending = executor.submit(() -> switch (operation) {
+                case "create" -> uploadResult(token, "first.md", "本次新建文档的正文");
+                case "replace" -> replaceResult(token, existing, "first.md", "本次替换文档的正文");
+                case "retry" -> api.post(token, "/knowledge-document/" + existing + "/embedding", null);
+                default -> throw new IllegalArgumentException("未知测试操作");
+            });
+            try {
+                assertThat(started.await(10, TimeUnit.SECONDS)).isTrue();
+                long id = documentId.get();
+                ApiClient.requireOk(replaceResult(token, id, "second.md", "后续替换文档的正文"));
+                var saved = jdbcTemplate.queryForMap("SELECT * FROM knowledge_documents WHERE id=?", id);
+                var chunks = jdbcTemplate.queryForList(
+                        "SELECT * FROM knowledge_vectors WHERE document_id=? ORDER BY id", id);
+                release.countDown();
+
+                ApiClient.assertProblem(pending.get(10, TimeUnit.SECONDS), 409, 8016);
+
+                assertThat(jdbcTemplate.queryForMap("SELECT * FROM knowledge_documents WHERE id=?", id)).isEqualTo(saved);
+                assertThat(jdbcTemplate.queryForList(
+                        "SELECT * FROM knowledge_vectors WHERE document_id=? ORDER BY id", id)).isEqualTo(chunks);
+                Mockito.verify(embedding).embed(ArgumentMatchers.any(), ArgumentMatchers.anyList());
+            } finally {
+                release.countDown();
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void 两个重试交错清理文件_只处理同一快照且保留最终状态(boolean restore) throws Exception {
+        var user = testUsers.createPair().userA();
+        String token = testJwt.authorize(user);
+        long id = uploadId(token, "original.md", "保留的当前原文件内容");
+        String currentKey = fileKey(id);
+        String cleanupKey = "user-" + user.getId() + "/" + "c".repeat(32) + ".md";
+        Files.writeString(root().resolve(cleanupKey), "需要清理的文件内容");
+        jdbcTemplate.update("UPDATE knowledge_documents SET file_status=?, metadata=metadata || jsonb_build_object(?::text,?::text) WHERE id=?",
+                restore ? 2 : 1, restore ? "pendingKey" : "retiredFile", cleanupKey, id);
+        jdbcTemplate.update("UPDATE knowledge_documents SET embedding_status=4 WHERE id=?", id);
+        var cleaning = new CountDownLatch(2);
+        var modelStarted = new CountDownLatch(1);
+        var modelRelease = new CountDownLatch(1);
+        var requestFinished = new CountDownLatch(1);
+        Mockito.doAnswer(invocation -> {
+            cleaning.countDown();
+            assertThat(cleaning.await(10, TimeUnit.SECONDS)).isTrue();
+            return invocation.callRealMethod();
+        }).when(files).delete(ArgumentMatchers.any(), ArgumentMatchers.eq(cleanupKey));
+        Mockito.clearInvocations(embedding);
+        Mockito.doAnswer(invocation -> {
+            modelStarted.countDown();
+            assertThat(modelRelease.await(10, TimeUnit.SECONDS)).isTrue();
+            return invocation.callRealMethod();
+        }).when(embedding).embed(ArgumentMatchers.any(), ArgumentMatchers.anyList());
+
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            java.util.concurrent.Callable<MvcResult> retry = () -> {
+                try {
+                    return api.post(token, "/knowledge-document/" + id + "/embedding", null);
+                } finally {
+                    requestFinished.countDown();
+                }
+            };
+            var first = executor.submit(retry);
+            var second = executor.submit(retry);
+            try {
+                assertThat(modelStarted.await(10, TimeUnit.SECONDS)).isTrue();
+                assertThat(requestFinished.await(10, TimeUnit.SECONDS)).isTrue();
+            } finally {
+                modelRelease.countDown();
+            }
+            var results = List.of(first.get(10, TimeUnit.SECONDS), second.get(10, TimeUnit.SECONDS));
+            assertThat(results).extracting(result -> result.getResponse().getStatus()).containsExactlyInAnyOrder(200, 409);
+            for (MvcResult result : results) {
+                if (result.getResponse().getStatus() == 409) {
+                    ApiClient.assertProblem(result, 409, 8016);
+                }
+            }
+        }
+        assertThat(fileKey(id)).isEqualTo(currentKey);
+        assertThat(root().resolve(currentKey)).exists();
+        assertThat(root().resolve(cleanupKey)).doesNotExist();
+        assertThat(jdbcTemplate.queryForMap("SELECT file_status,embedding_status,jsonb_exists(metadata,'pendingKey') AS pending,jsonb_exists(metadata,'retiredFile') AS retired FROM knowledge_documents WHERE id=?", id))
+                .containsEntry("file_status", 1).containsEntry("embedding_status", 3)
+                .containsEntry("pending", false).containsEntry("retired", false);
+        Mockito.verify(embedding).embed(ArgumentMatchers.any(), ArgumentMatchers.anyList());
     }
 
     @Test
@@ -429,7 +803,7 @@ class KnowledgeFlowIT extends IntegrationTestBase {
         jdbcTemplate.update("UPDATE knowledge_documents SET embedding_status=2 WHERE id=?", id);
         long writing = uploadId(token, "writing.md", "进程中断的原文件内容");
         jdbcTemplate.update("UPDATE knowledge_documents SET file_status=0 WHERE id=?", writing);
-        ((KnowledgeDocumentServiceImpl) documents).recoverInterruptedOperations();
+        ((KnowledgeDocumentServiceImpl) documents).recover();
         assertThat(jdbcTemplate.queryForObject("SELECT embedding_status FROM knowledge_documents WHERE id=?", Integer.class, id)).isEqualTo(4);
         assertThat(jdbcTemplate.queryForObject("SELECT file_status FROM knowledge_documents WHERE id=?", Integer.class, writing)).isEqualTo(2);
         ApiClient.requireOk(api.post(token, "/knowledge-document/" + id + "/embedding", null));
@@ -510,6 +884,45 @@ class KnowledgeFlowIT extends IntegrationTestBase {
     }
 
     /** 维护命令使用真实隔离 PostgreSQL；Compose 查询和宿主机 UID 由测试替身提供。 */
+    /**
+     * 读取本次测试预期处理的原文件标识。
+     * @param id 文档编号
+     * @return 当前原文件的服务器标识
+     */
+    /**
+     * 通过统一入口更新文档标题。
+     * @param token 当前用户令牌
+     * @param id 文档编号
+     * @param title 新标题
+     */
+    private void editTitle(String token, long id, String title) throws Exception {
+        var edit = multipart(ApiClient.PREFIX + "/knowledge-document").param("id", Long.toString(id))
+                .param("title", title).param("content", "/knowledge-document/" + id + "/download")
+                .with(request -> { request.setMethod("PUT"); return request; });
+        ApiClient.requireOk(api.exchange(edit, token, null));
+    }
+
+    private String fileKey(long id) {
+        return jdbcTemplate.queryForObject("SELECT content FROM knowledge_documents WHERE id=?", String.class, id);
+    }
+
+    /**
+     * 通过统一更新入口替换原文件。
+     * @param token 当前用户令牌
+     * @param id 文档编号
+     * @param name 原文件名称
+     * @param text 原文件正文
+     * @return HTTP 请求执行结果
+     */
+    private MvcResult replaceResult(String token, long id, String name, String text) throws Exception {
+        var request = multipart(ApiClient.PREFIX + "/knowledge-document").file(file(name, text))
+                .param("title", "替换后的标题").param("id", Long.toString(id))
+                .with(servletRequest -> { servletRequest.setMethod("PUT"); return servletRequest; });
+        MvcResult staged = api.exchange(request, token, null);
+        if (staged.getResponse().getStatus() != 200) return staged;
+        return api.post(token, "/knowledge-document/" + id + "/embedding", null);
+    }
+
     private String maintenance(String action, Path backups) throws Exception {
         var repository = Path.of(System.getProperty("zdmj.repo.root"));
         String shell = Files.readString(repository.resolve("deploy/deploy_backend.sh"));
@@ -553,9 +966,11 @@ class KnowledgeFlowIT extends IntegrationTestBase {
         return new MockMultipartFile("file", name, "text/markdown", text.getBytes(StandardCharsets.UTF_8));
     }
     private MvcResult uploadResult(String token, String name, String text) throws Exception {
-        return mockMvc.perform(multipart(ApiClient.PREFIX + "/knowledge-document").file(file(name, text))
+        MvcResult saved = mockMvc.perform(multipart(ApiClient.PREFIX + "/knowledge-document").file(file(name, text))
                 .param("title", "知识文档")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)).andReturn();
+        if (saved.getResponse().getStatus() != 200) return saved;
+        return api.post(token, "/knowledge-document/" + ApiClient.dataId(saved) + "/embedding", null);
     }
     private long uploadId(String token, String name, String text) throws Exception {
         return ApiClient.dataId(uploadResult(token, name, text));

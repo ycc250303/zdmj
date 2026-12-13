@@ -146,7 +146,8 @@ public class ModelGatewayImpl implements ModelGateway {
      */
     @Override
     public Flux<String> stream(CurrentActor actor, ModelRequest request) {
-        // 1.构建请求
+        // 1.校验流式调用身份，再读取当前用户的模型配置
+        requireActor(actor);
         ChatClientRequestSpec spec = prepare(actor, request).user(request.message());
 
         return Flux.deferContextual(context -> {

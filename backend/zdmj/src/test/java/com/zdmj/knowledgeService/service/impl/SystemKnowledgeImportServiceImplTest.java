@@ -1,7 +1,6 @@
 package com.zdmj.knowledgeService.service.impl;
 
 import tools.jackson.databind.ObjectMapper;
-import com.zdmj.aiService.api.EmbeddingGateway;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.document.DocumentTextExtractor;
 import com.zdmj.knowledgeService.config.KnowledgeDocumentConfig;
@@ -16,7 +15,6 @@ import java.time.Clock;
 import java.util.*;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.springframework.ai.transformer.splitter.TextSplitter;
 import org.springframework.transaction.support.TransactionTemplate;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.mock;
@@ -74,9 +72,8 @@ class SystemKnowledgeImportServiceImplTest {
     private SystemKnowledgeImportServiceImpl service() throws Exception {
         return new SystemKnowledgeImportServiceImpl(new SystemKnowledgeImportConfig(root.toRealPath().toString()), json,
                 mock(DocumentTextExtractor.class), new KnowledgeDocumentConfig(1_000_000),
-                mock(EmbeddingGateway.class), mock(KnowledgeDocumentMapper.class),
-                mock(KnowledgeVectorMapper.class), mock(KnowledgeEmbeddingService.class), mock(TextSplitter.class),
-                mock(TransactionTemplate.class), Clock.systemUTC());
+                mock(KnowledgeDocumentMapper.class), mock(KnowledgeVectorMapper.class),
+                mock(KnowledgeEmbeddingService.class), mock(TransactionTemplate.class), Clock.systemUTC());
     }
 
     private SystemKnowledgeImportRequest fixture(String path, String scope, boolean symlink) throws Exception {

@@ -64,7 +64,7 @@ class KnowledgeDocumentHttpIT extends IntegrationTestBase {
 
         String result = requireOk(upload(token, pdf ? "long.pdf" : "long.md", bytes));
         long id = JsonPath.<Number>read(result, "$.data.id").longValue();
-        assertThat(JsonPath.<Integer>read(result, "$.data.embeddingStatus")).isEqualTo(3);
+        assertThat(JsonPath.<String>read(result, "$.data.embeddingStatus")).isEqualTo("SUCCESS");
         List<String> chunks = assertCompleteVectors(id, text);
         assertDownload(token, id, bytes);
 
@@ -101,11 +101,13 @@ class KnowledgeDocumentHttpIT extends IntegrationTestBase {
         fileHeaders.setContentDispositionFormData("file", "after.md");
         fileHeaders.setContentType(MediaType.parseMediaType("text/markdown"));
         form.add("file", new HttpEntity<>(replacement, fileHeaders));
-        String replaced = requireOk(http.exchange(ApiClient.PREFIX + "/knowledge-document", HttpMethod.PUT,
+        requireOk(http.exchange(ApiClient.PREFIX + "/knowledge-document", HttpMethod.PUT,
                 new HttpEntity<>(form, headers), String.class));
+        String replaced = requireOk(http.exchange(ApiClient.PREFIX + "/knowledge-document/" + id + "/embedding",
+                HttpMethod.POST, new HttpEntity<>(headers(token)), String.class));
 
         assertThat(JsonPath.<Number>read(replaced, "$.data.id").longValue()).isEqualTo(id);
-        assertThat(JsonPath.<Integer>read(replaced, "$.data.embeddingStatus")).isEqualTo(3);
+        assertThat(JsonPath.<String>read(replaced, "$.data.embeddingStatus")).isEqualTo("SUCCESS");
         assertThat(jdbc.queryForObject("SELECT content FROM knowledge_documents WHERE id=?", String.class, id))
                 .isNotEqualTo(snapshot.get("content"));
         assertThat(jdbc.queryForList("SELECT content FROM knowledge_vectors WHERE document_id=? ORDER BY chunk_index", String.class, id))
@@ -163,8 +165,12 @@ class KnowledgeDocumentHttpIT extends IntegrationTestBase {
         });
         HttpHeaders headers = headers(token);
         headers.setContentType(MediaType.MULTIPART_FORM_DATA);
-        return http.postForEntity(ApiClient.PREFIX + "/knowledge-document",
+        ResponseEntity<String> saved = http.postForEntity(ApiClient.PREFIX + "/knowledge-document",
                 new HttpEntity<>(form, headers), String.class);
+        if (!saved.getStatusCode().is2xxSuccessful()) return saved;
+        long id = JsonPath.<Number>read(saved.getBody(), "$.data.id").longValue();
+        return http.exchange(ApiClient.PREFIX + "/knowledge-document/" + id + "/embedding",
+                HttpMethod.POST, new HttpEntity<>(headers(token)), String.class);
     }
 
     private List<String> assertCompleteVectors(long id, String expected) {

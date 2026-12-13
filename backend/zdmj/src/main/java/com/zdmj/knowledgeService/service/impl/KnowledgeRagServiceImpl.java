@@ -17,6 +17,7 @@ import com.zdmj.knowledgeService.dto.KnowledgeRetrivalDTO;
 import com.zdmj.knowledgeService.enums.KnowledgeScopeEnum;
 import com.zdmj.knowledgeService.mapper.KnowledgeDocumentMapper;
 import com.zdmj.knowledgeService.mapper.KnowledgeVectorMapper;
+import com.zdmj.knowledgeService.service.KnowledgeEmbeddingService;
 import io.micrometer.observation.Observation;
 import io.micrometer.observation.ObservationRegistry;
 import java.util.ArrayList;
@@ -140,11 +141,25 @@ public class KnowledgeRagServiceImpl implements KnowledgeRagService {
                 userMessage);
 
         return observation.observe(() -> {
-            KnowledgeRetrievalResponse result = executeRankedRetrieval(
-                    actor, userMessage, ragDocumentIds,
-                    useSystemKnowledge, conversationId);
-            recordRetrievedHits(observation, result.hits());
-            return result;
+            long started = System.nanoTime();
+            try {
+                KnowledgeRetrievalResponse result = search(actor, userMessage, ragDocumentIds, useSystemKnowledge);
+                log.info(
+                        "RAG 检索完成 userId={} conversationId={} userKnowledge={} systemKnowledge={} rewriteUsed={} topK={} hitCount={} elapsedMs={}",
+                        actor.userId(), conversationId, ragDocumentIds == null || !ragDocumentIds.isEmpty(),
+                        useSystemKnowledge, result.rewriteUsed(), result.topK(), result.hits().size(),
+                        (System.nanoTime() - started) / 1_000_000);
+                for (KnowledgeHit hit : result.hits()) {
+                    log.debug("RAG 命中 vectorId={} documentId={} chunkIndex={} score={}",
+                            hit.id(), hit.documentId(), hit.chunkIndex(), hit.score());
+                }
+                recordRetrievedHits(observation, result.hits());
+                return result;
+            } catch (RuntimeException exception) {
+                log.error("RAG 检索失败 conversationId={} errorType={} elapsedMs={}",
+                        conversationId, exception.getClass().getName(), (System.nanoTime() - started) / 1_000_000);
+                throw exception;
+            }
         });
     }
 
@@ -165,42 +180,18 @@ public class KnowledgeRagServiceImpl implements KnowledgeRagService {
     }
 
     /**
-     * 执行知识排序检索并记录结果概况，检索异常保留原始原因向调用方传播。
-     *
+     * 根据可用资料范围生成查询向量，合并原问题和改写问题的命中。
      * @param actor 已认证操作者
      * @param userMessage 用户问题
-     * @param ragDocumentIds 私有文档范围，null 表示全部，空集合表示关闭私有检索
-     * @param useSystemKnowledge 是否检索系统知识库
-     * @param conversationId 会话编号，独立检索时允许为空
-     * @return 包含查询信息和已授权命中的检索结果
+     * @param ragDocumentIds 个人文档编号，空列表关闭个人检索，null 表示全部
+     * @param useSystemKnowledge 是否包含系统通用资料
+     * @return 经过授权范围过滤和排序的检索结果
      */
-    private KnowledgeRetrievalResponse executeRankedRetrieval(CurrentActor actor, String userMessage,
-            List<Long> ragDocumentIds, boolean useSystemKnowledge, Long conversationId) {
-        long started = System.nanoTime();
-        try {
-            KnowledgeRetrievalResponse result = search(actor, userMessage, ragDocumentIds, useSystemKnowledge);
-            log.info(
-                    "RAG 检索完成 userId={} conversationId={} userKnowledge={} systemKnowledge={} rewriteUsed={} topK={} hitCount={} elapsedMs={}",
-                    actor.userId(), conversationId, ragDocumentIds == null || !ragDocumentIds.isEmpty(),
-                    useSystemKnowledge, result.rewriteUsed(), result.topK(), result.hits().size(),
-                    (System.nanoTime() - started) / 1_000_000);
-            for (KnowledgeHit hit : result.hits()) {
-                log.debug("RAG 命中 vectorId={} documentId={} chunkIndex={} score={}",
-                        hit.id(), hit.documentId(), hit.chunkIndex(), hit.score());
-            }
-            return result;
-        } catch (RuntimeException exception) {
-            log.error("RAG 检索失败 conversationId={} errorType={} elapsedMs={}",
-                    conversationId, exception.getClass().getName(), (System.nanoTime() - started) / 1_000_000);
-            throw exception;
-        }
-    }
-
     private KnowledgeRetrievalResponse search(CurrentActor actor, String userMessage, List<Long> ragDocumentIds,
             boolean useSystemKnowledge) {
         Long userId = actor.userId();
 
-        // --- 1. 规范化问句，按句长选 topK / minScore ---
+        // 1.按问题长度选择候选数量和最低分数
         String query = userMessage == null ? "" : userMessage.trim().replaceAll("\\s+", " ");
         Search search = ragConfig.getSearch();
         int topK = resolveTopK(query.length(), search);
@@ -208,38 +199,36 @@ public class KnowledgeRagServiceImpl implements KnowledgeRagService {
                 ? search.getMinScoreShort()
                 : search.getMinScoreDefault();
 
-        // --- 2. 两库都关：返回元数据，不改写、不检索 ---
-        if (ragDocumentIds != null && ragDocumentIds.isEmpty() && !useSystemKnowledge) {
+        // 2.只查询已授权且有可用文档的资料库
+        List<Integer> scopes = ragDocumentIds != null && ragDocumentIds.isEmpty() && !useSystemKnowledge
+                ? List.of()
+                : knowledgeDocumentMapper.availableScopes(userId, ragDocumentIds,
+                        useSystemKnowledge ? KnowledgeScopeEnum.SYSTEM.getCode() : null);
+        if (scopes.isEmpty()) {
             return new KnowledgeRetrievalResponse(query, query, topK, minScore, false, List.of());
         }
 
-        // --- 3. 查询改写；与原文相同则只检索一路。改写失败时终止 ---
+        // 3.原问题和改写问题相同时只提交一次
         String rewritten = query;
         if (ragConfig.getRewrite().isEnabled() && StringUtils.hasText(query)) {
             rewritten = rewriteQuery(actor, query);
         }
         boolean dualPath = !query.equals(rewritten);
 
-        // --- 4. 原文 / 改写各 embed 一次（同句复用向量） ---
-        String vecRaw = toPgVector(actor, query);
-        String vecRewritten = dualPath ? toPgVector(actor, rewritten) : vecRaw;
+        List<String> queries = dualPath ? List.of(query, rewritten) : List.of(query);
+        List<float[]> vectors = embedQueries(actor, queries);
 
-        // --- 5. 个人库 + 系统库：每个向量各做一次 ANN ---
+        // 4.保留每个问题在各资料库中的候选，再按片段去重排序
         List<KnowledgeRetrivalDTO> combined = new ArrayList<>();
-        if (ragDocumentIds == null || !ragDocumentIds.isEmpty()) {
-            addAnnHits(combined, userId, KnowledgeScopeEnum.USER, ragDocumentIds, vecRaw, topK, minScore);
-            if (dualPath) {
-                addAnnHits(combined, userId, KnowledgeScopeEnum.USER, ragDocumentIds, vecRewritten, topK, minScore);
+        for (float[] vector : vectors) {
+            String value = KnowledgeEmbeddingService.toVector(vector);
+            if (scopes.contains(KnowledgeScopeEnum.USER.getCode())) {
+                addAnnHits(combined, userId, KnowledgeScopeEnum.USER, ragDocumentIds, value, topK, minScore);
+            }
+            if (scopes.contains(KnowledgeScopeEnum.SYSTEM.getCode())) {
+                addAnnHits(combined, null, KnowledgeScopeEnum.SYSTEM, null, value, topK, minScore);
             }
         }
-        if (useSystemKnowledge) {
-            addAnnHits(combined, null, KnowledgeScopeEnum.SYSTEM, null, vecRaw, topK, minScore);
-            if (dualPath) {
-                addAnnHits(combined, null, KnowledgeScopeEnum.SYSTEM, null, vecRewritten, topK, minScore);
-            }
-        }
-
-        // --- 6. 去重留高分，截断为 topK ---
         return new KnowledgeRetrievalResponse(query, rewritten, topK, minScore, dualPath,
                 mergeAndSort(combined, topK).stream().map(this::publicHit).toList());
     }
@@ -295,12 +284,21 @@ public class KnowledgeRagServiceImpl implements KnowledgeRagService {
     private List<KnowledgeHit> searchLearningPaths(CurrentActor actor, String query) {
         long started = System.nanoTime();
         try {
-            String vector = toPgVector(actor, query);
+            List<Integer> scopes = knowledgeDocumentMapper.availableScopes(actor.userId(), null,
+                    KnowledgeScopeEnum.LEARNING_PATH.getCode());
+            if (scopes.isEmpty() || !StringUtils.hasText(query)) {
+                return List.of();
+            }
+            String vector = KnowledgeEmbeddingService.toVector(embedQueries(actor, List.of(query)).getFirst());
             List<KnowledgeRetrivalDTO> combined = new ArrayList<>();
-            addAnnHits(combined, actor.userId(), KnowledgeScopeEnum.USER,
-                    null, vector, REPORT_TOP_K, REPORT_MIN_SCORE);
-            addAnnHits(combined, null, KnowledgeScopeEnum.LEARNING_PATH, null,
-                    vector, REPORT_TOP_K, REPORT_MIN_SCORE);
+            if (scopes.contains(KnowledgeScopeEnum.USER.getCode())) {
+                addAnnHits(combined, actor.userId(), KnowledgeScopeEnum.USER,
+                        null, vector, REPORT_TOP_K, REPORT_MIN_SCORE);
+            }
+            if (scopes.contains(KnowledgeScopeEnum.LEARNING_PATH.getCode())) {
+                addAnnHits(combined, null, KnowledgeScopeEnum.LEARNING_PATH, null,
+                        vector, REPORT_TOP_K, REPORT_MIN_SCORE);
+            }
             List<KnowledgeRetrivalDTO> qualified = mergeAndSort(combined, REPORT_TOP_K);
             List<KnowledgeRetrivalDTO> preferred = qualified.stream()
                     .filter(hit -> hit.docCategory() != null
@@ -405,23 +403,15 @@ public class KnowledgeRagServiceImpl implements KnowledgeRagService {
     }
 
     /**
-     * 为检索文本生成向量字面量。文本为空时返回 null，表示这一路没有查询；嵌入失败时终止本次检索。
-     *
-     * @param actor     已认证操作者，包含用户编号
-     * @param queryText 待嵌入的问题
-     * @return pgvector 字面量；文本为空时返回 null
+     * 批量生成查询向量，统一传播外部调用故障。
+     * @param actor 已认证操作者
+     * @param queries 原问题及不同的改写问题
+     * @return 与输入顺序一致的查询向量
      */
-    private String toPgVector(CurrentActor actor, String queryText) {
-        if (!StringUtils.hasText(queryText)) {
-            return null;
-        }
-        return KnowledgeEmbeddingServiceImpl.toPgVector(embedQuery(actor, queryText));
-    }
-
-    private float[] embedQuery(CurrentActor actor, String queryText) {
+    private List<float[]> embedQueries(CurrentActor actor, List<String> queries) {
         List<float[]> vectors;
         try {
-            vectors = embeddingGateway.embed(actor, List.of(queryText));
+            vectors = embeddingGateway.embed(actor, queries);
         } catch (BusinessException exception) {
             throw new BusinessException(exception.getErrorCode(), exception.getErrorCode().getMessage(), exception);
         } catch (IllegalArgumentException | IllegalStateException | NullPointerException exception) {
@@ -430,33 +420,34 @@ public class KnowledgeRagServiceImpl implements KnowledgeRagService {
             log.error("RAG 外部调用失败 stage=embedding errorType={}", exception.getClass().getName());
             throw new BusinessException(ErrorCode.KNOWLEDGE_RETRIEVAL_FAILED, exception);
         }
-        if (vectors == null || vectors.isEmpty() || vectors.get(0) == null || vectors.get(0).length == 0) {
+        if (vectors == null || vectors.size() != queries.size()
+                || vectors.stream().anyMatch(vector -> vector == null || vector.length == 0)) {
             throw new BusinessException(ErrorCode.KNOWLEDGE_RETRIEVAL_FAILED, "查询向量生成失败");
         }
-        return vectors.get(0);
+        return vectors;
     }
 
     /**
-     * 单次 ANN：已算好的向量 → pgvector 余弦检索 → Java 侧 minScore 过滤。
-     * 阈值不写进 SQL，避免干扰索引形态。
+     * 按授权范围检索近邻片段，追加达到最低分数的候选，无返回值。
+     * @param out 用于合并候选的列表
+     * @param ownerUserId 个人文档所属用户，公共范围为空
+     * @param scope 已确认存在可用文档的检索范围
+     * @param ragDocumentIds 指定的非空文档编号列表，null 表示该范围内全部文档
+     * @param vecString 查询向量字面量
+     * @param topK 候选数量上限
+     * @param minScore 最低相似度
      */
     private void addAnnHits(List<KnowledgeRetrivalDTO> out, Long ownerUserId, KnowledgeScopeEnum scope,
             List<Long> ragDocumentIds, String vecString, int topK, double minScore) {
-        if (vecString == null) {
-            return;
-        }
-        // --- 1. ANN：未圈定文档搜整库，否则 document_id IN (...) ---
+        // 1.指定个人文档时将检索限定在所选范围内
         List<KnowledgeRetrivalDTO> raw;
-        if (ragDocumentIds == null || ragDocumentIds.isEmpty()) {
+        if (ragDocumentIds == null) {
             raw = knowledgeVectorMapper.searchBySimilarity(ownerUserId, scope.getCode(), vecString, topK);
         } else {
             raw = knowledgeVectorMapper.searchBySimilarityInDocuments(
                     ownerUserId, scope.getCode(), ragDocumentIds, vecString, topK);
         }
-        if (raw == null || raw.isEmpty()) {
-            return;
-        }
-        // --- 2. SQL 的 LIMIT 只保证候选数，不够像的在这里丢掉 ---
+        // 2.按最低分数过滤近邻候选
         for (KnowledgeRetrivalDTO hit : raw) {
             if (hit.score() != null && hit.score() >= minScore) {
                 out.add(hit);

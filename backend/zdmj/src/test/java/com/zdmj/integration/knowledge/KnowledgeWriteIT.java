@@ -150,7 +150,7 @@ class KnowledgeWriteIT extends IntegrationTestBase {
             sessions.getMapper(KnowledgeVectorMapper.class).batchInsert(invocation.getArgument(0));
             return count;
         }).when(vectors).batchInsert(anyList());
-        assertThatThrownBy(() -> embedding.vectorizeAndStore(new CurrentActor(user.getId()), document))
+        assertThatThrownBy(() -> embedding.embed(new CurrentActor(user.getId()), document, fileKey(document)))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("向量写入数量");
         assertThat(vectorRows(document)).isEqualTo(oldVectors);
         assertThat(completedInfo(document)).isEqualTo(oldInfo);
@@ -168,7 +168,7 @@ class KnowledgeWriteIT extends IntegrationTestBase {
             rows.getFirst().setEmbedding("[1]");
             return sessions.getMapper(KnowledgeVectorMapper.class).batchInsert(rows);
         }).when(vectors).batchInsert(anyList());
-        assertThatThrownBy(() -> embedding.vectorizeAndStore(new CurrentActor(user.getId()), document))
+        assertThatThrownBy(() -> embedding.embed(new CurrentActor(user.getId()), document, fileKey(document)))
                 .hasRootCauseInstanceOf(PSQLException.class);
         assertThat(vectorRows(document)).isEqualTo(old);
         assertThat(jdbc.queryForObject("SELECT embedding_status FROM knowledge_documents WHERE id=?", Integer.class, document)).isEqualTo(4);
@@ -192,7 +192,7 @@ class KnowledgeWriteIT extends IntegrationTestBase {
             return sizes.size() == 2 ? 0 : inserted;
         }).when(vectors).batchInsert(anyList());
 
-        assertThatThrownBy(() -> embedding.vectorizeAndStore(new CurrentActor(user.getId()), document))
+        assertThatThrownBy(() -> embedding.embed(new CurrentActor(user.getId()), document, fileKey(document)))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("向量写入数量");
 
         assertThat(sizes).containsExactly(500, 1);
@@ -211,17 +211,30 @@ class KnowledgeWriteIT extends IntegrationTestBase {
             clock.setInstant(completed);
             return sessions.getMapper(KnowledgeVectorMapper.class).batchInsert(invocation.getArgument(0));
         }).when(vectors).batchInsert(anyList());
-        embedding.vectorizeAndStore(new CurrentActor(user.getId()), document);
+        embedding.embed(new CurrentActor(user.getId()), document, fileKey(document));
         var time = Timestamp.valueOf(LocalDateTime.ofInstant(completed, clock.getZone()));
         assertThat(jdbc.queryForMap("SELECT last_embedded_at,updated_at FROM knowledge_documents WHERE id=?", document))
                 .containsEntry("last_embedded_at", time).containsEntry("updated_at", time);
     }
 
+    /**
+     * 读取本次测试预期处理的原文件标识。
+     * @param id 文档编号
+     * @return 当前原文件的服务器标识
+     */
+    private String fileKey(long id) {
+        return jdbc.queryForObject("SELECT content FROM knowledge_documents WHERE id=?", String.class, id);
+    }
+
     private long upload(String token, String text) throws Exception {
-        return ApiClient.dataId(mvc.perform(multipart(ApiClient.PREFIX + "/knowledge-document")
+        long id = ApiClient.dataId(mvc.perform(multipart(ApiClient.PREFIX + "/knowledge-document")
                 .file(new MockMultipartFile("file", "test.md", "text/markdown", text.getBytes(StandardCharsets.UTF_8)))
                 .param("title", "文档")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)).andReturn());
+        ApiClient.requireOk(mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(
+                ApiClient.PREFIX + "/knowledge-document/" + id + "/embedding")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)).andReturn());
+        return id;
     }
 
     private List<Map<String,Object>> vectorRows(long document) {

@@ -142,6 +142,10 @@ class SystemKnowledgeImportIT extends IntegrationTestBase {
                 .file(new MockMultipartFile("file", "test.md", "text/markdown", text.getBytes(StandardCharsets.UTF_8)))
                 .param("title", "私有资料").param("scope", "2")
                 .header("Authorization", "Bearer " + jwt.authorize(user))).andExpect(status().isOk());
+        Long id = jdbc.queryForObject("SELECT id FROM knowledge_documents WHERE user_id=?", Long.class, user.getId());
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                .post(ApiClient.PREFIX + "/knowledge-document/{id}/embedding", id)
+                .header("Authorization", "Bearer " + jwt.authorize(user))).andExpect(status().isOk());
         assertThat(userInputs).isEqualTo(systemInputs).isNotEmpty();
         assertThat(userInputs.stream().allMatch(batch -> batch.size() <= 10)).isTrue();
         assertThat(jdbc.queryForList("SELECT scope FROM knowledge_documents WHERE user_id=?", Integer.class, user.getId()))

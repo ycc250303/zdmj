@@ -1,8 +1,5 @@
 package com.zdmj.knowledgeService.service.impl;
 
-import com.baomidou.mybatisplus.core.MybatisConfiguration;
-import com.baomidou.mybatisplus.core.conditions.Wrapper;
-import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.zdmj.common.config.TimeConfiguration;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
@@ -11,16 +8,14 @@ import com.zdmj.knowledgeService.service.KnowledgeFileStorageService;
 import com.zdmj.knowledgeService.dto.StoredFile;
 import com.zdmj.knowledgeService.dto.KnowledgeDocumentRequest;
 import com.zdmj.knowledgeService.entity.KnowledgeDocument;
+import com.zdmj.knowledgeService.enums.KnowledgeEmbeddingStatusEnum;
 import com.zdmj.knowledgeService.enums.KnowledgeScopeEnum;
 import com.zdmj.knowledgeService.mapper.KnowledgeDocumentMapper;
 import com.zdmj.knowledgeService.mapper.KnowledgeVectorMapper;
 import com.zdmj.knowledgeService.service.KnowledgeEmbeddingService;
 import java.util.*;
-import org.apache.ibatis.builder.MapperBuilderAssistant;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.web.ErrorResponseException;
 import org.springframework.mock.web.MockMultipartFile;
@@ -38,10 +33,6 @@ class KnowledgeDocumentServiceImplTest {
     private final KnowledgeFileStorageService files = mock(KnowledgeFileStorageService.class);
     private final KnowledgeVectorMapper vectors = mock(KnowledgeVectorMapper.class);
 
-    @BeforeAll static void init() {
-        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""), KnowledgeDocument.class);
-    }
-
     private KnowledgeDocumentServiceImpl service() {
         var manager = mock(PlatformTransactionManager.class);
         when(manager.getTransaction(any())).thenReturn(mock(TransactionStatus.class));
@@ -49,61 +40,46 @@ class KnowledgeDocumentServiceImplTest {
     }
 
     @Test void 无权查看文档_不读取原文件() {
-        KnowledgeDocument document = document(1);
-        document.setUserId(2L);
-        when(mapper.selectById(9L)).thenReturn(document);
-        assertThatThrownBy(() -> service().openDownload(actor, 9L)).isInstanceOf(BusinessException.class)
-                .extracting("code").isEqualTo(ErrorCode.KNOWLEDGE_DOCUMENT_NOT_FOUND.getCode());
-        verifyNoInteractions(files);
-    }
-
-    @ParameterizedTest
-    @EnumSource(value = KnowledgeScopeEnum.class, names = {"SYSTEM", "LEARNING_PATH"})
-    void 系统范围文档不允许通过私有下载入口访问(KnowledgeScopeEnum scope) {
-        KnowledgeDocument document = document(1);
-        document.setScope(scope.getCode());
-        when(mapper.selectById(9L)).thenReturn(document);
-        assertThatThrownBy(() -> service().openDownload(actor, 9L)).isInstanceOf(BusinessException.class)
+        when(mapper.findOwned(9L, 1L)).thenReturn(null);
+        assertThatThrownBy(() -> service().download(actor, 9L)).isInstanceOf(BusinessException.class)
                 .extracting("code").isEqualTo(ErrorCode.KNOWLEDGE_DOCUMENT_NOT_FOUND.getCode());
         verifyNoInteractions(files);
     }
 
     @Test void 下载只允许原文件可用状态() {
-        when(mapper.selectById(9L)).thenReturn(document(3));
-        assertThatThrownBy(() -> service().openDownload(actor, 9L)).extracting("code")
+        when(mapper.findOwned(9L, 1L)).thenReturn(document(3));
+        assertThatThrownBy(() -> service().download(actor, 9L)).extracting("code")
                 .isEqualTo(ErrorCode.KNOWLEDGE_DOCUMENT_STATE_CONFLICT.getCode());
         verifyNoInteractions(files);
     }
 
     @Test void 删除磁盘失败_不删除数据库记录_保留原始原因() {
         KnowledgeDocument document = document(1);
-        when(mapper.selectOwnedForUpdate(9L, 1L)).thenReturn(document);
-        when(mapper.update(isNull(), any())).thenReturn(1);
+        when(mapper.startDelete(eq(9L), eq(1L), any())).thenReturn(document);
         RuntimeException failure = new BusinessException(ErrorCode.FILE_STORAGE_UNAVAILABLE);
         doThrow(failure).when(files).delete(actor, document.getContent());
         assertThatThrownBy(() -> service().delete(actor, 9L)).isSameAs(failure);
         verify(vectors, never()).deleteByDocumentIdAndUserId(any(), any());
-        verify(mapper, never()).delete(any(Wrapper.class));
+        verify(mapper, never()).deleteOwned(9L, 1L, document.getContent());
     }
 
     @Test void 删除中记录可继续删除_同时清理待写入和旧原文件() {
         KnowledgeDocument document = document(3);
         document.getMetadata().put("pendingKey", "new");
         document.getMetadata().put("retiredFile", "old");
-        when(mapper.selectOwnedForUpdate(9L, 1L)).thenReturn(document);
-        when(mapper.update(isNull(), any())).thenReturn(1);
-        when(mapper.delete(any(Wrapper.class))).thenReturn(1);
+        when(mapper.startDelete(eq(9L), eq(1L), any())).thenReturn(document);
+        when(mapper.deleteOwned(9L, 1L, document.getContent())).thenReturn(1);
         service().delete(actor, 9L);
         var order = inOrder(files, vectors, mapper);
         order.verify(files).delete(actor, document.getContent());
         order.verify(files).delete(actor, "new");
         order.verify(files).delete(actor, "old");
         order.verify(vectors).deleteByDocumentIdAndUserId(9L, 1L);
-        order.verify(mapper).delete(any(Wrapper.class));
+        order.verify(mapper).deleteOwned(9L, 1L, document.getContent());
     }
 
     @Test void 正在写入的文档不能删除() {
-        when(mapper.selectOwnedForUpdate(9L, 1L)).thenReturn(document(0));
+        when(mapper.findOwned(9L, 1L)).thenReturn(document(0));
         assertThatThrownBy(() -> service().delete(actor, 9L)).extracting("code")
                 .isEqualTo(ErrorCode.KNOWLEDGE_DOCUMENT_STATE_CONFLICT.getCode());
         verifyNoInteractions(files, vectors);
@@ -115,9 +91,7 @@ class KnowledgeDocumentServiceImplTest {
         var file = new MockMultipartFile("file", "a.md", "text/markdown", "text".getBytes());
         var target = new StoredFile("user-1/" + "a".repeat(32) + ".md", "a.md", 4L, "text/markdown");
         when(files.prepare(actor, file)).thenReturn(target);
-        when(mapper.insert(any(KnowledgeDocument.class))).thenAnswer(invocation -> {
-            invocation.<KnowledgeDocument>getArgument(0).setId(9L); return 1;
-        });
+        when(mapper.insertDocument(eq(1L), eq(target.key()), any(), any(), any())).thenReturn(9L);
         RuntimeException failure = businessFailure
                 ? new BusinessException(ErrorCode.FILE_STORAGE_UNAVAILABLE, "文件写入不可用")
                 : new IllegalStateException("internal database information");
@@ -133,44 +107,33 @@ class KnowledgeDocumentServiceImplTest {
                             .isEqualTo(businessFailure ? failure.getMessage() : expected.getMessage());
                 });
         verifyNoInteractions(embedding);
-        verify(mapper).update(isNull(), any());
+        verify(mapper).failFile(eq(9L), eq(1L), eq(target.key()), isNull(), any());
     }
 
-    @Test void 向量化失败_保留已确认原文件状态及文档编号() {
+    @Test void 保存文件请求不调用模型_返回等待处理的统一响应() {
         var file = new MockMultipartFile("file", "a.md", "text/markdown", "text".getBytes());
         var target = new StoredFile("user-1/" + "a".repeat(32) + ".md", "a.md", 4L, "text/markdown");
         when(files.prepare(actor, file)).thenReturn(target);
         when(files.save(actor, target, file)).thenReturn("hash");
-        when(mapper.insert(any(KnowledgeDocument.class))).thenAnswer(invocation -> {
-            invocation.<KnowledgeDocument>getArgument(0).setId(9L); return 1;
-        });
-        when(mapper.selectOwnedForUpdate(9L, 1L)).thenReturn(document(0));
-        when(mapper.selectById(9L)).thenReturn(document(1));
-        when(mapper.update(isNull(), any())).thenReturn(1);
-        var failure = new IllegalStateException("模型处理失败");
-        doThrow(failure).when(embedding).vectorizeAndStore(actor, 9L);
-
-        assertThatThrownBy(() -> service().create(actor, request("学习路径"), file))
-                .isInstanceOfSatisfying(ErrorResponseException.class, response -> {
-                    assertThat(response.getCause()).isSameAs(failure);
-                    assertThat(response.getBody().getProperties()).containsEntry("documentId", 9L);
-                });
-        // 1.只执行文件确认更新，向量化失败不追加文件失败状态更新
-        verify(mapper, times(1)).update(isNull(), any());
-        verify(files, never()).delete(any(), any());
+        when(mapper.insertDocument(eq(1L), eq(target.key()), any(), any(), any())).thenReturn(9L);
+        var document = document(1);
+        document.setEmbeddingStatus(1);
+        when(mapper.confirmFile(eq(9L), eq(1L), eq(target.key()), eq("hash"), any())).thenReturn(document);
+        var result = service().create(actor, request("学习路径"), file);
+        assertThat(result.embeddingStatus()).isEqualTo("PENDING");
+        assertThat(result.searchable()).isFalse();
+        verifyNoInteractions(embedding);
     }
 
     @Test void 失败状态写入异常_保留文件保存原始原因和附加原因() {
         var file = new MockMultipartFile("file", "a.md", "text/markdown", "text".getBytes());
         var target = new StoredFile("user-1/" + "a".repeat(32) + ".md", "a.md", 4L, "text/markdown");
         when(files.prepare(actor, file)).thenReturn(target);
-        when(mapper.insert(any(KnowledgeDocument.class))).thenAnswer(invocation -> {
-            invocation.<KnowledgeDocument>getArgument(0).setId(9L); return 1;
-        });
+        when(mapper.insertDocument(eq(1L), eq(target.key()), any(), any(), any())).thenReturn(9L);
         var failure = new IllegalStateException("文件写入失败");
         var markingFailure = new IllegalStateException("数据库不可用");
         doThrow(failure).when(files).save(actor, target, file);
-        when(mapper.update(isNull(), any())).thenThrow(markingFailure);
+        when(mapper.failFile(eq(9L), eq(1L), eq(target.key()), isNull(), any())).thenThrow(markingFailure);
 
         assertThatThrownBy(() -> service().create(actor, request("学习路径"), file))
                 .isInstanceOfSatisfying(ErrorResponseException.class, response -> {
@@ -184,9 +147,7 @@ class KnowledgeDocumentServiceImplTest {
     @Test void 标题修改保留文件元数据_公开结果不暴露内部清理标识() {
         KnowledgeDocument document = document(1);
         document.getMetadata().put("retiredFile", "internal");
-        when(mapper.selectOwnedForUpdate(9L, 1L)).thenReturn(document);
-        when(mapper.selectById(9L)).thenReturn(document);
-        when(mapper.update(isNull(), any())).thenReturn(1);
+        when(mapper.edit(eq(9L), eq(1L), isNull(), eq("职业规划"), any(), any())).thenReturn(document);
         var result = service().update(actor, request("职业规划"), null);
         assertThat(result.content()).isEqualTo("/knowledge-document/9/download");
         assertThat(result.metadata()).containsEntry("fileName", "a.md").doesNotContainKey("retiredFile");
@@ -199,13 +160,13 @@ class KnowledgeDocumentServiceImplTest {
         KnowledgeDocument document = document(1);
         document.setEmbeddingStatus(2);
         when(files.prepare(actor, file)).thenReturn(target);
-        when(mapper.selectOwnedForUpdate(9L, 1L)).thenReturn(document);
+        when(mapper.findOwned(9L, 1L)).thenReturn(document);
 
         assertThatThrownBy(() -> service().update(actor, request("新标题"), file))
                 .isInstanceOf(BusinessException.class).extracting("code")
                 .isEqualTo(ErrorCode.KNOWLEDGE_DOCUMENT_STATE_CONFLICT.getCode());
         verify(files, never()).save(any(), any(), any());
-        verify(mapper, never()).update(isNull(), any());
+        verify(mapper).startReplace(eq(9L), eq(1L), eq(target.key()), any());
         verifyNoInteractions(embedding, vectors);
     }
 
@@ -213,6 +174,84 @@ class KnowledgeDocumentServiceImplTest {
         var request = request(" ");
         assertThatThrownBy(() -> service().create(actor, request, null)).isInstanceOf(BusinessException.class);
         verifyNoInteractions(files);
+    }
+
+    @Test
+    void 文件失败登记发生冲突_保留原始原因和文档编号() {
+        var file = new MockMultipartFile("file", "a.md", "text/markdown", "text".getBytes());
+        var target = new StoredFile("user-1/" + "a".repeat(32) + ".md", "a.md", 4L, "text/markdown");
+        when(files.prepare(actor, file)).thenReturn(target);
+        when(mapper.insertDocument(eq(1L), eq(target.key()), any(), any(), any())).thenReturn(9L);
+        var cause = new BusinessException(ErrorCode.FILE_STORAGE_UNAVAILABLE);
+        doThrow(cause).when(files).save(actor, target, file);
+        when(mapper.failFile(eq(9L), eq(1L), eq(target.key()), isNull(), any())).thenReturn(0);
+
+        assertThatThrownBy(() -> service().create(actor, request("文档"), file))
+                .isInstanceOfSatisfying(ErrorResponseException.class, failure -> {
+                    assertThat(failure.getCause()).isSameAs(cause);
+                    assertThat(failure.getBody().getProperties()).containsEntry("documentId", 9L);
+                    assertThat(cause.getSuppressed()).singleElement()
+                            .isInstanceOf(BusinessException.class).extracting("code")
+                            .isEqualTo(ErrorCode.KNOWLEDGE_DOCUMENT_STATE_CONFLICT.getCode());
+                });
+        verifyNoInteractions(embedding, vectors);
+    }
+
+    @Test
+    void 旧文件清理期间文档发生替换_拒绝覆盖后续元数据() {
+        KnowledgeDocument snapshot = document(1);
+        snapshot.getMetadata().put("retiredFile", "old");
+        when(mapper.findOwned(9L, 1L)).thenReturn(snapshot);
+
+        assertThatThrownBy(() -> service().retry(actor, 9L))
+                .isInstanceOf(BusinessException.class).extracting("code")
+                .isEqualTo(ErrorCode.KNOWLEDGE_DOCUMENT_STATE_CONFLICT.getCode());
+
+        verify(files).delete(actor, "old");
+        verify(mapper).clearRetired(eq(9L), eq(1L), eq(snapshot.getContent()), eq("old"), any());
+        verifyNoInteractions(embedding, vectors);
+    }
+
+    @Test
+    void 恢复失败替换时待处理标识变化_拒绝覆盖后续元数据() {
+        KnowledgeDocument snapshot = document(2);
+        snapshot.getMetadata().put("pendingKey", "pending-old");
+        when(mapper.findOwned(9L, 1L)).thenReturn(snapshot);
+
+        assertThatThrownBy(() -> service().retry(actor, 9L))
+                .isInstanceOf(BusinessException.class).extracting("code")
+                .isEqualTo(ErrorCode.KNOWLEDGE_DOCUMENT_STATE_CONFLICT.getCode());
+
+        verify(files).delete(actor, "pending-old");
+        verify(mapper).restoreFile(eq(9L), eq(1L), eq(snapshot.getContent()), eq("pending-old"), any());
+        verifyNoInteractions(embedding, vectors);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {1, 2, 3, 4})
+    void 响应转换保持状态类型并隐藏内部文件信息(int embeddingStatus) {
+        KnowledgeDocument document = document(2);
+        document.setEmbeddingStatus(embeddingStatus);
+        document.getMetadata().putAll(Map.of("pendingKey", "pending", "pendingFile", Map.of(),
+                "pendingTitle", "title", "retiredFile", "retired"));
+
+        when(mapper.findOwned(9L, 1L)).thenReturn(document);
+        var view = service().get(actor, 9L);
+        var edited = document(1);
+        edited.setEmbeddingStatus(embeddingStatus);
+        edited.getMetadata().put("retiredFile", "retired");
+        when(mapper.edit(eq(9L), eq(1L), isNull(), any(), any(), any())).thenReturn(edited);
+        var response = service().update(actor, request("编辑标题"), null);
+        assertThat(response.metadata()).doesNotContainKey("retiredFile");
+        assertThatThrownBy(() -> response.metadata().clear()).isInstanceOf(UnsupportedOperationException.class);
+
+        assertThat(response.embeddingStatus()).isEqualTo(KnowledgeEmbeddingStatusEnum.fromCode(embeddingStatus).getName());
+        assertThat(view.embeddingStatus()).isEqualTo(
+                KnowledgeEmbeddingStatusEnum.fromCode(embeddingStatus).getName());
+        assertThat(view.content()).isEqualTo("/knowledge-document/9/download");
+        assertThat(view.metadata()).containsEntry("canRestoreOriginal", true)
+                .doesNotContainKeys("pendingKey", "pendingFile", "pendingTitle", "retiredFile");
+        assertThat(document.getMetadata()).containsKeys("pendingKey", "pendingFile", "pendingTitle", "retiredFile");
     }
 
     private KnowledgeDocument document(int state) {
@@ -225,6 +264,6 @@ class KnowledgeDocumentServiceImplTest {
     }
 
     private KnowledgeDocumentRequest request(String title) {
-        var r = new KnowledgeDocumentRequest(9L, title, null);    return r;
+        return new KnowledgeDocumentRequest(9L, title, null);
     }
 }

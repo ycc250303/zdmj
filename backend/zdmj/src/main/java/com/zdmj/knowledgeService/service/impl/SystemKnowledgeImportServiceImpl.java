@@ -4,7 +4,6 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
-import com.zdmj.aiService.api.EmbeddingGateway;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.common.document.DocumentTextExtractor;
@@ -37,7 +36,6 @@ import java.util.*;
 import java.util.stream.StreamSupport;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.ai.transformer.splitter.TextSplitter;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /** 命令行增量导入；按成功入库摘要识别变化，新增和变更文档的向量准备成功后单事务发布。 */
@@ -49,11 +47,9 @@ public class SystemKnowledgeImportServiceImpl implements SystemKnowledgeImportSe
     private final ObjectMapper objectMapper;
     private final DocumentTextExtractor parser;
     private final KnowledgeDocumentConfig documentConfig;
-    private final EmbeddingGateway gateway;
     private final KnowledgeDocumentMapper documents;
     private final KnowledgeVectorMapper vectors;
     private final KnowledgeEmbeddingService embeddingService;
-    private final TextSplitter textSplitter;
     private final TransactionTemplate transactions;
     private final Clock clock;
     /**
@@ -82,7 +78,7 @@ public class SystemKnowledgeImportServiceImpl implements SystemKnowledgeImportSe
             }
             try (var input = new ByteArrayInputStream(source.bytes())) {
                 String text = parser.extractText(input, documentConfig.maxExtractedChars());
-                prepared.add(new SystemKnowledgePreparedDocument(source, KnowledgeEmbeddingServiceImpl.generateVectors(textSplitter, text, gateway::embedSystem)));
+                prepared.add(new SystemKnowledgePreparedDocument(source, embeddingService.generateSystem(text)));
             } catch (IOException exception) {
                 throw new BusinessException(ErrorCode.FILE_STORAGE_UNAVAILABLE, "系统资料解析读取失败", exception);
             }
@@ -188,7 +184,7 @@ public class SystemKnowledgeImportServiceImpl implements SystemKnowledgeImportSe
                 continue;
             }
             embeddingService.replaceSystem(doc.getId(), baseline.documents().containsKey(key)
-                    ? baseline.chunkIds().get(doc.getId()).size() : 0, source.url(), item.rows());
+                    ? baseline.chunkIds().get(doc.getId()).size() : 0, item.rows());
             totalChunks += item.rows().size();
         }
         for (var obsolete : previous.values()) {

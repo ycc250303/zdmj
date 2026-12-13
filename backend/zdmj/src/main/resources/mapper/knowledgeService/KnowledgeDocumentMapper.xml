@@ -2,10 +2,253 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.zdmj.knowledgeService.mapper.KnowledgeDocumentMapper">
 
-    <select id="selectOwnedForUpdate" resultMap="mybatis-plus_KnowledgeDocument">
+    <sql id="owner">
         <bind name="userScope" value="@com.zdmj.knowledgeService.enums.KnowledgeScopeEnum@USER.getCode()" />
-        SELECT id, scope, user_id, content, file_status, title, content_hash, embedding_status, chunk_count, last_embedded_at, last_error, metadata, created_at, updated_at FROM knowledge_documents WHERE id = #{id} AND scope = #{userScope} AND user_id = #{userId} FOR UPDATE
+        scope = #{userScope} AND user_id = #{userId}
+    </sql>
+
+    <sql id="owned">
+        id = #{id} AND <include refid="owner"/>
+    </sql>
+
+    <sql id="file">
+        <include refid="owned"/> AND content = #{fileKey}
+    </sql>
+
+    <sql id="processing">
+        <bind name="ready" value="@com.zdmj.knowledgeService.enums.KnowledgeFileStatusEnum@READY.code()" />
+        <bind name="running" value="@com.zdmj.knowledgeService.enums.KnowledgeEmbeddingStatusEnum@RUNNING.getCode()" />
+        <include refid="file"/> AND file_status = #{ready} AND embedding_status = #{running}
+    </sql>
+
+    <sql id="attributes">
+        CAST(#{metadata,typeHandler=com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler} AS jsonb)
+    </sql>
+
+    <select id="availableScopes" resultType="java.lang.Integer">
+        <bind name="userScope" value="@com.zdmj.knowledgeService.enums.KnowledgeScopeEnum@USER.getCode()" />
+        SELECT #{userScope} WHERE
+        <choose>
+            <when test="ids != null and ids.isEmpty()">FALSE</when>
+            <otherwise>
+                EXISTS (
+                    SELECT 1 FROM knowledge_documents
+                    WHERE <include refid="owner"/> AND file_status = 1 AND embedding_status = 3
+                    <if test="ids != null">
+                        AND id IN
+                        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+                    </if>
+                )
+            </otherwise>
+        </choose>
+        <if test="shared != null">
+            UNION ALL
+            SELECT #{shared} WHERE EXISTS (
+                SELECT 1 FROM knowledge_documents
+                WHERE scope = #{shared} AND user_id IS NULL AND file_status = 1 AND embedding_status = 3
+            )
+        </if>
     </select>
+
+    <select id="findOwned" resultMap="mybatis-plus_KnowledgeDocument">
+        SELECT * FROM knowledge_documents WHERE <include refid="owned"/>
+    </select>
+
+    <select id="pageOwned" resultMap="mybatis-plus_KnowledgeDocument">
+        SELECT id, title, file_status, embedding_status, last_embedded_at, last_error, metadata
+        FROM knowledge_documents
+        WHERE <include refid="owner"/>
+        ORDER BY created_at DESC, id DESC
+    </select>
+
+    <select id="insertDocument" resultType="java.lang.Long"
+            affectData="true" flushCache="true" useCache="false">
+        <bind name="userScope" value="@com.zdmj.knowledgeService.enums.KnowledgeScopeEnum@USER.getCode()" />
+        <bind name="writing" value="@com.zdmj.knowledgeService.enums.KnowledgeFileStatusEnum@WRITING.code()" />
+        <bind name="pending" value="@com.zdmj.knowledgeService.enums.KnowledgeEmbeddingStatusEnum@PENDING.getCode()" />
+        INSERT INTO knowledge_documents
+            (scope, user_id, content, title, metadata, file_status, embedding_status, created_at, updated_at)
+        VALUES (#{userScope}, #{userId}, #{fileKey}, #{title}, <include refid="attributes"/>,
+                #{writing}, #{pending}, #{now}, #{now})
+        RETURNING id
+    </select>
+
+    <select id="confirmFile" resultMap="mybatis-plus_KnowledgeDocument"
+            affectData="true" flushCache="true" useCache="false">
+        <bind name="writing" value="@com.zdmj.knowledgeService.enums.KnowledgeFileStatusEnum@WRITING.code()" />
+        <bind name="ready" value="@com.zdmj.knowledgeService.enums.KnowledgeFileStatusEnum@READY.code()" />
+        UPDATE knowledge_documents
+        SET file_status = #{ready}, content_hash = #{hash}, updated_at = #{now}
+        WHERE <include refid="file"/> AND file_status = #{writing}
+          AND metadata->>'pendingKey' IS NULL
+        RETURNING *
+    </select>
+
+    <select id="edit" resultMap="mybatis-plus_KnowledgeDocument"
+            affectData="true" flushCache="true" useCache="false">
+        <bind name="ready" value="@com.zdmj.knowledgeService.enums.KnowledgeFileStatusEnum@READY.code()" />
+        UPDATE knowledge_documents
+        SET title = #{title}, metadata = metadata || <include refid="attributes"/>, updated_at = #{now}
+        WHERE <include refid="owned"/> AND file_status = #{ready} AND metadata->>'pendingKey' IS NULL
+        <if test="fileKey != null">AND content = #{fileKey}</if>
+        RETURNING *
+    </select>
+
+    <select id="startReplace" resultMap="mybatis-plus_KnowledgeDocument"
+            affectData="true" flushCache="true" useCache="false">
+        <bind name="ready" value="@com.zdmj.knowledgeService.enums.KnowledgeFileStatusEnum@READY.code()" />
+        <bind name="running" value="@com.zdmj.knowledgeService.enums.KnowledgeEmbeddingStatusEnum@RUNNING.getCode()" />
+        UPDATE knowledge_documents
+        SET metadata = metadata || jsonb_build_object('pendingKey', CAST(#{pendingKey} AS text)),
+            updated_at = #{now}
+        WHERE <include refid="owned"/> AND file_status = #{ready}
+          AND embedding_status != #{running} AND metadata->>'retiredFile' IS NULL
+          AND metadata->>'pendingKey' IS NULL
+        RETURNING *
+    </select>
+
+    <select id="switchFile" resultMap="mybatis-plus_KnowledgeDocument"
+            affectData="true" flushCache="true" useCache="false">
+        <bind name="ready" value="@com.zdmj.knowledgeService.enums.KnowledgeFileStatusEnum@READY.code()" />
+        UPDATE knowledge_documents
+        SET content = #{pendingKey}, title = metadata->'pendingFile'->>'title',
+            content_hash = metadata->'pendingFile'->>'contentHash',
+            metadata = ((metadata->'pendingFile') - 'contentHash' - 'title') || jsonb_build_object('retiredFile', content),
+            file_status = #{ready}, embedding_status = 3, chunk_count = #{count},
+            last_embedded_at = CASE WHEN #{reuse} THEN last_embedded_at ELSE #{now} END, last_error = NULL, updated_at = #{now}
+        WHERE <include refid="file"/> AND file_status = #{ready}
+          AND metadata->>'pendingKey' = #{pendingKey} AND metadata->>'pendingFailed' IS NULL
+          AND metadata->>'pendingRunning' = 'true'
+        RETURNING *
+    </select>
+
+    <select id="stageFile" resultMap="mybatis-plus_KnowledgeDocument"
+            affectData="true" flushCache="true" useCache="false">
+        UPDATE knowledge_documents
+        SET metadata = metadata || jsonb_build_object('pendingFile', <include refid="attributes"/>),
+            updated_at = #{now}
+        WHERE <include refid="file"/> AND file_status = 1 AND metadata->>'pendingKey' = #{pendingKey}
+          AND metadata->>'pendingFailed' IS NULL
+        RETURNING *
+    </select>
+
+    <select id="startPending" resultMap="mybatis-plus_KnowledgeDocument"
+            affectData="true" flushCache="true" useCache="false">
+        UPDATE knowledge_documents
+        SET metadata = metadata || '{"pendingRunning":true}'::jsonb, updated_at = #{now}
+        WHERE <include refid="owned"/> AND file_status = 1
+          AND metadata->>'pendingKey' = #{pendingKey} AND metadata->'pendingFile' IS NOT NULL
+          AND metadata->>'pendingRunning' IS NULL AND metadata->>'pendingFailed' IS NULL
+        RETURNING *
+    </select>
+
+    <update id="failFile">
+        <bind name="writing" value="@com.zdmj.knowledgeService.enums.KnowledgeFileStatusEnum@WRITING.code()" />
+        <bind name="failed" value="@com.zdmj.knowledgeService.enums.KnowledgeFileStatusEnum@FAILED.code()" />
+        UPDATE knowledge_documents
+        SET file_status = CASE WHEN CAST(#{pendingKey} AS text) IS NULL THEN #{failed} ELSE file_status END,
+            metadata = CASE WHEN CAST(#{pendingKey} AS text) IS NULL THEN metadata
+                       ELSE metadata || '{"pendingFailed":true}'::jsonb END,
+            updated_at = #{now}
+        WHERE <include refid="file"/>
+          AND ((CAST(#{pendingKey} AS text) IS NULL AND file_status = #{writing})
+            OR (CAST(#{pendingKey} AS text) IS NOT NULL AND file_status = 1))
+          AND metadata->>'pendingKey' IS NOT DISTINCT FROM CAST(#{pendingKey} AS text)
+    </update>
+
+    <select id="restoreFile" resultMap="mybatis-plus_KnowledgeDocument"
+            affectData="true" flushCache="true" useCache="false">
+        <bind name="ready" value="@com.zdmj.knowledgeService.enums.KnowledgeFileStatusEnum@READY.code()" />
+        <bind name="failed" value="@com.zdmj.knowledgeService.enums.KnowledgeFileStatusEnum@FAILED.code()" />
+        UPDATE knowledge_documents
+        SET file_status = #{ready}, updated_at = #{now},
+            metadata = metadata - 'pendingKey' - 'pendingFile' - 'pendingTitle' - 'pendingFailed' - 'pendingRunning'
+        WHERE <include refid="file"/> AND (file_status = #{failed}
+            OR (file_status = #{ready} AND metadata->>'pendingFailed' = 'true'))
+          AND metadata->>'pendingKey' = #{pendingKey}
+        RETURNING *
+    </select>
+
+    <select id="clearRetired" resultMap="mybatis-plus_KnowledgeDocument"
+            affectData="true" flushCache="true" useCache="false">
+        <bind name="ready" value="@com.zdmj.knowledgeService.enums.KnowledgeFileStatusEnum@READY.code()" />
+        UPDATE knowledge_documents
+        SET metadata = metadata - 'retiredFile', updated_at = #{now}
+        WHERE <include refid="file"/> AND file_status = #{ready}
+          AND metadata->>'retiredFile' = #{retired}
+        RETURNING *
+    </select>
+
+    <select id="startDelete" resultMap="mybatis-plus_KnowledgeDocument"
+            affectData="true" flushCache="true" useCache="false">
+        <bind name="ready" value="@com.zdmj.knowledgeService.enums.KnowledgeFileStatusEnum@READY.code()" />
+        <bind name="failed" value="@com.zdmj.knowledgeService.enums.KnowledgeFileStatusEnum@FAILED.code()" />
+        <bind name="deleting" value="@com.zdmj.knowledgeService.enums.KnowledgeFileStatusEnum@DELETING.code()" />
+        UPDATE knowledge_documents
+        SET file_status = #{deleting}, updated_at = #{now}
+        WHERE <include refid="owned"/> AND file_status IN (#{ready}, #{failed}, #{deleting})
+          AND (metadata->>'pendingKey' IS NULL OR metadata->>'pendingFailed' = 'true'
+               OR file_status IN (#{failed}, #{deleting}))
+        RETURNING *
+    </select>
+
+    <delete id="deleteOwned">
+        <bind name="deleting" value="@com.zdmj.knowledgeService.enums.KnowledgeFileStatusEnum@DELETING.code()" />
+        DELETE FROM knowledge_documents
+        WHERE <include refid="file"/> AND file_status = #{deleting}
+    </delete>
+
+    <select id="startEmbedding" resultMap="mybatis-plus_KnowledgeDocument"
+            affectData="true" flushCache="true" useCache="false">
+        <bind name="ready" value="@com.zdmj.knowledgeService.enums.KnowledgeFileStatusEnum@READY.code()" />
+        <bind name="running" value="@com.zdmj.knowledgeService.enums.KnowledgeEmbeddingStatusEnum@RUNNING.getCode()" />
+        UPDATE knowledge_documents
+        SET embedding_status = #{running}, last_error = NULL, updated_at = #{now}
+        WHERE <include refid="file"/> AND file_status = #{ready} AND embedding_status != #{running}
+          AND metadata->>'pendingKey' IS NULL
+        RETURNING id, content, chunk_count
+    </select>
+
+    <select id="lockEmbedding" resultMap="mybatis-plus_KnowledgeDocument">
+        SELECT id, content, chunk_count FROM knowledge_documents
+        WHERE <include refid="processing"/> FOR UPDATE
+    </select>
+
+    <select id="finishEmbedding" resultMap="mybatis-plus_KnowledgeDocument"
+            affectData="true" flushCache="true" useCache="false">
+        <bind name="success" value="@com.zdmj.knowledgeService.enums.KnowledgeEmbeddingStatusEnum@SUCCESS.getCode()" />
+        UPDATE knowledge_documents
+        SET embedding_status = #{success}, chunk_count = #{count}, last_error = NULL,
+            last_embedded_at = #{now}, updated_at = #{now}
+        WHERE <include refid="processing"/>
+        RETURNING *
+    </select>
+
+    <update id="failEmbedding">
+        <bind name="embedFailed" value="@com.zdmj.knowledgeService.enums.KnowledgeEmbeddingStatusEnum@FAILED.getCode()" />
+        UPDATE knowledge_documents
+        SET embedding_status = #{embedFailed}, last_error = #{message}, updated_at = #{now}
+        WHERE <include refid="processing"/>
+    </update>
+
+    <update id="recover">
+        <bind name="userScope" value="@com.zdmj.knowledgeService.enums.KnowledgeScopeEnum@USER.getCode()" />
+        <bind name="writing" value="@com.zdmj.knowledgeService.enums.KnowledgeFileStatusEnum@WRITING.code()" />
+        <bind name="failed" value="@com.zdmj.knowledgeService.enums.KnowledgeFileStatusEnum@FAILED.code()" />
+        <bind name="running" value="@com.zdmj.knowledgeService.enums.KnowledgeEmbeddingStatusEnum@RUNNING.getCode()" />
+        <bind name="embedFailed" value="@com.zdmj.knowledgeService.enums.KnowledgeEmbeddingStatusEnum@FAILED.getCode()" />
+        UPDATE knowledge_documents
+        SET file_status = CASE WHEN file_status = #{writing} THEN #{failed} ELSE file_status END,
+            embedding_status = CASE WHEN embedding_status = #{running} THEN #{embedFailed} ELSE embedding_status END,
+            last_error = CASE WHEN embedding_status = #{running} THEN #{message} ELSE last_error END,
+            metadata = CASE WHEN (metadata->>'pendingKey' IS NOT NULL AND (metadata->'pendingFile' IS NULL OR metadata->>'pendingRunning' = 'true'))
+                       THEN metadata || '{"pendingFailed":true}'::jsonb ELSE metadata END,
+            updated_at = #{now}
+        WHERE scope = #{userScope} AND (file_status = #{writing} OR embedding_status = #{running}
+            OR (metadata->>'pendingKey' IS NOT NULL AND metadata->>'pendingFailed' IS NULL
+                AND (metadata->'pendingFile' IS NULL OR metadata->>'pendingRunning' = 'true')))
+    </update>
+
     <resultMap id="ReferenceMap" type="com.zdmj.knowledgeService.api.KnowledgeReference">
         <constructor>
             <idArg name="documentId" column="id" javaType="java.lang.Long" />

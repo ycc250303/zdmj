@@ -490,12 +490,7 @@ CREATE TABLE IF NOT EXISTS knowledge_vectors (
     content TEXT,
     -- 文档块内容
     metadata JSONB,
-    -- 元数据（文件名、标签、项目名等）
-    -- metadata 示例
-    -- {
-    --   "knowledgeDocumentId": "知识文档ID",
-    --   "source": "文档来源（文件名、URL等）"
-    -- }
+    -- 片段独有属性，可空，文档编号和来源通过关联文档获取
     chunk_index INTEGER NOT NULL CONSTRAINT ck_knowledge_vectors_chunk_index CHECK (chunk_index >= 0),
     -- 文档块索引
     chunk_hash VARCHAR(64),

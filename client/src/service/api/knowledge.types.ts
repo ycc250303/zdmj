@@ -14,21 +14,21 @@ export interface KnowledgeDocumentUpdate extends KnowledgeDocumentCreate {
 
 /** 知识文档响应 DTO (公开视图) */
 export interface KnowledgeDocumentDTO {
-  id?: number;
+  id: number;
   content: string;
   title: string;
   embeddingStatus: EmbeddingStatus | null;
+  /** 当前文件及向量可用于检索 */
+  searchable: boolean;
   /** 0 写入中、1 可用、2 写入失败、3 删除中 */
   fileStatus: 0 | 1 | 2 | 3;
   lastEmbeddedAt: string | null;
   lastError: string | null;
-  metadata: Record<string, any> | null;
-  createdAt?: string;
-  updatedAt?: string;
+  metadata: {
+    fileName: string;
+    canRestoreOriginal: boolean;
+    processingPending: boolean;
+    replacing: boolean;
+    cleanupPending: boolean;
+  };
 }
-
-/** 分页查询参数 */
-export type KnowledgeQueryParams = Api.Common.PageQueryParams;
-
-/** 分页结果 */
-export type PageResult<T> = Api.Common.PageDTO<T>;

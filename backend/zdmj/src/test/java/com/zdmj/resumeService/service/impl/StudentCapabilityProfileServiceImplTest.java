@@ -184,31 +184,21 @@ class StudentCapabilityProfileServiceImplTest {
         verify(modelGateway, never()).generateStructured(any(), any(ModelRequest.class), eq(StudentCapabilityProfileResponse.class));
     }
 
-    @Test
-    void generateProfile_llmIllegalState_shouldThrow500() {
+    @ParameterizedTest
+    @CsvSource({
+            "true, 能力画像生成失败，请稍后重试",
+            "false, 大模型生成能力画像失败，请稍后重试"
+    })
+    void generateProfile_modelFailure_shouldReturnScenarioMessage(boolean invalidSchema, String expectedMessage) {
         CapabilityProfileGenerateRequest req = new CapabilityProfileGenerateRequest("java spring boot redis mysql");
-
-        doThrow(new IllegalStateException("bad schema")).when(modelGateway)
+        RuntimeException failure = invalidSchema ? new IllegalStateException("bad schema") : new RuntimeException("timeout");
+        doThrow(failure).when(modelGateway)
                 .generateStructured(any(), any(ModelRequest.class), eq(StudentCapabilityProfileResponse.class));
 
         BusinessException ex = assertThrows(BusinessException.class, () -> service.generateProfile(actor, req));
 
         assertEquals(ErrorCode.CAPABILITY_PROFILE_GENERATION_FAILED.getCode(), ex.getCode());
-        assertEquals("能力画像生成失败，请稍后重试", ex.getMessage());
-        verify(modelGateway).generateStructured(any(), any(ModelRequest.class), eq(StudentCapabilityProfileResponse.class));
-    }
-
-    @Test
-    void generateProfile_llmRuntime_shouldThrow500() {
-        CapabilityProfileGenerateRequest req = new CapabilityProfileGenerateRequest("java spring boot redis mysql");
-
-        doThrow(new RuntimeException("timeout")).when(modelGateway)
-                .generateStructured(any(), any(ModelRequest.class), eq(StudentCapabilityProfileResponse.class));
-
-        BusinessException ex = assertThrows(BusinessException.class, () -> service.generateProfile(actor, req));
-
-        assertEquals(ErrorCode.CAPABILITY_PROFILE_GENERATION_FAILED.getCode(), ex.getCode());
-        assertEquals("大模型生成能力画像失败，请稍后重试", ex.getMessage());
+        assertEquals(expectedMessage, ex.getMessage());
         verify(modelGateway).generateStructured(any(), any(ModelRequest.class), eq(StudentCapabilityProfileResponse.class));
     }
 

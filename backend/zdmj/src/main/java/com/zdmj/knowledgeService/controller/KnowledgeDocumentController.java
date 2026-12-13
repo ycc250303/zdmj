@@ -22,9 +22,8 @@ import com.zdmj.common.model.CreateGroup;
 import com.zdmj.common.model.PageDTO;
 import com.zdmj.common.model.Result;
 import com.zdmj.common.model.UpdateGroup;
-import com.zdmj.knowledgeService.dto.KnowledgeDocumentPublicResponse;
-import com.zdmj.knowledgeService.dto.KnowledgeDocumentRequest;
 import com.zdmj.knowledgeService.dto.KnowledgeDocumentResponse;
+import com.zdmj.knowledgeService.dto.KnowledgeDocumentRequest;
 import com.zdmj.knowledgeService.service.KnowledgeDocumentService;
 
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -42,22 +41,22 @@ public class KnowledgeDocumentController {
     private final KnowledgeDocumentService knowledgeDocumentService;
 
     /**
-     * 上传知识文档原文件并执行向量化。
+     * 保存知识文档原文件，向量化由独立请求触发。
      * 
      * @param actor   已认证操作者，包含用户编号
      * @param request 文档标题及业务元数据
      * @param file    上传的原文件
-     * @return 保存和向量化完成后的文档信息
+     * @return 已保存的待处理文档
      */
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    public Result<KnowledgeDocumentResponse> uploadKnowledgeDocument(@Parameter(hidden = true) CurrentActor actor,
+    public Result<KnowledgeDocumentResponse> create(@Parameter(hidden = true) CurrentActor actor,
             @Validated(CreateGroup.class) @ModelAttribute KnowledgeDocumentRequest request,
             @RequestParam("file") MultipartFile file) {
-        return Result.success("知识文档保存并向量化成功", knowledgeDocumentService.create(actor, request, file));
+        return Result.success("知识文档已保存", knowledgeDocumentService.create(actor, request, file));
     }
 
     /**
-     * 更新知识文档，提交原文件时由业务服务执行替换及重新向量化。
+     * 更新文档标题或保存待替换文件，处理成功后发布新版本。
      * 
      * @param actor   已认证操作者，包含用户编号
      * @param request 文档编号及待更新信息
@@ -65,7 +64,7 @@ public class KnowledgeDocumentController {
      * @return 知识文档
      */
     @PutMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    public Result<KnowledgeDocumentResponse> updateKnowledgeDocument(@Parameter(hidden = true) CurrentActor actor,
+    public Result<KnowledgeDocumentResponse> update(@Parameter(hidden = true) CurrentActor actor,
             @Validated(UpdateGroup.class) @ModelAttribute KnowledgeDocumentRequest request,
             @RequestParam(value = "file", required = false) MultipartFile file) {
         return Result.success("更新知识文档成功", knowledgeDocumentService.update(actor, request, file));
@@ -80,11 +79,11 @@ public class KnowledgeDocumentController {
      * @return 当前用户的文档分页结果
      */
     @GetMapping
-    public Result<PageDTO<KnowledgeDocumentPublicResponse>> listKnowledgeDocuments(
+    public Result<PageDTO<KnowledgeDocumentResponse>> page(
             @Parameter(hidden = true) CurrentActor actor,
             @RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer limit) {
-        return Result.success("查询知识文档列表成功", knowledgeDocumentService.getByPage(actor, page, limit));
+        return Result.success("查询知识文档列表成功", knowledgeDocumentService.page(actor, page, limit));
     }
 
     /**
@@ -95,9 +94,9 @@ public class KnowledgeDocumentController {
      * @return 知识文档
      */
     @GetMapping("/{id}")
-    public Result<KnowledgeDocumentPublicResponse> getKnowledgeDocumentById(
+    public Result<KnowledgeDocumentResponse> get(
             @Parameter(hidden = true) CurrentActor actor, @PathVariable Long id) {
-        return Result.success("查询知识文档成功", knowledgeDocumentService.getPublicById(actor, id));
+        return Result.success("查询知识文档成功", knowledgeDocumentService.get(actor, id));
     }
 
     /**
@@ -108,7 +107,7 @@ public class KnowledgeDocumentController {
      * @return 删除成功响应
      */
     @DeleteMapping("/{id}")
-    public Result<Void> deleteKnowledgeDocument(@Parameter(hidden = true) CurrentActor actor, @PathVariable Long id) {
+    public Result<Void> delete(@Parameter(hidden = true) CurrentActor actor, @PathVariable Long id) {
         knowledgeDocumentService.delete(actor, id);
         return Result.success("删除知识文档成功", null);
     }
@@ -122,11 +121,11 @@ public class KnowledgeDocumentController {
      */
     @GetMapping("/{id}/download")
     public ResponseEntity<Resource> download(@Parameter(hidden = true) CurrentActor actor, @PathVariable Long id) {
-        return knowledgeDocumentService.openDownload(actor, id);
+        return knowledgeDocumentService.download(actor, id);
     }
 
     /**
-     * 同步重新执行向量化，原文件可用时允许显式重试。
+     * 同步处理已保存的文件，或恢复失败的替换与清理操作。
      * 
      * @param actor 已认证操作者
      * @param id    文档编号
@@ -135,6 +134,6 @@ public class KnowledgeDocumentController {
     @PostMapping("/{id}/embedding")
     public Result<KnowledgeDocumentResponse> retry(@Parameter(hidden = true) CurrentActor actor,
             @PathVariable Long id) {
-        return Result.success("文档向量化成功", knowledgeDocumentService.retryEmbedding(actor, id));
+        return Result.success("文档处理成功", knowledgeDocumentService.retry(actor, id));
     }
 }
