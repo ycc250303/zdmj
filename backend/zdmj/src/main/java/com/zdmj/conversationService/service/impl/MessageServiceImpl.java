@@ -230,7 +230,7 @@ public class MessageServiceImpl implements MessageService {
                         default -> throw new IllegalStateException("不支持的历史状态");
                     };
                     notice.append("序号").append(message.getSequence()).append("的助手回复")
-                            .append(description).append("，问题和已有内容已保留，请结合上下文继续。\n");
+                            .append(description).append("，问题和已有内容已保留。\n");
                 }
             }
         }

@@ -28,7 +28,9 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-import com.zdmj.common.prompt.PromptLoader;
+import com.zdmj.llmService.service.PromptService;
+import com.zdmj.llmService.api.PromptName;
+import com.zdmj.llmService.dto.PromptTemplate;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.security.JwtTokenService;
 import com.zdmj.common.security.RedisJwtSessionStore;
@@ -134,14 +136,36 @@ public class ExternalAiStubConfig {
     }
 
     /**
+     * 隔离 Langfuse 远端，只提供模型替身区分任务所需的测试标记，无参数。
+     * @return 生成测试消息的提示词服务
+     */
+    @Bean
+    @Primary
+    PromptService testPromptService() {
+        return request -> {
+            String name = request.promptName();
+            String system = switch (name) {
+                case "job-detect" -> "你是岗位分类器";
+                case "career-report/generate" -> "请生成结构化职业发展报告";
+                case "career-report/polish" -> "请对以下职业发展报告进行润色";
+                case "career-report/integrity-check" -> "请检查这份职业发展报告是否完整且可执行";
+                case "knowledgebase-rag-system" -> "测试资料：" + request.promptVars().get("context");
+                default -> name.startsWith("resume-analysis/") ? "专项评估"
+                        : name.startsWith("job-student-match/") ? "请输出 JSON" : name;
+            };
+            return new PromptTemplate(name, 1, system, PromptName.fromKey(name).isText() ? null : request.message());
+        };
+    }
+
+    /**
      * 业务对话经 {@link ModelGateway} 取客户端，不使用全局 ChatModel。
      * 测试替身只替换取客户端的方法，配置预检查通过独立的公开契约替换。
      */
     @Bean
     @Primary
-    ModelGateway testModelGateway(PromptLoader promptLoader, UserLlmConfigService configurationReader,
+    ModelGateway testModelGateway(PromptService promptService, UserLlmConfigService configurationReader,
             ModelClientFactory clients, ChatModel chatModel, ObservationRegistry registry, AiObservations observations) {
-        return new StubModelGateway(promptLoader, configurationReader, clients, chatModel, registry, observations);
+        return new StubModelGateway(promptService, configurationReader, clients, chatModel, registry, observations);
     }
 
     /**
@@ -276,9 +300,9 @@ public class ExternalAiStubConfig {
 
         private final ChatClient plain;
 
-        StubModelGateway(PromptLoader promptLoader, UserLlmConfigService configurationReader,
+        StubModelGateway(PromptService promptService, UserLlmConfigService configurationReader,
                 ModelClientFactory clients, ChatModel chatModel, ObservationRegistry registry, AiObservations observations) {
-            super(promptLoader, configurationReader, clients, registry, observations);
+            super(promptService, configurationReader, clients, registry, observations);
             this.plain = ChatClient.builder(chatModel, registry, null, null).build();
         }
 

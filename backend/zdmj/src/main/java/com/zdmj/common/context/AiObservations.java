@@ -35,6 +35,9 @@ import tools.jackson.databind.ObjectMapper;
 @Component
 public final class AiObservations implements ObservationFilter, ObservationPredicate, ObservationHandler<Context>, Ordered {
 
+    private static final String PROMPT_NAME = "langfuse.observation.prompt.name";
+    private static final String PROMPT_VERSION = "langfuse.observation.prompt.version";
+
     private static final Set<String> BUSINESS_OPERATIONS = Set.of(
             "answer-conversation", "retrieve-knowledge", "retrieve-report-knowledge",
             "generate-text", "generate-structured", "generate-stream", "test-model-connection");
@@ -125,6 +128,17 @@ public final class AiObservations implements ObservationFilter, ObservationPredi
     }
 
     /**
+     * 为当前业务观测保存本次模型生成使用的提示词版本，无返回值。
+     * @param observation 模型调用所属的业务观测
+     * @param name 提示词完整名称
+     * @param version 本次实际渲染的版本号
+     */
+    public void associatePrompt(Observation observation, String name, int version) {
+        observation.getContext().put(PROMPT_NAME, name);
+        observation.getContext().put(PROMPT_VERSION, Integer.toString(version));
+    }
+
+    /**
      * 按内容采集配置记录业务输入。
      *
      * @param context 当前观测上下文
@@ -208,6 +222,16 @@ public final class AiObservations implements ObservationFilter, ObservationPredi
         // 1.从最近的父级继承公共关联字段，不继承步骤类型和正文。
         var parent = context.getParentObservation();
         while (parent != null) {
+            // 2.仅模型生成观测继承最近一次调用的模板，避免在检索和回答间串用版本
+            if (context instanceof ChatModelObservationContext
+                    && context.getHighCardinalityKeyValue(PROMPT_NAME) == null) {
+                String name = parent.getContextView().get(PROMPT_NAME);
+                if (name != null) {
+                    String version = parent.getContextView().get(PROMPT_VERSION);
+                    context.addHighCardinalityKeyValue(KeyValue.of(PROMPT_NAME, name));
+                    context.addHighCardinalityKeyValue(KeyValue.of(PROMPT_VERSION, version));
+                }
+            }
             for (KeyValue value : parent.getContextView().getHighCardinalityKeyValues()) {
                 if (SHARED_KEYS.contains(value.getKey())
                         && context.getHighCardinalityKeyValue(value.getKey()) == null) {
@@ -219,7 +243,7 @@ public final class AiObservations implements ObservationFilter, ObservationPredi
         context.addHighCardinalityKeyValue(
                 KeyValue.of("langfuse.environment", environment));
 
-        // 2.保留 Spring AI 原生模型、参数及用量，补充类型和消息正文。
+        // 3.保留 Spring AI 原生模型、参数及用量，补充类型和消息正文。
         if (context instanceof ChatModelObservationContext model) {
             context.addHighCardinalityKeyValue(
                     KeyValue.of("langfuse.observation.type", "generation"));

@@ -18,6 +18,7 @@ import com.zdmj.knowledgeService.mapper.KnowledgeVectorMapper;
 import com.zdmj.knowledgeService.service.KnowledgeEmbeddingService;
 import com.zdmj.llmService.api.ModelGateway;
 import com.zdmj.llmService.api.ModelRequest;
+import com.zdmj.llmService.api.PromptName;
 
 import io.micrometer.observation.Observation;
 import io.micrometer.observation.ObservationRegistry;
@@ -42,8 +43,6 @@ import org.springframework.util.StringUtils;
 @Service
 @RequiredArgsConstructor
 public class KnowledgeRagServiceImpl implements KnowledgeRagService {
-
-    private static final String QUERY_REWRITE_PROMPT = "knowledgebase-query-rewrite";
 
     private static final int REPORT_TOP_K = 8;
     private static final double REPORT_MIN_SCORE = 0.35;
@@ -352,7 +351,7 @@ public class KnowledgeRagServiceImpl implements KnowledgeRagService {
         try {
             queryText = modelGateway.generate(
                     actor,
-                    new ModelRequest(rawText, QUERY_REWRITE_PROMPT, Map.of("question", rawText)));
+                    new ModelRequest(rawText, PromptName.KNOWLEDGEBASE_QUERY_REWRITE.key(), null));
         } catch (BusinessException exception) {
             throw new BusinessException(exception.getErrorCode(), exception.getErrorCode().getMessage(), exception);
         } catch (IllegalArgumentException | IllegalStateException | NullPointerException exception) {

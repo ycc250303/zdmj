@@ -1,33 +1,51 @@
 package com.zdmj.architecture;
 
-import com.zdmj.common.prompt.PromptLoader;
 import com.zdmj.jobService.api.JobRole;
+import com.zdmj.llmService.api.PromptName;
+import java.util.HashSet;
+import java.util.List;
 import org.junit.jupiter.api.Test;
-import org.springframework.core.io.DefaultResourceLoader;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** 验证业务提示词资源完整性，防止遗漏文件进入运行环境。 */
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/** 校验业务模板目录及远端类型契约，测试不连接生产项目。 */
 class PromptResourcesTest {
-    private final PromptLoader loader = new PromptLoader(new DefaultResourceLoader());
 
     @Test
-    void everySupportedRoleHasResumeAnalysisTemplate() {
-        for (JobRole role : JobRole.values()) {
-            assertFalse(loader.load("resume-analysis/" + role.slug()).isBlank());
+    void 全部岗位和固定模板具有唯一名称且类型正确() {
+        var names = new HashSet<String>();
+        for (String key : List.of("system", "knowledgebase-rag-system")) {
+            assertThat(PromptName.fromKey(key).isText()).isTrue();
+            names.add(key);
         }
+        for (String key : List.of("job-detect", "resume-import-parse", "knowledgebase-query-rewrite",
+                "career-report/generate", "career-report/polish", "career-report/integrity-check")) {
+            assertThat(PromptName.fromKey(key).isText()).isFalse();
+            names.add(key);
+        }
+        for (JobRole role : JobRole.values()) {
+            String analysis = PromptName.RESUME_ANALYSIS.forRole(role.slug());
+            String match = PromptName.JOB_STUDENT_MATCH.forRole(role.slug());
+            assertThat(analysis).isEqualTo("resume-analysis/" + role.slug());
+            assertThat(match).isEqualTo("job-student-match/" + role.slug());
+            assertThat(PromptName.fromKey(analysis)).isEqualTo(PromptName.RESUME_ANALYSIS);
+            assertThat(PromptName.fromKey(analysis).isText()).isFalse();
+            assertThat(PromptName.fromKey(match)).isEqualTo(PromptName.JOB_STUDENT_MATCH);
+            assertThat(PromptName.fromKey(match).isText()).isFalse();
+            names.add(analysis);
+            names.add(match);
+        }
+        assertThat(names).hasSize(30);
     }
 
     @Test
-    void fixedTemplatesExistAndDetectorListsEveryRole() {
-        for (String path : new String[]{"job-detect", "system", "resume-import-parse",
-                "knowledgebase-rag-system", "knowledgebase-query-rewrite", "career-report/generate", "career-report/polish",
-                "career-report/integrity-check"}) {
-            assertFalse(loader.load(path).isBlank());
+    void 拒绝非业务路径和未指定岗位的目录() {
+        for (String path : List.of("", "/system", "../system", "a/../system", "https://example.com",
+                "file:/system", "a\\system", "system.md", "resume-analysis/", "job-student-match/../system")) {
+            assertThatThrownBy(() -> PromptName.fromKey(path)).isInstanceOf(IllegalArgumentException.class);
         }
-        String detector = loader.load("job-detect");
-        for (JobRole role : JobRole.values()) {
-            assertTrue(detector.contains(role.slug()));
-        }
+        assertThatThrownBy(PromptName.RESUME_ANALYSIS::key).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> PromptName.SYSTEM.forRole("default")).isInstanceOf(IllegalArgumentException.class);
     }
 }

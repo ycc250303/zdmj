@@ -8,6 +8,7 @@ import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.llmService.api.ModelGateway;
 import com.zdmj.llmService.api.ModelRequest;
+import com.zdmj.llmService.api.PromptName;
 import com.zdmj.llmService.api.UserLlmConfigChecker;
 import com.zdmj.common.document.DocumentTextExtractor;
 import com.zdmj.resumeService.dto.*;
@@ -54,8 +55,6 @@ public class ResumeServiceImpl implements ResumeService {
 
     /** 上传文件最大提取长度，按 UTF-16 代码单元计数。 */
     private static final int REQUEST_FILE_MAX_EXTRACTED_CHARS = 100_000;
-
-    private static final String IMPORT_PROMPT = "resume-import-parse";
 
     private static final Pattern PRESENT_END = Pattern.compile("^(至今|现在|present|current|now)$",
             Pattern.CASE_INSENSITIVE);
@@ -237,7 +236,7 @@ public class ResumeServiceImpl implements ResumeService {
         try {
             parsed = modelGateway.generateStructured(
                     actor,
-                    new ModelRequest(sourceText, IMPORT_PROMPT, null), ResumeImportParseResponse.class);
+                    new ModelRequest(sourceText, PromptName.RESUME_IMPORT_PARSE.key(), null), ResumeImportParseResponse.class);
         } catch (BusinessException e) {
             throw e;
         } catch (IllegalStateException e) {

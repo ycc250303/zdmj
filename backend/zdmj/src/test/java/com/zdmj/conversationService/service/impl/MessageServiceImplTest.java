@@ -533,7 +533,7 @@ class MessageServiceImplTest {
         var expected = new AgentRequest(306L, "ask", List.of(
                 new ModelHistoryMessage(ModelMessageRole.USER, "介绍项目"),
                 new ModelHistoryMessage(ModelMessageRole.ASSISTANT, "项目使用了")),
-                "序号2的助手回复生成已取消，问题和已有内容已保留，请结合上下文继续。\n", List.of(9L), true);
+                "序号2的助手回复生成已取消，问题和已有内容已保留。\n", List.of(9L), true);
         doReturn(Flux.just("ok")).when(agentService).streamAnswer(actor, expected);
 
         messageService.createStream(actor, dto).collectList().block(Duration.ofSeconds(5));

@@ -4,12 +4,11 @@ import com.zdmj.common.context.AiObservations;
 import io.micrometer.observation.ObservationRegistry;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -25,12 +24,12 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.ChatClient.CallResponseSpec;
 import org.springframework.ai.chat.client.ChatClient.ChatClientRequestSpec;
-import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.ai.converter.StructuredOutputConverter;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.openai.OpenAiChatModel.ResponseFormat;
 
-import com.zdmj.common.prompt.PromptLoader;
+import com.zdmj.llmService.dto.PromptTemplate;
+import com.zdmj.llmService.service.PromptService;
 import com.zdmj.llmService.api.ModelRequest;
 import com.zdmj.llmService.service.UserLlmConfigService;
 import com.zdmj.llmService.service.impl.ModelGatewayImpl;
@@ -46,8 +45,6 @@ import lombok.Data;
 class ModelGatewayStructuredParseTest {
 
     @Mock
-    private PromptLoader promptLoader;
-    @Mock
     private ChatClient chatClient;
     @Mock
     private ChatClientRequestSpec spec;
@@ -58,7 +55,9 @@ class ModelGatewayStructuredParseTest {
 
     @BeforeEach
     void setUp() {
-        gateway = new FixedClientGateway(promptLoader, chatClient);
+        PromptService promptService = request -> new PromptTemplate(request.promptName(), 1, "处理输入",
+                "resume-import-parse".equals(request.promptName()) ? "请输出 JSON：" + request.message() : null);
+        gateway = new FixedClientGateway(promptService, chatClient);
         lenient().when(chatClient.prompt()).thenReturn(spec);
         lenient().when(spec.options(any(OpenAiChatOptions.Builder.class))).thenReturn(spec);
         lenient().when(spec.user(anyString())).thenReturn(spec);
@@ -70,7 +69,7 @@ class ModelGatewayStructuredParseTest {
         stubEntityConvert("```json {\"name\":\"Dee\",\"score\":4} ```");
 
         SampleOut parsed = gateway.generateStructured(
-                new CurrentActor(1L), new ModelRequest("msg", null, null), SampleOut.class);
+                new CurrentActor(1L), new ModelRequest("msg", "resume-import-parse", null), SampleOut.class);
 
         assertEquals("Dee", parsed.getName());
         assertEquals(4, parsed.getScore());
@@ -84,7 +83,7 @@ class ModelGatewayStructuredParseTest {
 
         IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
                 () -> gateway.generateStructured(
-                        new CurrentActor(1L), new ModelRequest("msg", null, null), SampleOut.class));
+                        new CurrentActor(1L), new ModelRequest("msg", "resume-import-parse", null), SampleOut.class));
 
         assertEquals("模型结构化响应不能为空", exception.getMessage());
     }
@@ -94,7 +93,7 @@ class ModelGatewayStructuredParseTest {
         stubEntityConvert("{\"name\":\"Cara\",\"score\":1}");
 
         SampleOut parsed = gateway.generateStructured(
-                new CurrentActor(1L), new ModelRequest("简历原文", null, null), SampleOut.class);
+                new CurrentActor(1L), new ModelRequest("简历原文", "resume-import-parse", null), SampleOut.class);
 
         assertEquals("Cara", parsed.getName());
         assertEquals(1, parsed.getScore());
@@ -106,8 +105,7 @@ class ModelGatewayStructuredParseTest {
 
         ArgumentCaptor<String> userCaptor = ArgumentCaptor.forClass(String.class);
         verify(spec).user(userCaptor.capture());
-        assertTrue(userCaptor.getValue().contains("简历原文"));
-        assertTrue(userCaptor.getValue().toLowerCase().contains("json"));
+        assertEquals("请输出 JSON：简历原文", userCaptor.getValue());
     }
 
     @Test
@@ -116,17 +114,19 @@ class ModelGatewayStructuredParseTest {
 
         assertThrows(IllegalStateException.class,
                 () -> gateway.generateStructured(
-                        new CurrentActor(1L), new ModelRequest("msg", null, null), SampleOut.class));
+                        new CurrentActor(1L), new ModelRequest("msg", "resume-import-parse", null), SampleOut.class));
     }
 
     @Test
     void generate_shouldNotSetJsonObjectOptions() {
         when(callSpec.content()).thenReturn("ok");
 
-        String text = gateway.generate(new CurrentActor(1L), new ModelRequest("hi", null, null));
+        String text = gateway.generate(new CurrentActor(1L), new ModelRequest("hi", "system", null));
 
         assertEquals("ok", text);
-        verify(spec, never()).options(any());
+        var options = ArgumentCaptor.forClass(OpenAiChatOptions.Builder.class);
+        verify(spec).options(options.capture());
+        assertNull(options.getValue().build().getResponseFormat());
     }
 
     @SuppressWarnings("unchecked")
@@ -141,8 +141,8 @@ class ModelGatewayStructuredParseTest {
 
         private final ChatClient fixedClient;
 
-        private FixedClientGateway(PromptLoader promptLoader, ChatClient fixedClient) {
-            super(promptLoader, mock(UserLlmConfigService.class), mock(ModelClientFactory.class),
+        private FixedClientGateway(PromptService promptService, ChatClient fixedClient) {
+            super(promptService, mock(UserLlmConfigService.class), mock(ModelClientFactory.class),
                     ObservationRegistry.NOOP, new AiObservations(new tools.jackson.databind.ObjectMapper(), false, "test", 20000));
             this.fixedClient = fixedClient;
         }

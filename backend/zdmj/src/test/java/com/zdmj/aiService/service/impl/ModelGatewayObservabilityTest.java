@@ -6,7 +6,9 @@ import com.sun.net.httpserver.HttpServer;
 import com.zdmj.common.config.OpenAiClientResources;
 import com.zdmj.common.context.AiObservations;
 import com.zdmj.common.context.CurrentActor;
-import com.zdmj.common.prompt.PromptLoader;
+import com.zdmj.llmService.service.PromptService;
+import com.zdmj.llmService.api.PromptName;
+import com.zdmj.llmService.dto.PromptTemplate;
 import com.zdmj.llmService.api.ModelRequest;
 import com.zdmj.llmService.dto.ResolvedModelConfig;
 import com.zdmj.llmService.enums.ModelCode;
@@ -71,6 +73,7 @@ class ModelGatewayObservabilityTest {
     private HttpServer server;
     private ObservationRegistry originalRegistry;
     private String content = "回复 a@example.com 13812345678";
+    private volatile tools.jackson.databind.JsonNode modelBody;
     private int responseStatus = 200;
     private boolean failAfterChunk;
 
@@ -94,7 +97,8 @@ class ModelGatewayObservabilityTest {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/v1/chat/completions", exchange -> {
             requests.incrementAndGet();
-            boolean stream = objectMapper.readTree(exchange.getRequestBody()).path("stream").asBoolean();
+            modelBody = objectMapper.readTree(exchange.getRequestBody());
+            boolean stream = modelBody.path("stream").asBoolean();
             String body = responseStatus != 200 ? "{\"error\":{\"message\":\"provider failed\"}}"
                     : stream ? streamResponse() : objectMapper.writeValueAsString(Map.of(
                             "id", "test", "object", "chat.completion", "created", 1, "model", "test-model",
@@ -125,12 +129,23 @@ class ModelGatewayObservabilityTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"text,false", "text,true", "structured,false", "structured,true", "stream,false", "stream,true"})
-    void 模型调用_实际导出模型用量和父子关系_遵守正文采集开关(String mode, boolean capture) {
+    @CsvSource({
+            "text,false,knowledgebase-query-rewrite,0,1024",
+            "text,true,knowledgebase-query-rewrite,0,1024",
+            "structured,false,resume-import-parse,0.3,8192",
+            "structured,true,job-detect,0,1024",
+            "structured,true,resume-analysis/java-backend,0.3,8192",
+            "structured,true,job-student-match/default,0.3,8192",
+            "structured,true,career-report/generate,0.3,8192",
+            "stream,false,system,0.3,4096",
+            "stream,true,knowledgebase-rag-system,0.3,4096"
+    })
+    void 模型调用_按业务设置生成参数并遵守观测采集开关(String mode, boolean capture, String name,
+            double temperature, int maxTokens) {
         var helper = new AiObservations(objectMapper, capture, "test", 20000);
         registry.observationConfig().observationPredicate(helper).observationFilter(helper);
         var gateway = gateway(helper);
-        var request = new ModelRequest("提问 b@example.com", null, null);
+        var request = new ModelRequest("提问 b@example.com", name, null);
         var root = Observation.createNotStarted("answer-conversation", registry)
                 .highCardinalityKeyValue("langfuse.session.id", "conversation:1").start();
         try (var scope = root.openScope()) {
@@ -150,6 +165,19 @@ class ModelGatewayObservabilityTest {
             await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
                     assertThat(exported).filteredOn(span -> ("generate-" + mode).equals(span.getName())).hasSize(1));
             var generation = generations().getFirst();
+            assertThat(attribute(generation, "langfuse.observation.prompt.name")).isEqualTo(name);
+            assertThat(attribute(generation, "langfuse.observation.prompt.version")).isEqualTo("7");
+            assertThat(modelBody.get("temperature").asDouble()).isEqualTo(temperature);
+            assertThat(modelBody.get("max_tokens").asInt()).isEqualTo(maxTokens);
+            assertThat(modelBody.path("messages").size()).isEqualTo(2);
+            String user = modelBody.path("messages").get(1).path("content").asString();
+            assertThat(user).containsOnlyOnce(request.message());
+            if (mode.equals("structured")) {
+                assertThat(user).startsWith("任务：" + request.message()).contains("JSON Schema");
+                assertThat(modelBody.path("response_format").path("type").asString()).isEqualTo("json_object");
+            } else {
+                assertThat(user).isEqualTo(mode.equals("stream") ? request.message() : "任务：" + request.message());
+            }
             assertThat(attribute(generation, "gen_ai.request.model")).isEqualTo(ModelCode.DEEPSEEK_FLASH.apiModelName());
             assertThat(attribute(generation, "gen_ai.usage.input_tokens")).isEqualTo("11");
             assertThat(attribute(generation, "gen_ai.usage.output_tokens")).isEqualTo("5");
@@ -188,7 +216,7 @@ class ModelGatewayObservabilityTest {
         var helper = new AiObservations(objectMapper, true, "test", 20000);
         registry.observationConfig().observationPredicate(helper).observationFilter(helper);
         var gateway = gateway(helper);
-        var request = new ModelRequest("问题", null, null);
+        var request = new ModelRequest("问题", "system", null);
         var assertion = assertThatThrownBy(() -> {
             if (stream) gateway.stream(actor, request).blockLast(Duration.ofSeconds(5));
             else gateway.generate(actor, request);
@@ -209,7 +237,7 @@ class ModelGatewayObservabilityTest {
         var helper = new AiObservations(objectMapper, true, "test", 20000);
         registry.observationConfig().observationPredicate(helper).observationFilter(helper);
         assertThatThrownBy(() -> gateway(helper).generateStructured(actor,
-                new ModelRequest("问题", null, null), Map.class)).isInstanceOf(RuntimeException.class);
+                new ModelRequest("问题", "resume-import-parse", null), Map.class)).isInstanceOf(RuntimeException.class);
         assertThat(generations()).hasSize(1);
         assertThat(generations().getFirst().getStatus().getStatusCode())
                 .isEqualTo(io.opentelemetry.api.trace.StatusCode.OK);
@@ -226,7 +254,7 @@ class ModelGatewayObservabilityTest {
     void 流式调用取消_关闭模型与业务观测_不残留线程上下文() {
         var helper = new AiObservations(objectMapper, true, "test", 20000);
         registry.observationConfig().observationPredicate(helper).observationFilter(helper);
-        assertThat(gateway(helper).stream(actor, new ModelRequest("问题", null, null))
+        assertThat(gateway(helper).stream(actor, new ModelRequest("问题", "system", null))
                 .take(1).collectList().block(Duration.ofSeconds(5))).containsExactly(content);
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> {
             assertThat(generations()).hasSize(1);
@@ -244,7 +272,7 @@ class ModelGatewayObservabilityTest {
     void 流式重复订阅_各自记录完整输出_不会拼接上次结果() {
         var helper = new AiObservations(objectMapper, true, "test", 20000);
         registry.observationConfig().observationPredicate(helper).observationFilter(helper);
-        var source = gateway(helper).stream(actor, new ModelRequest("问题", null, null));
+        var source = gateway(helper).stream(actor, new ModelRequest("问题", "system", null));
         assertThat(source.collectList().block(Duration.ofSeconds(5))).containsExactly(content);
         assertThat(source.collectList().block(Duration.ofSeconds(5))).containsExactly(content);
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
@@ -259,7 +287,7 @@ class ModelGatewayObservabilityTest {
         failAfterChunk = true;
         var helper = new AiObservations(objectMapper, true, "test", 20000);
         registry.observationConfig().observationPredicate(helper).observationFilter(helper);
-        assertThatThrownBy(() -> gateway(helper).stream(actor, new ModelRequest("问题", null, null))
+        assertThatThrownBy(() -> gateway(helper).stream(actor, new ModelRequest("问题", "system", null))
                 .blockLast(Duration.ofSeconds(5))).isInstanceOf(RuntimeException.class);
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
                 assertThat(exported).filteredOn(span -> "generate-stream".equals(span.getName()))
@@ -281,7 +309,9 @@ class ModelGatewayObservabilityTest {
         var configurations = mock(UserLlmConfigService.class);
         when(configurations.findConfig(actor)).thenReturn(Optional.of(
                 new ResolvedModelConfig(ModelCode.DEEPSEEK_FLASH, "sk-test_secret123")));
-        return new ModelGatewayImpl(mock(PromptLoader.class), configurations, factory, registry, helper);
+        PromptService prompts = request -> new PromptTemplate(request.promptName(), 7, "测试系统消息",
+                PromptName.fromKey(request.promptName()).isText() ? null : "任务：" + request.message());
+        return new ModelGatewayImpl(prompts, configurations, factory, registry, helper);
     }
 
     /**

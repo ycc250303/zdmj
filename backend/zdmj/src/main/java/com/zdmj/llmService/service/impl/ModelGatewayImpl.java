@@ -1,7 +1,8 @@
 package com.zdmj.llmService.service.impl;
 
-import java.util.Map;
+import org.springframework.ai.template.NoOpTemplateRenderer;
 import java.util.Objects;
+import java.util.function.BiFunction;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -21,9 +22,11 @@ import org.springframework.util.Assert;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
-import com.zdmj.common.prompt.PromptLoader;
+import com.zdmj.llmService.dto.PromptTemplate;
+import com.zdmj.llmService.service.PromptService;
 import com.zdmj.llmService.api.ModelGateway;
 import com.zdmj.llmService.api.ModelRequest;
+import com.zdmj.llmService.api.PromptName;
 import com.zdmj.llmService.dto.ResolvedModelConfig;
 import com.zdmj.llmService.service.UserLlmConfigService;
 import com.zdmj.llmService.support.ModelClientFactory;
@@ -47,7 +50,7 @@ public class ModelGatewayImpl implements ModelGateway {
     private static final OpenAiChatOptions.Builder JSON_OBJECT_OPTIONS = OpenAiChatOptions.builder()
             .responseFormat(ResponseFormat.builder().type(ResponseFormat.Type.JSON_OBJECT).build());
 
-    private final PromptLoader promptLoader;
+    private final PromptService promptService;
     private final UserLlmConfigService userLlmConfigService;
     private final ModelClientFactory clients;
     private final ObservationRegistry observationRegistry;
@@ -56,19 +59,19 @@ public class ModelGatewayImpl implements ModelGateway {
     /**
      * 装配模型调用、提示词和业务观测所需组件。
      *
-     * @param promptLoader         提示词加载组件
+     * @param promptService         提示词加载组件
      * @param userLlmConfigService 用户模型配置服务
      * @param clients              供应商客户端工厂
      * @param observationRegistry  应用观测注册器
      * @param aiObservations       AI 观测内容及公共属性处理组件
      */
     public ModelGatewayImpl(
-            PromptLoader promptLoader,
+            PromptService promptService,
             UserLlmConfigService userLlmConfigService,
             ModelClientFactory clients,
             ObservationRegistry observationRegistry,
             AiObservations aiObservations) {
-        this.promptLoader = promptLoader;
+        this.promptService = promptService;
         this.userLlmConfigService = userLlmConfigService;
         this.clients = clients;
         this.observationRegistry = observationRegistry;
@@ -85,23 +88,13 @@ public class ModelGatewayImpl implements ModelGateway {
      */
     @Override
     public String generate(CurrentActor actor, ModelRequest request) {
-        // 1.校验本次同步调用的身份并准备模型请求
-        requireActor(actor);
-        ChatClientRequestSpec spec = prepare(actor, request);
-        // 2.创建业务观测
-        Observation observation = aiObservations.create(
-                observationRegistry,
-                "generate-text",
-                "chain",
-                actor,
-                request.message());
-        return observation.observe(() -> {
-            // 1.调用模型，取得完整回答
-            String result = spec.user(request.message()).call().content();
-            // 2.将回答写入当前业务观测
-            aiObservations.output(observation.getContext(), result);
-            // 3.将同一份回答返回给调用方
-            return result;
+        return prepare(actor, request, false, (spec, template) -> {
+            Observation observation = generation("generate-text", actor, request, template);
+            return observation.observe(() -> {
+                String result = spec.call().content();
+                aiObservations.output(observation.getContext(), result);
+                return result;
+            });
         });
     }
 
@@ -121,20 +114,13 @@ public class ModelGatewayImpl implements ModelGateway {
         if (outputType == null) {
             throw new IllegalArgumentException("结构化结果类型不能为空");
         }
-        // 1.校验本次同步调用的身份并准备模型请求
-        requireActor(actor);
-        ChatClientRequestSpec spec = prepare(actor, request);
-        // 2.创建业务观测
-        Observation observation = aiObservations.create(
-                observationRegistry,
-                "generate-structured",
-                "chain",
-                actor,
-                request.message());
-        return observation.observe(() -> {
-            T result = invokeStructured(spec, request.message(), outputType);
-            aiObservations.output(observation.getContext(), result);
-            return result;
+        return prepare(actor, request, true, (spec, template) -> {
+            Observation observation = generation("generate-structured", actor, request, template);
+            return observation.observe(() -> {
+                T result = invokeStructured(spec, outputType);
+                aiObservations.output(observation.getContext(), result);
+                return result;
+            });
         });
     }
 
@@ -147,27 +133,16 @@ public class ModelGatewayImpl implements ModelGateway {
      */
     @Override
     public Flux<String> stream(CurrentActor actor, ModelRequest request) {
-        // 1.校验流式调用身份，再读取当前用户的模型配置
-        requireActor(actor);
-        ChatClientRequestSpec spec = prepare(actor, request).user(request.message());
-
-        return Flux.deferContextual(context -> {
-            // 2.关联当前会话观测，建立本次订阅的生成观测。
+        return prepare(actor, request, false, (spec, template) -> Flux.deferContextual(context -> {
+            // 1.每次订阅独立关联当前会话和本次准备的提示词版本
             Observation parent = context.getOrDefault(
                     ObservationThreadLocalAccessor.KEY,
                     observationRegistry.getCurrentObservation());
+            Observation observation = generation("generate-stream", actor, request, template)
+                    .parentObservation(parent);
+            observation.start();
 
-            // 3.创建观测
-            Observation observation = aiObservations.create(
-                    observationRegistry,
-                    "generate-stream",
-                    "chain",
-                    actor,
-                    request.message())
-                    .parentObservation(parent)
-                    .start();
-
-            // 4.订阅后调用模型，独立累计本次实际发出的回复。
+            // 2.订阅后调用模型，独立累计本次实际发出的回复。
             StringBuilder output = new StringBuilder();
 
             return Flux.defer(() -> spec.stream().content())
@@ -175,12 +150,12 @@ public class ModelGatewayImpl implements ModelGateway {
                     .doOnError(observation::error)
                     .doFinally(signal -> {
                         try {
-                            // 4.记录结束状态，保留完成回复或实际生成的部分内容。
+                            // 3.记录结束状态，保留完成回复或实际生成的部分内容。
                             observation.highCardinalityKeyValue(
                                     "langfuse.observation.metadata.status",
                                     signal.name());
 
-                            // 5.记录输出结果
+                            // 4.记录输出结果
                             if (signal == SignalType.ON_COMPLETE || !output.isEmpty()) {
                                 aiObservations.output(observation.getContext(), output.toString());
                             }
@@ -189,7 +164,7 @@ public class ModelGatewayImpl implements ModelGateway {
                         }
                     })
                     .contextWrite(current -> current.put(ObservationThreadLocalAccessor.KEY, observation));
-        });
+        }));
     }
 
     /**
@@ -213,54 +188,69 @@ public class ModelGatewayImpl implements ModelGateway {
     }
 
     /**
-     * 为文本、结构化和流式生成准备统一的消息上下文。
-     *
-     * @param actor   已由调用入口检查的当前操作者，用于选择用户模型配置
-     * @param request 包含提示词、历史消息及完成情况说明的模型输入
-     * @return 已设置系统消息和历史消息、尚未追加当前问题的请求
-     * @throws NullPointerException 模型输入为空时抛出
-     * @throws BusinessException    用户模型配置不可用时抛出
+     * 创建关联本次提示词版本的业务观测。
+     * @param operation 生成操作名称
+     * @param actor 当前操作者
+     * @param request 当前模型输入
+     * @param template 本次实际使用的提示词
+     * @return 尚未启动的业务观测
      */
-    private ChatClientRequestSpec prepare(CurrentActor actor, ModelRequest request) {
-        // 1.校验模型请求，再创建使用本次用户配置的请求。
+    private Observation generation(String operation, CurrentActor actor, ModelRequest request, PromptTemplate template) {
+        Observation observation = aiObservations.create(observationRegistry, operation, "chain", actor, request.message());
+        aiObservations.associatePrompt(observation, template.name(), template.version());
+        return observation;
+    }
+
+    /**
+     * 校验身份和模型配置，统一准备请求并把同一份提示词交给对应的调用入口。
+     * @param actor 当前操作者
+     * @param request 本次输入
+     * @param structured 是否要求结构化输出
+     * @param action 使用已装配请求与提示词的生成操作
+     * @param <T> 调用结果类型
+     * @return 完整文本、结构化对象或待订阅的文本流
+     */
+    private <T> T prepare(CurrentActor actor, ModelRequest request, boolean structured,
+            BiFunction<ChatClientRequestSpec, PromptTemplate, T> action) {
+        // 1.身份和模型配置校验通过后再读取提示词
+        requireActor(actor);
         Objects.requireNonNull(request, "模型输入不能为空");
-        ChatClientRequestSpec spec = userChatClient(actor).prompt();
-        // 2.加载业务提示词并替换变量，未指定提示词时允许仅提供历史状态说明。
-        String system = StringUtils.hasText(request.promptName())
-                ? renderPlaceholders(promptLoader.load(request.promptName()), request.promptVars())
-                : "";
-        // 3.将未完成历史回复的状态追加到系统消息，帮助模型继续处理已有内容。
+        ChatClient client = userChatClient(actor);
+        PromptTemplate template = promptService.render(request);
+        ChatClientRequestSpec spec = client.prompt();
+        // 2.将模板作为已渲染正文传入，避免再次解析 JSON 或用户输入中的大括号
+        spec.templateRenderer(new NoOpTemplateRenderer());
+        String system = template.system();
         if (StringUtils.hasText(request.historyNotice())) {
             system += "\n\n【历史回复完成情况】\n" + request.historyNotice();
         }
-        if (StringUtils.hasText(system)) {
-            spec.system(system);
-        }
-        // 4.按原顺序转换历史角色，当前问题由各生成入口单独追加一次。
+        spec.system(system);
+        // 3.历史按原顺序传入，Chat 模板已包含本轮输入
         spec.messages(request.history().stream().map(message -> switch (message.role()) {
             case USER -> (Message) new UserMessage(message.content());
             case ASSISTANT -> new AssistantMessage(message.content());
         }).toList());
-        return spec;
+        spec.user(template.userMessage() == null ? request.message() : template.userMessage());
+
+        // 4.对话和短文本任务单独设置上限，其余业务使用常规生成参数
+        var options = structured ? JSON_OBJECT_OPTIONS.clone() : OpenAiChatOptions.builder();
+        spec.options(switch (PromptName.fromKey(template.name())) {
+            case JOB_DETECT, KNOWLEDGEBASE_QUERY_REWRITE -> options.temperature(0.0).maxTokens(1024);
+            case SYSTEM, KNOWLEDGEBASE_RAG_SYSTEM -> options.temperature(0.3).maxTokens(4096);
+            default -> options.temperature(0.3).maxTokens(8192);
+        });
+        return action.apply(spec, template);
     }
 
     /**
-     * 执行要求返回 JSON 对象的模型调用，并解析为业务结果。
-     *
-     * @param spec        已准备系统消息、历史消息和用户模型配置的请求
-     * @param userMessage 当前问题，允许为空，此时仅发送结构化输出要求
-     * @param outputType  已校验为非空的结果类型
-     * @param <T>         结构化结果类型
-     * @return 非空的解析结果，转换异常直接向调用方传播
-     * @throws IllegalStateException 模型结果解析为空时抛出
+     * 解析要求返回 JSON 对象的结构化结果。
+     * @param spec 已准备的模型请求
+     * @param outputType 目标类型
+     * @param <T> 业务结果类型
+     * @return 非空的解析结果
      */
-    private <T> T invokeStructured(ChatClientRequestSpec spec, String userMessage, Class<T> outputType) {
-        // 1.在当前问题中明确 JSON 输出要求，并为本次请求复制结构化选项。
-        String payload = (userMessage == null ? "" : userMessage)
-                + "\n\n请输出 JSON 对象（无 Markdown、无前后说明）。";
-        T parsed = spec.options(JSON_OBJECT_OPTIONS.clone())
-                .user(payload)
-                .call()
+    private <T> T invokeStructured(ChatClientRequestSpec spec, Class<T> outputType) {
+        T parsed = spec.call()
                 .entity(new BeanOutputConverter<>(
                         outputType,
                         null,
@@ -270,7 +260,6 @@ public class ModelGatewayImpl implements ModelGateway {
                                 new ThinkingTagCleaner(),
                                 new MarkdownCodeBlockCleaner(),
                                 new WhitespaceCleaner())));
-        // 2.拒绝空解析结果，避免业务模块把缺失输出当作生成成功。
         if (parsed == null) {
             throw new IllegalStateException("结构化输出解析结果为空");
         }
@@ -311,29 +300,4 @@ public class ModelGatewayImpl implements ModelGateway {
             throw new BusinessException(ErrorCode.USER_NOT_LOGIN);
         }
     }
-
-    /**
-     * 用业务变量渲染提示词，支持 {@code ${key}} 与 {@code {key}} 两种占位符。
-     *
-     * @param template  提示词原文，允许为空或空白
-     * @param variables 待替换的变量，允许为空；空白变量名不参与替换，空值替换为空字符串
-     * @return 仅替换已声明变量后的提示词，没有可替换变量时保留原文
-     */
-    static String renderPlaceholders(String template, Map<String, Object> variables) {
-        if (!StringUtils.hasText(template) || variables == null || variables.isEmpty()) {
-            return template;
-        }
-        String rendered = template;
-        for (Map.Entry<String, Object> entry : variables.entrySet()) {
-            String key = entry.getKey();
-            if (!StringUtils.hasText(key)) {
-                continue;
-            }
-            String value = entry.getValue() == null ? "" : String.valueOf(entry.getValue());
-            rendered = rendered.replace("${" + key + "}", value);
-            rendered = rendered.replace("{" + key + "}", value);
-        }
-        return rendered;
-    }
-
 }

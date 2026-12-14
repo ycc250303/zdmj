@@ -42,9 +42,15 @@ class ModelRequestImmutabilityTest {
     }
 
     @Test
+    void requestRequiresPromptName() {
+        assertThrows(IllegalArgumentException.class, () -> new ModelRequest("继续", null, null));
+        assertThrows(IllegalArgumentException.class, () -> new ModelRequest("继续", " ", null));
+    }
+
+    @Test
     void requestRejectsInvalidHistory() {
-        assertThrows(NullPointerException.class, () -> new ModelRequest("继续", null, null, null, ""));
-        assertThrows(NullPointerException.class, () -> new ModelRequest("继续", null, null, List.of(), null));
+        assertThrows(NullPointerException.class, () -> new ModelRequest("继续", "system", null, null, ""));
+        assertThrows(NullPointerException.class, () -> new ModelRequest("继续", "system", null, List.of(), null));
         assertThrows(NullPointerException.class, () -> new ModelHistoryMessage(null, "任务"));
         assertThrows(IllegalArgumentException.class,
                 () -> new ModelHistoryMessage(ModelMessageRole.USER, " "));

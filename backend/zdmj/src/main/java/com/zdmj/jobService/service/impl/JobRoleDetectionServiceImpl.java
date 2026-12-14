@@ -8,6 +8,7 @@ import com.zdmj.jobService.dto.JobRoleModelResponse;
 import com.zdmj.jobService.dto.JobRoleScore;
 import com.zdmj.llmService.api.ModelGateway;
 import com.zdmj.llmService.api.ModelRequest;
+import com.zdmj.llmService.api.PromptName;
 
 import java.util.Locale;
 import java.util.Objects;
@@ -22,7 +23,6 @@ import org.springframework.util.StringUtils;
 @Service
 public final class JobRoleDetectionServiceImpl implements JobRoleDetectionService {
 
-    private static final String DETECT_PROMPT = "job-detect";
     private final ModelGateway modelGateway;
 
     static final int KEYWORD_DIRECT_HIT_THRESHOLD = 4;
@@ -45,7 +45,7 @@ public final class JobRoleDetectionServiceImpl implements JobRoleDetectionServic
         }
 
         JobRoleModelResponse result = modelGateway.generateStructured(actor,
-                new ModelRequest(text, DETECT_PROMPT, null), JobRoleModelResponse.class);
+                new ModelRequest(text, PromptName.JOB_DETECT.key(), null), JobRoleModelResponse.class);
         if (result == null || !StringUtils.hasText(result.roleCode())) {
             throw new IllegalStateException("模型未返回岗位方向");
         }

@@ -23,6 +23,7 @@ import com.zdmj.knowledgeService.api.KnowledgeRagService;
 import com.zdmj.knowledgeService.api.KnowledgeReference;
 import com.zdmj.llmService.api.ModelGateway;
 import com.zdmj.llmService.api.ModelRequest;
+import com.zdmj.llmService.api.PromptName;
 import com.zdmj.llmService.api.UserLlmConfigChecker;
 import com.zdmj.matchService.api.JobMatchAnalysis;
 import com.zdmj.matchService.api.JobMatchSnapshot;
@@ -58,10 +59,6 @@ import org.springframework.util.StringUtils;
 public class CareerDevelopmentReportServiceImpl
         implements CareerDevelopmentReportService {
 
-    private static final String GENERATE_PROMPT = "career-report/generate";
-    private static final String POLISH_PROMPT = "career-report/polish";
-    private static final String INTEGRITY_CHECK_PROMPT = "career-report/integrity-check";
-
     /** 状态：已通过完整性校验 */
     private static final int STATUS_CHECKED = 2;
     /** 状态：完整性校验未通过 */
@@ -71,7 +68,6 @@ public class CareerDevelopmentReportServiceImpl
 
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {};
     private static final TypeReference<List<KnowledgeReference>> SOURCES_TYPE = new TypeReference<>() {};
-
 
     private final ObjectMapper objectMapper;
     private final ModelGateway modelGateway;
@@ -138,7 +134,7 @@ public class CareerDevelopmentReportServiceImpl
         draft.setStudentProfileSnapshot(toJson(studentProfile));
         draft.setMatchSnapshot(toJson(match));
         draft.setKnowledgeSources(toJson(ragHits.stream().map(KnowledgeHit::reference).toList()));
-        return toResponse(actor, saveReport(actor, draft, reportContent, GENERATE_PROMPT, expected, input));
+        return toResponse(actor, saveReport(actor, draft, reportContent, PromptName.CAREER_REPORT_GENERATE.key(), expected, input));
     }
 
     /**
@@ -162,13 +158,10 @@ public class CareerDevelopmentReportServiceImpl
         String currentDate = reportContextDate();
         vars.put("currentDate", currentDate);
 
-        String userMessage = "请对以下职业发展报告进行润色，保持结构不变，增强可执行性与可读性：\n"
-                + "## 当前日期（北京时间）\n" + currentDate + "\n\n"
-                + "若调整 evaluationPlan 中 quantitativeMetrics 的 deadline，具体日期（YYYY-MM-DD）不得早于当前日期。\n\n"
-                + toJson(currentContent);
+        String userMessage = "## 当前日期（北京时间）\n" + currentDate + "\n\n" + toJson(currentContent);
         Map<String, Object> polished = requestReportContent(actor, userMessage,
-                POLISH_PROMPT, vars, ErrorCode.CAREER_REPORT_POLISH_FAILED);
-        return toResponse(actor, saveReport(actor, draftFromCurrent(current), polished, POLISH_PROMPT, current, null));
+                PromptName.CAREER_REPORT_POLISH.key(), vars, ErrorCode.CAREER_REPORT_POLISH_FAILED);
+        return toResponse(actor, saveReport(actor, draftFromCurrent(current), polished, PromptName.CAREER_REPORT_POLISH.key(), current, null));
     }
 
     /**
@@ -188,8 +181,8 @@ public class CareerDevelopmentReportServiceImpl
         CareerReportCheckResponse local = checkContentIntegrity(reportContent);
 
         CareerReportCheckResponse modelCheck = modelGateway.generateStructured(actor,
-                new ModelRequest("请检查这份职业发展报告是否完整且可执行：\n" + toJson(reportContent),
-                        INTEGRITY_CHECK_PROMPT, null), CareerReportCheckResponse.class);
+                new ModelRequest(toJson(reportContent),
+                        PromptName.CAREER_REPORT_INTEGRITY_CHECK.key(), null), CareerReportCheckResponse.class);
         CareerReportCheckResponse check = mergeIntegrityChecks(local, modelCheck);
         Integer completenessScore = check.completenessScore();
         String qualityFlags = toJson(qualityFlags(check));
@@ -235,17 +228,13 @@ public class CareerDevelopmentReportServiceImpl
 
         String ragContext = buildRagContext(ragHits);
         StringBuilder sb = new StringBuilder();
-        sb.append("请生成结构化职业发展报告，严格输出 JSON。\n\n");
         sb.append("## 当前日期（北京时间）\n").append(currentDate).append("\n\n");
-        sb.append("制定 evaluationPlan.quantitativeMetrics 的 deadline 时，必须以当前日期为基准：")
-                .append("若使用 YYYY-MM-DD，不得早于 ").append(currentDate)
-                .append("；短期建议 1~3 个月内，中期 3~6 个月内。\n\n");
         sb.append("## 岗位信息\n").append(toJson(jobDetail)).append("\n\n");
         sb.append("## 学生画像\n").append(toJson(studentProfile)).append("\n\n");
         sb.append("## 人岗匹配\n").append(toJson(match)).append("\n\n");
         sb.append("## 学习路径知识上下文\n").append(ragContext).append("\n");
 
-        return requestReportContent(actor, sb.toString(), GENERATE_PROMPT, vars,
+        return requestReportContent(actor, sb.toString(), PromptName.CAREER_REPORT_GENERATE.key(), vars,
                 ErrorCode.CAREER_REPORT_GENERATION_FAILED);
     }
 
@@ -411,7 +400,7 @@ public class CareerDevelopmentReportServiceImpl
 
     private String buildRagContext(List<KnowledgeHit> hits) {
         if (hits == null || hits.isEmpty()) {
-            return "未命中学习路径文档，请仅基于画像和匹配结果生成。";
+            return "未命中学习路径文档。";
         }
         StringBuilder sb = new StringBuilder();
         int idx = 1;

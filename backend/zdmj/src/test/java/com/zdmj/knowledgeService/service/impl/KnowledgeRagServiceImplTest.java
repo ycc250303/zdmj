@@ -52,7 +52,6 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.never;
@@ -212,7 +211,7 @@ class KnowledgeRagServiceImplTest {
     void 查询改写用于检索且Agent使用原问题和检索正文生成回答() {
         actor = new CurrentActor(403L);
         ragConfig.getRewrite().setEnabled(true);
-        when(modelGateway.generate(same(actor), argThat((ModelRequest req) -> "raw question".equals(req.message()) && "knowledgebase-query-rewrite".equals(req.promptName()))))
+        when(modelGateway.generate(same(actor), eq(new ModelRequest("raw question", "knowledgebase-query-rewrite", null))))
                 .thenReturn("rewritten question");
 
         when(embeddingService.embed(List.of("raw question", "rewritten question")))
@@ -355,7 +354,7 @@ class KnowledgeRagServiceImplTest {
     void retrieveRankedRewriteEnabled_shouldSearchRawAndRewrittenThenMerge() {
         actor = new CurrentActor(407L);
         ragConfig.getRewrite().setEnabled(true);
-        when(modelGateway.generate(same(actor), argThat((ModelRequest req) -> "raw question".equals(req.message()) && "knowledgebase-query-rewrite".equals(req.promptName()))))
+        when(modelGateway.generate(same(actor), eq(new ModelRequest("raw question", "knowledgebase-query-rewrite", null))))
                 .thenReturn("rewritten question");
         mockVectors(0.3f, 0.4f);
 
@@ -387,7 +386,7 @@ class KnowledgeRagServiceImplTest {
     void retrieveRankedShortQuery_shouldRewriteBecauseDualPathKeepsOriginal() {
         actor = new CurrentActor(408L);
         ragConfig.getRewrite().setEnabled(true);
-        when(modelGateway.generate(same(actor), argThat((ModelRequest req) -> "Java".equals(req.message()) && "knowledgebase-query-rewrite".equals(req.promptName()))))
+        when(modelGateway.generate(same(actor), eq(new ModelRequest("Java", "knowledgebase-query-rewrite", null))))
                 .thenReturn("Java 后端开发");
         mockVectors(0.3f, 0.4f);
 

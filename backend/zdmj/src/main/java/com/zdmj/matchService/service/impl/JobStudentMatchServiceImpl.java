@@ -19,6 +19,7 @@ import com.zdmj.jobService.api.JobRoleDetectionResult;
 import com.zdmj.jobService.api.JobRoleDetectionService;
 import com.zdmj.llmService.api.ModelGateway;
 import com.zdmj.llmService.api.ModelRequest;
+import com.zdmj.llmService.api.PromptName;
 import com.zdmj.llmService.api.UserLlmConfigChecker;
 import com.zdmj.matchService.api.JobMatchAnalysis;
 import com.zdmj.matchService.api.JobMatchSnapshot;
@@ -74,8 +75,6 @@ import org.springframework.util.StringUtils;
 public class JobStudentMatchServiceImpl implements JobStudentMatchService, JobMatchAnalysis {
 
     private final JobStudentMatchMapper matchMapper;
-
-    private static final String MATCH_PROMPT_DIRECTORY = "job-student-match/";
 
     private final JobReader jobService;
     private final JobRoleDetectionService roleDetectionService;
@@ -205,7 +204,7 @@ public class JobStudentMatchServiceImpl implements JobStudentMatchService, JobMa
         JobRole role = detected.role();
         MatchWeightConfigResponse weights = MatchWeightResolver.resolve(
                 role, req == null ? null : req.weights());
-        String promptName = MATCH_PROMPT_DIRECTORY + role.slug();
+        String promptName = PromptName.JOB_STUDENT_MATCH.forRole(role.slug());
         log.info("人岗匹配开始: jobId={}, userId={}, role={}, prompt={}", jobId, userId, role, promptName);
 
         // 3. 拼装模型上下文
@@ -286,8 +285,6 @@ public class JobStudentMatchServiceImpl implements JobStudentMatchService, JobMa
                                     MatchWeightConfigResponse weights,
                                     List<String> jobKeywords) {
         StringBuilder sb = new StringBuilder();
-        sb.append("以下是用于人岗匹配分析的全部上下文。请严格基于这些文本输出 JSON 结果。\n\n");
-
         sb.append("## 岗位基础信息\n");
         sb.append("- 岗位名称：").append(safe(jobDetail.jobName())).append('\n');
         sb.append("- 公司名称：").append(safe(jobDetail.companyName())).append('\n');
@@ -325,11 +322,6 @@ public class JobStudentMatchServiceImpl implements JobStudentMatchService, JobMa
         }
         sb.append('\n');
 
-        sb.append("## 评分要求\n");
-        sb.append("- 各维度独立打分（0~100 整数）；\n");
-        sb.append("- 关键词命中必须以「岗位关键词数组」为基准，不得新增；\n");
-        sb.append("- `matchedKeywords` / `missingKeywords` 必须是岗位关键词的真子集；\n");
-        sb.append("- 不要在 JSON 中输出综合分（系统会按权重重算）；\n");
         sb.append("- 权重配置（仅参考）：").append(toJsonOrEmpty(weights)).append('\n');
 
         return sb.toString();

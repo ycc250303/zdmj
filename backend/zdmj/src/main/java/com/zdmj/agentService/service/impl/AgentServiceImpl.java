@@ -6,6 +6,7 @@ import com.zdmj.common.context.CurrentActor;
 import com.zdmj.knowledgeService.api.KnowledgeRagService;
 import com.zdmj.llmService.api.ModelGateway;
 import com.zdmj.llmService.api.ModelRequest;
+import com.zdmj.llmService.api.PromptName;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -19,9 +20,6 @@ import reactor.core.scheduler.Schedulers;
 @Service
 @RequiredArgsConstructor
 public class AgentServiceImpl implements AgentService {
-
-    private static final String SYSTEM_PROMPT = "system";
-    private static final String RAG_PROMPT = "knowledgebase-rag-system";
 
     private final KnowledgeRagService knowledgeRagService;
     private final ModelGateway modelGateway;
@@ -62,7 +60,7 @@ public class AgentServiceImpl implements AgentService {
         // 2.仅在有可用资料时使用知识增强提示词
         return new ModelRequest(
                 request.message(),
-                context.isEmpty() ? SYSTEM_PROMPT : RAG_PROMPT,
+                context.isEmpty() ? PromptName.SYSTEM.key() : PromptName.KNOWLEDGEBASE_RAG_SYSTEM.key(),
                 context.isEmpty() ? null : Map.of("context", context),
                 request.history(), request.historyNotice());
     }

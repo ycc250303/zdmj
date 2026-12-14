@@ -14,6 +14,7 @@ import com.zdmj.jobService.api.JobRoleDetectionResult;
 import com.zdmj.jobService.api.JobRoleDetectionService;
 import com.zdmj.llmService.api.ModelGateway;
 import com.zdmj.llmService.api.ModelRequest;
+import com.zdmj.llmService.api.PromptName;
 import com.zdmj.llmService.api.UserLlmConfigChecker;
 import com.zdmj.resumeService.api.StudentCapabilityScoreDetail;
 import com.zdmj.resumeService.api.StudentCapabilitySuggestion;
@@ -49,8 +50,6 @@ public class StudentCapabilityProfileServiceImpl implements StudentCapabilityPro
 
     /** 上传文件最大提取长度，按 UTF-16 代码单元计数。 */
     private static final int REQUEST_FILE_MAX_EXTRACTED_CHARS = 100_000;
-
-    private static final String PROFILE_PROMPT_DIRECTORY = "resume-analysis/";
 
     /** scoreDetail 五项上限，与 resume-analysis 评分标准（40-20-15-15-10）一致 */
     private static final int MAX_PROJECT_EXPERIENCE_SCORE = 40;
@@ -204,7 +203,7 @@ public class StudentCapabilityProfileServiceImpl implements StudentCapabilityPro
         log.info("开始调用大模型生成能力画像...");
         StudentCapabilityProfileResponse aiResult;
         try {
-            String promptName = PROFILE_PROMPT_DIRECTORY + jobRole.slug();
+            String promptName = PromptName.RESUME_ANALYSIS.forRole(jobRole.slug());
             log.info("使用提示词: {}", promptName);
             aiResult = modelGateway.generateStructured(actor,
                     new ModelRequest(sourceText, promptName, null), StudentCapabilityProfileResponse.class);
@@ -225,7 +224,7 @@ public class StudentCapabilityProfileServiceImpl implements StudentCapabilityPro
         StudentCapabilityProfile newProfile = toEntity(aiResult);
         newProfile.setUserId(userId);
         newProfile.setRoleConfidence(BigDecimal.valueOf(resumeRole.confidence()));
-        String promptName = PROFILE_PROMPT_DIRECTORY + jobRole.slug();
+        String promptName = PromptName.RESUME_ANALYSIS.forRole(jobRole.slug());
         newProfile.setPromptName(promptName);
         newProfile.setTargetRoleType(jobRole.slug());
         newProfile.setScoreDetail(toJson(aiResult.getScoreDetail()));
