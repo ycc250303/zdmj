@@ -20,6 +20,8 @@ import org.springframework.context.ApplicationEventPublisher;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import java.math.BigInteger;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.LinkedHashMap;
@@ -48,7 +50,7 @@ public class ConversationServiceImpl implements ConversationService {
     @Override
     public ConversationResponse create(CurrentActor actor, ConversationRequest request) {
         Conversation conversation = new Conversation();
-        conversation.setConfig(prepareConfig(request == null ? new ConversationRequest(null) : request));
+        conversation.setConfig(prepareConfig(request == null ? null : request.config()));
         conversation.setUserId(actor.userId());
         conversation.setMessageCount(0);
         if (conversationMapper.insert(conversation) != 1) {
@@ -164,9 +166,8 @@ public class ConversationServiceImpl implements ConversationService {
         }
 
         try {
-            ConversationRequest stored = new ConversationRequest(conversation.getConfig());
-            stored.useSystemKnowledge();
-            stored.ragDocumentIds();
+            parseUseSystemKnowledge(conversation.getConfig());
+            parseRagDocumentIds(conversation.getConfig());
         } catch (IllegalArgumentException exception) {
             throw new IllegalStateException("会话检索配置非法，conversationId=" + id, exception);
         }
@@ -176,7 +177,7 @@ public class ConversationServiceImpl implements ConversationService {
                 : new HashMap<>(conversation.getConfig());
         merged.putAll(config);
 
-        Map<String, Object> sanitized = prepareConfig(new ConversationRequest(merged));
+        Map<String, Object> sanitized = prepareConfig(merged);
 
         int rows = conversationMapper.updateConfigByIdAndUserId(id, actor.userId(), sanitized, LocalDateTime.now(clock));
         if (rows != 1) {
@@ -188,15 +189,15 @@ public class ConversationServiceImpl implements ConversationService {
     /**
      * 组装待保存的配置，校验字段并丢弃未知键。
      *
-     * @param request 原始或合并后的配置；字段缺省或为 null 时使用各字段缺省含义
+     * @param rawConfig 原始或合并后的配置，字段缺省或为 null 时使用各字段缺省含义
      * @return 新配置，包含布尔开关，省略 null 文档范围并保留空列表
      * @throws BusinessException 请求字段类型或编号取值非法
      */
-    private Map<String, Object> prepareConfig(ConversationRequest request) {
+    private Map<String, Object> prepareConfig(Map<String, Object> rawConfig) {
         try {
             Map<String, Object> config = new LinkedHashMap<>();
-            config.put("useSystemKnowledge", request.useSystemKnowledge());
-            List<Long> ids = request.ragDocumentIds();
+            config.put("useSystemKnowledge", parseUseSystemKnowledge(rawConfig));
+            List<Long> ids = parseRagDocumentIds(rawConfig);
             if (ids != null) {
                 config.put("ragDocumentIds", ids);
             }
@@ -204,6 +205,62 @@ public class ConversationServiceImpl implements ConversationService {
         } catch (IllegalArgumentException exception) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, exception.getMessage(), exception);
         }
+    }
+
+    /**
+     * 从请求或已存配置中读取系统知识库开关。
+     *
+     * @param config 会话配置，允许为空
+     * @return 系统知识库开关，缺省或为空时关闭
+     * @throws IllegalArgumentException 开关类型不为 Boolean
+     */
+    static boolean parseUseSystemKnowledge(Map<String, Object> config) {
+        Object raw = config == null ? null : config.get("useSystemKnowledge");
+        if (raw == null) {
+            return false;
+        }
+        if (raw instanceof Boolean flag) {
+            return flag;
+        }
+        throw new IllegalArgumentException("useSystemKnowledge 必须为布尔值");
+    }
+
+    /**
+     * 从请求或已存配置中按原顺序读取个人文档范围，允许重复编号。
+     *
+     * @param config 会话配置，允许为空
+     * @return null 表示全部个人文档，空列表表示关闭，非空列表表示指定文档
+     * @throws IllegalArgumentException 文档范围不是列表或编号不是 Long 范围内的正整数
+     */
+    static List<Long> parseRagDocumentIds(Map<String, Object> config) {
+        Object raw = config == null ? null : config.get("ragDocumentIds");
+        if (raw == null) {
+            return null;
+        }
+        if (!(raw instanceof List<?> list)) {
+            throw new IllegalArgumentException("ragDocumentIds 必须为数组或 null");
+        }
+        List<Long> ids = new ArrayList<>(list.size());
+        for (int index = 0; index < list.size(); index++) {
+            Object item = list.get(index);
+            long id;
+            if (item instanceof BigInteger integer) {
+                try {
+                    id = integer.longValueExact();
+                } catch (ArithmeticException exception) {
+                    throw new IllegalArgumentException("ragDocumentIds[" + index + "] 超出编号取值范围", exception);
+                }
+            } else if (item instanceof Byte || item instanceof Short || item instanceof Integer || item instanceof Long) {
+                id = ((Number) item).longValue();
+            } else {
+                throw new IllegalArgumentException("ragDocumentIds[" + index + "] 必须为整数");
+            }
+            if (id <= 0) {
+                throw new IllegalArgumentException("ragDocumentIds[" + index + "] 必须为正整数");
+            }
+            ids.add(id);
+        }
+        return ids;
     }
 
     /** 局部更新后从数据库重新加载，保证返回最新字段。 */

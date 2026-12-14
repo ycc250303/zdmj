@@ -41,10 +41,10 @@ import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.argThat;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 /** 使用真实数据库连接验证配置合并、事务回滚与会话行锁。 */
 @AutoConfigureMockMvc
@@ -200,7 +200,11 @@ class ConversationConfigIT extends IntegrationTestBase {
             }
         }
 
-        verify(retrieval).streamAnswer(eq(actor), eq(id), any(), eq(configFirst ? List.of(2L, 2L) : List.of()), eq(false));
+        if (configFirst) {
+            verify(retrieval).retrieveContext(actor, id, "测试问题", List.of(2L, 2L), false);
+        } else {
+            verifyNoInteractions(retrieval);
+        }
         assertThat(jdbc.queryForObject("SELECT message_count FROM conversations WHERE id=?", Integer.class, id)).isEqualTo(2);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM messages WHERE conversation_id=?", Integer.class, id)).isEqualTo(2);
         ApiClient.assertProblem(new ApiClient(mvc).put(jwt.authorize(user), "/conversations/" + id + "/config",

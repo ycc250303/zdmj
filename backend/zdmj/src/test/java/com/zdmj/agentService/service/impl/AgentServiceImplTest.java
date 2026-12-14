@@ -1,0 +1,112 @@
+package com.zdmj.agentService.service.impl;
+
+import com.zdmj.agentService.api.AgentRequest;
+import com.zdmj.agentService.api.AgentService;
+import com.zdmj.common.context.CurrentActor;
+import com.zdmj.knowledgeService.api.KnowledgeRagService;
+import com.zdmj.llmService.api.ModelGateway;
+import com.zdmj.llmService.api.ModelHistoryMessage;
+import com.zdmj.llmService.api.ModelMessageRole;
+import com.zdmj.llmService.api.ModelRequest;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import reactor.core.publisher.Flux;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.same;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+/** 验证 Agent 按授权范围检索资料、选择回答提示词并保留身份与历史快照。 */
+class AgentServiceImplTest {
+
+    private final CurrentActor actor = new CurrentActor(7L);
+    private final KnowledgeRagService knowledge = mock(KnowledgeRagService.class);
+    private final ModelGateway gateway = mock(ModelGateway.class);
+    private final AgentService agent = new AgentServiceImpl(knowledge, gateway);
+
+    @ParameterizedTest
+    @MethodSource("knowledgeScopes")
+    void 有资料时按授权范围检索并保留原问题和历史(List<Long> documentIds, boolean useSystemKnowledge) {
+        List<ModelHistoryMessage> history = List.of(
+                new ModelHistoryMessage(ModelMessageRole.USER, "介绍项目"),
+                new ModelHistoryMessage(ModelMessageRole.ASSISTANT, "项目使用了"));
+        String notice = "序号2的助手回复生成已取消";
+        var inputHistory = new ArrayList<>(history);
+        List<Long> inputIds = documentIds == null ? null : new ArrayList<>(documentIds);
+        AgentRequest request = new AgentRequest(42L, "继续", inputHistory, notice, inputIds, useSystemKnowledge);
+        inputHistory.clear();
+        if (inputIds != null) {
+            inputIds.add(99L);
+        }
+
+        when(knowledge.retrieveContext(actor, 42L, "继续", documentIds, useSystemKnowledge))
+                .thenReturn("项目资料");
+        ModelRequest expected = new ModelRequest("继续", "knowledgebase-rag-system",
+                Map.of("context", "项目资料"), history, notice);
+        when(gateway.stream(actor, expected)).thenReturn(Flux.just("项目", "说明"));
+
+        Flux<String> answer = agent.streamAnswer(actor, request);
+        verifyNoInteractions(knowledge, gateway);
+        assertEquals(List.of("项目", "说明"), answer.collectList().block(Duration.ofSeconds(5)));
+        verify(knowledge).retrieveContext(same(actor), eq(42L), eq("继续"), eq(documentIds), eq(useSystemKnowledge));
+        verify(gateway).stream(same(actor), eq(expected));
+    }
+
+    @Test
+    void 关闭全部知识来源时跳过检索并直接回答() {
+        var request = new AgentRequest(42L, "问题", List.of(), "", List.of(), false);
+        var expected = new ModelRequest("问题", "system", null);
+        when(gateway.stream(actor, expected)).thenReturn(Flux.just("回答"));
+
+        Flux<String> answer = agent.streamAnswer(actor, request);
+        verifyNoInteractions(knowledge, gateway);
+        assertEquals(List.of("回答"), answer.collectList().block(Duration.ofSeconds(5)));
+        verifyNoInteractions(knowledge);
+        verify(gateway).stream(same(actor), eq(expected));
+    }
+
+    @Test
+    void 无可用正文时使用普通提示词并保留历史() {
+        var history = List.of(new ModelHistoryMessage(ModelMessageRole.USER, "上次问题"));
+        var request = new AgentRequest(42L, "继续", history, "上一轮生成失败", List.of(8L), false);
+        when(knowledge.retrieveContext(actor, 42L, "继续", List.of(8L), false)).thenReturn("");
+        var expected = new ModelRequest("继续", "system", null, history, "上一轮生成失败");
+        when(gateway.stream(actor, expected)).thenReturn(Flux.just("回答"));
+
+        assertEquals(List.of("回答"), agent.streamAnswer(actor, request).collectList().block(Duration.ofSeconds(5)));
+        verify(gateway).stream(same(actor), eq(expected));
+    }
+
+    @Test
+    void 检索失败时保留原始异常且不生成回答() {
+        var request = new AgentRequest(42L, "问题", List.of(), "", List.of(8L), false);
+        var failure = new IllegalStateException("检索失败");
+        when(knowledge.retrieveContext(actor, 42L, "问题", List.of(8L), false)).thenThrow(failure);
+
+        assertSame(failure, assertThrows(IllegalStateException.class,
+                () -> agent.streamAnswer(actor, request).collectList().block(Duration.ofSeconds(5))));
+        verifyNoInteractions(gateway);
+    }
+
+    private static Stream<Arguments> knowledgeScopes() {
+        return Stream.of(
+                Arguments.of(null, false),
+                Arguments.of(null, true),
+                Arguments.of(List.of(), true),
+                Arguments.of(List.of(8L, 3L, 8L), false),
+                Arguments.of(List.of(8L, 3L, 8L), true));
+    }
+}

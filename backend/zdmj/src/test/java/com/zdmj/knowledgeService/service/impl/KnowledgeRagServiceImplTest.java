@@ -6,6 +6,8 @@ import ch.qos.logback.classic.spi.ThrowableProxyUtil;
 import ch.qos.logback.core.read.ListAppender;
 
 import tools.jackson.databind.ObjectMapper;
+import com.zdmj.agentService.api.AgentRequest;
+import com.zdmj.agentService.service.impl.AgentServiceImpl;
 import com.zdmj.knowledgeService.service.EmbeddingService;
 import com.zdmj.llmService.api.ModelGateway;
 import com.zdmj.llmService.api.ModelHistoryMessage;
@@ -33,7 +35,6 @@ import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -115,15 +116,6 @@ class KnowledgeRagServiceImplTest {
     }
 
     @Test
-    void streamAnswer_withoutSubscription_shouldNotStartRetrievalOrModel() {
-        var service = new KnowledgeRagServiceImpl(embeddingService, ragConfig,
-                knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway, observationRegistry, aiObservations);
-        service.streamAnswer(actor, 1L, answerRequest("问题", null), null, true);
-        Mockito.verifyNoInteractions(embeddingService,
-                knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway);
-    }
-
-    @Test
     void streamAnswer_cancelDuringRetrieval_shouldNotStartAnswer() throws Exception {
         List<Observation.Context> stopped = recordObservations(aiObservations);
         ragConfig.getRewrite().setEnabled(false);
@@ -144,7 +136,7 @@ class KnowledgeRagServiceImplTest {
         });
         var service = new KnowledgeRagServiceImpl(embeddingService, ragConfig,
                 knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway, observationRegistry, aiObservations);
-        var subscription = service.streamAnswer(actor, 1L, answerRequest("问题", null), null, false)
+        var subscription = new AgentServiceImpl(service, modelGateway).streamAnswer(actor, agentRequest(1L, "问题"))
                 .subscribe(ignored -> { }, ignored -> { });
         try {
             assertTrue(started.await(5, TimeUnit.SECONDS));
@@ -163,7 +155,7 @@ class KnowledgeRagServiceImplTest {
 
     @Test
     @SuppressWarnings("null")
-    void streamAnswer_whenEmbeddingFails_shouldStopBeforeAnswer() {
+    void retrieveContext_whenEmbeddingFails_shouldStopBeforeSearch() {
         actor = new CurrentActor(401L);
         ragConfig.getRewrite().setEnabled(false);
         when(embeddingService.embed(any())).thenThrow(new RuntimeException("embed fail"));
@@ -171,7 +163,7 @@ class KnowledgeRagServiceImplTest {
                 embeddingService, ragConfig, knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway, observationRegistry, aiObservations);
 
         BusinessException ex = assertThrows(BusinessException.class,
-                () -> service.streamAnswer(actor, 13L, answerRequest("hello", null), null, false).collectList().block(Duration.ofSeconds(5)));
+                () -> service.retrieveContext(actor, 13L, "hello", null, false));
 
         assertEquals(ErrorCode.KNOWLEDGE_RETRIEVAL_FAILED.getCode(), ex.getCode());
         assertInstanceOf(RuntimeException.class, ex.getCause());
@@ -182,26 +174,22 @@ class KnowledgeRagServiceImplTest {
 
     @Test
     @SuppressWarnings("null")
-    void streamAnswer_whenRetrievalMisses_shouldUseSystemPrompt() {
+    void retrieveContext_whenRetrievalMisses_shouldReturnEmptyText() {
         actor = new CurrentActor(401L);
         ragConfig.getRewrite().setEnabled(false);
         mockVectors(0.1f, 0.2f);
         when(knowledgeVectorMapper.searchBySimilarity(401L, KnowledgeScopeEnum.USER.getCode(), "[0.1,0.2]", ragConfig.getSearch().getTopkMedium()))
                 .thenReturn(List.of());
-        when(modelGateway.stream(same(actor), eq(answerRequest("hello", "system"))))
-                .thenReturn(Flux.just("普通问答回复"));
         KnowledgeRagServiceImpl service = new KnowledgeRagServiceImpl(
                 embeddingService, ragConfig, knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway, observationRegistry, aiObservations);
 
-        List<String> chunks = service.streamAnswer(actor, 13L, answerRequest("hello", null), null, false).collectList().block();
-
-        assertEquals(List.of("普通问答回复"), chunks);
+        assertEquals("", service.retrieveContext(actor, 13L, "hello", null, false));
         verify(knowledgeVectorMapper).searchBySimilarity(401L, KnowledgeScopeEnum.USER.getCode(), "[0.1,0.2]", ragConfig.getSearch().getTopkMedium());
     }
 
     @Test
     @SuppressWarnings("null")
-    void streamAnswerRagHit_shouldUseRagSystemPromptWithContext() {
+    void retrieveContext_whenPersonalKnowledgeMatches_shouldReturnText() {
         actor = new CurrentActor(402L);
         ragConfig.getRewrite().setEnabled(false);
 
@@ -211,23 +199,17 @@ class KnowledgeRagServiceImplTest {
 
         when(knowledgeVectorMapper.searchBySimilarity(402L, KnowledgeScopeEnum.USER.getCode(), "[0.1,0.2]", ragConfig.getSearch().getTopkMedium()))
                 .thenReturn(List.of(hit));
-        when(modelGateway.stream(same(actor), argThat((ModelRequest req) -> "hello question".equals(req.message()) && "knowledgebase-rag-system".equals(req.promptName())
-                && req.history().equals(answerRequest("unused", null).history()) && "上一轮生成失败".equals(req.historyNotice()))))
-                .thenReturn(Flux.just("rag-answer"));
-
         KnowledgeRagServiceImpl service = new KnowledgeRagServiceImpl(
                 embeddingService, ragConfig, knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway, observationRegistry, aiObservations);
 
-        List<String> chunks = service.streamAnswer(actor, 14L, answerRequest("hello question", null), null, false).collectList().block();
-
-        assertEquals(List.of("rag-answer"), chunks);
+        assertEquals("关键知识片段", service.retrieveContext(actor, 14L, "hello question", null, false));
         verify(knowledgeVectorMapper).searchBySimilarity(402L, KnowledgeScopeEnum.USER.getCode(), "[0.1,0.2]", ragConfig.getSearch().getTopkMedium());
         verify(embeddingService).embed(eq(List.of("hello question")));
     }
 
     @Test
     @SuppressWarnings("null")
-    void streamAnswerRewriteEnabled_shouldCallRewritePromptThenRag() {
+    void 查询改写用于检索且Agent使用原问题和检索正文生成回答() {
         actor = new CurrentActor(403L);
         ragConfig.getRewrite().setEnabled(true);
         when(modelGateway.generate(same(actor), argThat((ModelRequest req) -> "raw question".equals(req.message()) && "knowledgebase-query-rewrite".equals(req.promptName()))))
@@ -240,37 +222,26 @@ class KnowledgeRagServiceImplTest {
 
         when(knowledgeVectorMapper.searchBySimilarity(eq(403L), eq(KnowledgeScopeEnum.USER.getCode()), eq("[0.3,0.4]"), anyInt()))
                 .thenReturn(List.of(hit));
-        when(modelGateway.stream(same(actor), argThat((ModelRequest req) -> "raw question".equals(req.message()) && "knowledgebase-rag-system".equals(req.promptName())
-                && req.history().equals(answerRequest("unused", null).history()) && "上一轮生成失败".equals(req.historyNotice()))))
-                .thenReturn(Flux.just("rewritten-rag-answer"));
+        AgentRequest request = agentRequest(15L, "raw question");
+        ModelRequest answer = new ModelRequest(request.message(), "knowledgebase-rag-system",
+                Map.of("context", "命中内容"), request.history(), request.historyNotice());
+        when(modelGateway.stream(same(actor), eq(answer))).thenReturn(Flux.just("rewritten-rag-answer"));
 
-        KnowledgeRagServiceImpl service = new KnowledgeRagServiceImpl(
-                embeddingService, ragConfig, knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway, observationRegistry, aiObservations);
-
-        List<String> chunks = service.streamAnswer(actor, 15L, answerRequest("raw question", null), null, false).collectList().block();
+        var knowledge = new KnowledgeRagServiceImpl(embeddingService, ragConfig,
+                knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway, observationRegistry, aiObservations);
+        var agent = new AgentServiceImpl(knowledge, modelGateway);
+        List<String> chunks = agent.streamAnswer(actor, request).collectList().block(Duration.ofSeconds(5));
 
         assertEquals(List.of("rewritten-rag-answer"), chunks);
+        verify(modelGateway).stream(same(actor), eq(answer));
         verify(embeddingService).embed(eq(List.of("raw question", "rewritten question")));
         verify(knowledgeVectorMapper).searchBySimilarity(eq(403L), eq(KnowledgeScopeEnum.USER.getCode()), eq("[0.3,0.4]"), anyInt());
         verify(knowledgeVectorMapper).searchBySimilarity(eq(403L), eq(KnowledgeScopeEnum.USER.getCode()), eq("[0.6,0.7]"), anyInt());
     }
 
     @Test
-    void streamAnswerEmptyDocumentSelection_shouldUseSystemPrompt() {
-        KnowledgeRagServiceImpl service = new KnowledgeRagServiceImpl(
-                embeddingService, ragConfig, knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway, observationRegistry, aiObservations);
-        when(modelGateway.stream(same(actor), eq(answerRequest("hello", "system"))))
-                .thenReturn(Flux.just("no-rag"));
-
-        List<String> chunks = service.streamAnswer(actor, 16L, answerRequest("hello", null), List.of(), false).collectList().block();
-
-        assertEquals(List.of("no-rag"), chunks);
-        verify(knowledgeVectorMapper, never()).searchBySimilarity(any(), any(), any(), anyInt());
-    }
-
-    @Test
     @SuppressWarnings("null")
-    void streamAnswerSystemKnowledgeOnly_shouldSearchSystemKbWhenUserDocsDisabled() {
+    void retrieveContext_systemOnly_shouldSkipPersonalDocuments() {
         actor = new CurrentActor(404L);
         ragConfig.getRewrite().setEnabled(false);
         mockVectors(0.5f, 0.6f);
@@ -280,16 +251,10 @@ class KnowledgeRagServiceImplTest {
         when(knowledgeVectorMapper.searchBySimilarity(
                 null, KnowledgeScopeEnum.SYSTEM.getCode(), "[0.5,0.6]", ragConfig.getSearch().getTopkMedium()))
                 .thenReturn(List.of(hit));
-        when(modelGateway.stream(same(actor), argThat((ModelRequest req) -> "system only".equals(req.message()) && "knowledgebase-rag-system".equals(req.promptName())
-                && req.history().equals(answerRequest("unused", null).history()) && "上一轮生成失败".equals(req.historyNotice()))))
-                .thenReturn(Flux.just("system-rag"));
-
         KnowledgeRagServiceImpl service = new KnowledgeRagServiceImpl(
                 embeddingService, ragConfig, knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway, observationRegistry, aiObservations);
 
-        List<String> chunks = service.streamAnswer(actor, 17L, answerRequest("system only", null), List.of(), true).collectList().block();
-
-        assertEquals(List.of("system-rag"), chunks);
+        assertEquals("系统库片段", service.retrieveContext(actor, 17L, "system only", List.of(), true));
         verify(knowledgeVectorMapper).searchBySimilarity(
                 null, KnowledgeScopeEnum.SYSTEM.getCode(), "[0.5,0.6]", ragConfig.getSearch().getTopkMedium());
         verify(knowledgeVectorMapper, never()).searchBySimilarity(eq(404L), any(), any(), anyInt());
@@ -497,7 +462,7 @@ class KnowledgeRagServiceImplTest {
     }
 
     @Test
-    void 上下文恰好容纳时保留全文且空内容不选用资料提示词() {
+    void 上下文恰好容纳时保留全文且空内容返回空字符串() {
         assertEquals("甲", captureContext(1, List.of(hit(1L, 0, "甲"))));
         assertEquals("甲\n\n---\n\n乙", captureContext(9, List.of(hit(2L, 0, "乙"), hit(1L, 0, "甲"))));
         assertEquals("甲乙…", captureContext(3, List.of(hit(1L, 0, "甲乙丙丁"))));
@@ -523,10 +488,9 @@ class KnowledgeRagServiceImplTest {
             when(knowledgeVectorMapper.searchBySimilarity(any(), any(), any(), anyInt()))
                     .thenReturn(List.of(new KnowledgeRetrivalDTO(1L, 1L, 0, "敏感文档标识", 0.9,
                             Map.of("pendingKey", "敏感文件标识"), null)));
-            when(modelGateway.stream(any(), any())).thenReturn(Flux.just("回复"));
             var service = new KnowledgeRagServiceImpl(embeddingService, ragConfig,
                     knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway, observationRegistry, aiObservations);
-            service.streamAnswer(actor, 1L, answerRequest(secret, null), null, false).collectList().block();
+            service.retrieveContext(actor, 1L, secret, null, false);
             for (boolean rewriteFailure : List.of(true, false)) {
                 ragConfig.getRewrite().setEnabled(rewriteFailure);
                 RuntimeException cause = new RuntimeException(secret);
@@ -731,7 +695,8 @@ class KnowledgeRagServiceImplTest {
         var service = new KnowledgeRagServiceImpl(embeddingService, ragConfig,
                 knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway, observationRegistry, aiObservations);
 
-        assertEquals(List.of("回复"), service.streamAnswer(actor, 12L, answerRequest("问题", null), null, false)
+        assertEquals(List.of("回复"), new AgentServiceImpl(service, modelGateway)
+                .streamAnswer(actor, agentRequest(12L, "问题"))
                 .collectList().block(Duration.ofSeconds(5)));
         assertEquals("retrieve-knowledge", stopped.getFirst().getName());
         assertThat(stopped.getFirst().getHighCardinalityKeyValue("langfuse.observation.input")).isNull();
@@ -800,28 +765,19 @@ class KnowledgeRagServiceImplTest {
         ragConfig.getSearch().setContextBudget(budget);
         mockVectors(0.1f);
         when(knowledgeVectorMapper.searchBySimilarity(any(), any(), any(), anyInt())).thenReturn(hits);
-        var captured = new AtomicReference<ModelRequest>();
-        when(modelGateway.stream(any(), any())).thenAnswer(invocation -> {
-            captured.set(invocation.getArgument(1));
-            return Flux.just("回复");
-        });
-        new KnowledgeRagServiceImpl(embeddingService, ragConfig,
+        return new KnowledgeRagServiceImpl(embeddingService, ragConfig,
                 knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway, observationRegistry, aiObservations)
-                .streamAnswer(actor, 1L, answerRequest("问题", null), null, false).collectList().block();
-        ModelRequest request = captured.get();
-        String context = request.promptVars() == null ? "" : (String) request.promptVars().get("context");
-        assertEquals(context.isEmpty() ? "system" : "knowledgebase-rag-system", request.promptName());
-        return context;
+                .retrieveContext(actor, 1L, "问题", null, false);
     }
 
     private static KnowledgeRetrivalDTO hit(long documentId, int chunk, String text) {
         return new KnowledgeRetrivalDTO(documentId * 10 + chunk, documentId, chunk, text, 0.9, null, null);
     }
 
-    private static ModelRequest answerRequest(String message, String prompt) {
-        return new ModelRequest(message, prompt, null,
+    private static AgentRequest agentRequest(Long conversationId, String message) {
+        return new AgentRequest(conversationId, message,
                 List.of(new ModelHistoryMessage(ModelMessageRole.USER, "之前的任务"),
                         new ModelHistoryMessage(ModelMessageRole.ASSISTANT, "部分回复")),
-                "上一轮生成失败");
+                "上一轮生成失败", null, false);
     }
 }

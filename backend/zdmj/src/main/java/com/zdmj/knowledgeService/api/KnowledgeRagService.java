@@ -1,19 +1,16 @@
 package com.zdmj.knowledgeService.api;
 
 import com.zdmj.common.context.CurrentActor;
-import com.zdmj.llmService.api.ModelRequest;
-
 import java.util.List;
-import reactor.core.publisher.Flux;
 
 /**
- * 知识模块公开检索、问答及报告引用入口，统一资源范围和可返回字段。
+ * 知识模块公开排序检索、对话资料整理及报告引用入口，统一资源范围和可返回字段。
  */
 public interface KnowledgeRagService {
 
     /**
      * 检索并排序本人及系统知识，统一提供查询改写、范围过滤和数量限制。
-     * 知识问答复用本方法；两类来源均关闭时返回无命中的检索结果。
+     * 对话资料整理与本方法共用排序逻辑，两类来源均关闭时返回无命中的检索结果。
      *
      * @param actor 已认证操作者，包含用户编号
      * @param userMessage 用户查询文本
@@ -41,15 +38,15 @@ public interface KnowledgeRagService {
     List<KnowledgeReference> resolveReportReferences(CurrentActor actor, List<KnowledgeReference> snapshots);
 
     /**
-     * 订阅后检索知识并生成回复，三个检索分支使用同一份历史；取消检索后不再启动回答模型。
+     * 按授权范围检索知识，按原文顺序拼接片段并限制上下文长度。
      *
-     * @param actor              已认证操作者
-     * @param conversationId     用于记录调用的会话编号，不用于自动记忆
-     * @param request            当前问题、历史快照与提示词变量
-     * @param ragDocumentIds     私有文档范围，空列表关闭私有检索，null 表示全部
+     * @param actor 已认证操作者
+     * @param conversationId 用于关联检索日志的会话编号
+     * @param userMessage 当前用户问题
+     * @param ragDocumentIds 个人文档范围，null 表示全部，空列表表示关闭
      * @param useSystemKnowledge 是否检索系统知识库
-     * @return 模型增量文本，检索及生成错误立即传播
+     * @return 可供回答使用的资料正文，无可用正文时返回空字符串
      */
-    Flux<String> streamAnswer(CurrentActor actor, Long conversationId, ModelRequest request,
+    String retrieveContext(CurrentActor actor, Long conversationId, String userMessage,
             List<Long> ragDocumentIds, boolean useSystemKnowledge);
 }

@@ -47,13 +47,14 @@ class ModuleArchitectureTest {
             "matchService",
             "knowledgeService",
             "conversationService",
+            "agentService",
             "careerReportService",
-            "aiService"
+            "llmService"
     };
 
     @ArchTest
     static final ArchRule conversation_stream_has_no_manual_subscription = noClasses()
-            .that().resideInAPackage("com.zdmj.conversationService..")
+            .that().resideInAnyPackage("com.zdmj.conversationService..", "com.zdmj.agentService..")
             .should().callMethodWhere(DescribedPredicate.describe("手工订阅 Reactor 流",
                     call -> call.getTargetOwner().getPackageName().startsWith("reactor.")
                             && (call.getName().equals("subscribe") || call.getName().equals("subscribeWith"))));
@@ -83,21 +84,21 @@ class ModuleArchitectureTest {
             .should().resideOutsideOfPackages("com.zdmj.common.storage..", "com.zdmj.common.util..");
 
     @ArchTest
-    static final ArchRule user_auth_does_not_depend_on_ai = noClasses()
+    static final ArchRule user_auth_does_not_depend_on_llm = noClasses()
             .that().resideInAPackage("com.zdmj.userAuthService..")
-            .should().dependOnClassesThat().resideInAPackage("com.zdmj.aiService..");
+            .should().dependOnClassesThat().resideInAPackage("com.zdmj.llmService..");
 
     @ArchTest
-    static final ArchRule ai_does_not_depend_on_user_auth = noClasses()
-            .that().resideInAPackage("com.zdmj.aiService..")
+    static final ArchRule llm_does_not_depend_on_user_auth = noClasses()
+            .that().resideInAPackage("com.zdmj.llmService..")
             .should().dependOnClassesThat().resideInAPackage("com.zdmj.userAuthService..");
 
     @ArchTest
-    static final ArchRule ai_mappers_stay_inside_module = mapperAccessRule("aiService");
+    static final ArchRule llm_mappers_stay_inside_module = mapperAccessRule("llmService");
 
     @ArchTest
-    static final ArchRule ai_does_not_depend_on_job_types = noClasses()
-            .that().resideInAPackage("com.zdmj.aiService..")
+    static final ArchRule llm_does_not_depend_on_job_types = noClasses()
+            .that().resideInAPackage("com.zdmj.llmService..")
             .should().dependOnClassesThat().resideInAPackage("com.zdmj.jobService..");
 
     @ArchTest
@@ -146,10 +147,28 @@ class ModuleArchitectureTest {
     static final ArchRule conversation_does_not_access_foreign_internals = foreignInternalsRule("conversationService");
 
     @ArchTest
+    static final ArchRule agent_does_not_access_foreign_internals = foreignInternalsRule("agentService");
+
+    @ArchTest
+    static final ArchRule knowledge_uses_gateway_only_for_query_rewriting = noClasses()
+            .that().resideInAPackage("com.zdmj.knowledgeService..")
+            .should().callMethodWhere(DescribedPredicate.describe("在查询改写之外调用对话模型",
+                    call -> call.getTargetOwner().getName().equals("com.zdmj.llmService.api.ModelGateway")
+                            && !(call.getOrigin().getName().equals("rewriteQuery")
+                                    && call.getName().equals("generate"))));
+
+    @ArchTest
+    static final ArchRule messages_use_agent_for_answers = noClasses()
+            .that().haveFullyQualifiedName("com.zdmj.conversationService.service.impl.MessageServiceImpl")
+            .should().dependOnClassesThat().haveFullyQualifiedName("com.zdmj.knowledgeService.api.KnowledgeRagService")
+            .orShould().dependOnClassesThat().haveFullyQualifiedName("com.zdmj.llmService.api.ModelGateway")
+            .as("消息服务通过 Agent 发起对话");
+
+    @ArchTest
     static final ArchRule career_report_does_not_access_foreign_internals = foreignInternalsRule("careerReportService");
 
     @ArchTest
-    static final ArchRule ai_does_not_access_foreign_internals = foreignInternalsRule("aiService");
+    static final ArchRule llm_does_not_access_foreign_internals = foreignInternalsRule("llmService");
 
     @ArchTest
     static final ArchRule user_auth_mappers_stay_inside_module = mapperAccessRule("userAuthService");

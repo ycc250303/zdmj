@@ -1,6 +1,7 @@
 package com.zdmj.conversationService.dto;
 
 import com.zdmj.common.context.CurrentActor;
+import com.zdmj.conversationService.entity.Message;
 import java.util.concurrent.CompletableFuture;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
@@ -30,6 +31,6 @@ public final class ConversationGeneration {
     @Setter private volatile boolean cancelled;
     /** 结束保存的原始异常，存在时保留活动登记及已接收内容。 */
     @Setter private volatile RuntimeException persistenceFailure;
-    /** 准备事务已提交的问答与配置；尚未完成准备时为空。 */
-    @Setter private PreparedConversationMessages prepared;
+    /** 已提交的助手占位消息，准备事务提交前为空，结束时据此保存回复。 */
+    @Setter private Message assistantMessage;
 }

@@ -407,9 +407,9 @@ class ConversationServiceImplTest {
         ConversationRequest request = new ConversationRequest(config);
         IllegalArgumentException fieldError = assertThrows(IllegalArgumentException.class, () -> {
             if (key.equals("ragDocumentIds")) {
-                request.ragDocumentIds();
+                ConversationServiceImpl.parseRagDocumentIds(request.config());
             } else {
-                request.useSystemKnowledge();
+                ConversationServiceImpl.parseUseSystemKnowledge(request.config());
             }
         });
         assertEquals(detail, fieldError.getMessage());
@@ -460,7 +460,7 @@ class ConversationServiceImplTest {
         List<Object> raw = List.of((byte) 1, (short) 2, 3, 4L, BigInteger.valueOf(Long.MAX_VALUE), 3);
         List<Long> expected = List.of(1L, 2L, 3L, 4L, Long.MAX_VALUE, 3L);
         ConversationRequest request = new ConversationRequest(Map.of("ragDocumentIds", raw));
-        assertEquals(expected, request.ragDocumentIds());
+        assertEquals(expected, ConversationServiceImpl.parseRagDocumentIds(request.config()));
         doAnswer(invocation -> {
             Conversation saved = invocation.getArgument(0);
             saved.setId(1L);
@@ -474,15 +474,14 @@ class ConversationServiceImplTest {
         Map<String, Object> config = new HashMap<>();
         config.put("ragDocumentIds", null);
         config.put("useSystemKnowledge", null);
-        ConversationRequest request = new ConversationRequest(config);
-        assertNull(request.ragDocumentIds());
-        assertFalse(request.useSystemKnowledge());
-        assertNull(new ConversationRequest(null).ragDocumentIds());
-        assertFalse(new ConversationRequest(null).useSystemKnowledge());
-        assertNull(new ConversationRequest(Map.of()).ragDocumentIds());
-        assertFalse(new ConversationRequest(Map.of()).useSystemKnowledge());
+        assertNull(ConversationServiceImpl.parseRagDocumentIds(config));
+        assertFalse(ConversationServiceImpl.parseUseSystemKnowledge(config));
+        assertNull(ConversationServiceImpl.parseRagDocumentIds(null));
+        assertFalse(ConversationServiceImpl.parseUseSystemKnowledge(null));
+        assertNull(ConversationServiceImpl.parseRagDocumentIds(Map.of()));
+        assertFalse(ConversationServiceImpl.parseUseSystemKnowledge(Map.of()));
         config.put("ragDocumentIds", List.of());
-        assertEquals(List.of(), new ConversationRequest(config).ragDocumentIds());
+        assertEquals(List.of(), ConversationServiceImpl.parseRagDocumentIds(config));
     }
 
     private static Conversation refreshedTitle() {

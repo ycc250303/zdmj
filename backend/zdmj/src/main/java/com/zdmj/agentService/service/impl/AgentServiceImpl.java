@@ -1,0 +1,69 @@
+package com.zdmj.agentService.service.impl;
+
+import com.zdmj.agentService.api.AgentRequest;
+import com.zdmj.agentService.api.AgentService;
+import com.zdmj.common.context.CurrentActor;
+import com.zdmj.knowledgeService.api.KnowledgeRagService;
+import com.zdmj.llmService.api.ModelGateway;
+import com.zdmj.llmService.api.ModelRequest;
+import java.util.Map;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+
+/**
+ * 组织一轮 Agent 对话的模型输入，按会话授权范围执行普通问答或知识增强问答。
+ */
+@Service
+@RequiredArgsConstructor
+public class AgentServiceImpl implements AgentService {
+
+    private static final String SYSTEM_PROMPT = "system";
+    private static final String RAG_PROMPT = "knowledgebase-rag-system";
+
+    private final KnowledgeRagService knowledgeRagService;
+    private final ModelGateway modelGateway;
+
+    /**
+     * 订阅后准备本轮输入并流式生成回答，检索失败或取消时不启动回答模型。
+     *
+     * @param actor   服务端已认证的操作者
+     * @param request 本轮问题、会话历史和检索范围
+     * @return 按模型输出顺序返回的可取消文本增量流
+     */
+    @Override
+    public Flux<String> streamAnswer(CurrentActor actor, AgentRequest request) {
+        return Mono.fromCallable(() -> prepareAnswerRequest(actor, request))
+                .subscribeOn(Schedulers.boundedElastic())
+                .flatMapMany(input -> modelGateway.stream(actor, input));
+    }
+
+    /**
+     * 根据会话授权范围获取资料，选择回答提示词，保留用户原问题和历史完成情况。
+     *
+     * @param actor   已认证操作者
+     * @param request 本轮对话输入
+     * @return 包含提示词及本轮上下文的模型请求
+     */
+    private ModelRequest prepareAnswerRequest(CurrentActor actor, AgentRequest request) {
+        // 1.个人文档和系统知识库均关闭时跳过检索
+        boolean retrieve = request.ragDocumentIds() == null || !request.ragDocumentIds().isEmpty()
+                || request.useSystemKnowledge();
+        String context = retrieve ? knowledgeRagService.retrieveContext(
+                actor,
+                request.conversationId(),
+                request.message(),
+                request.ragDocumentIds(),
+                request.useSystemKnowledge())
+                : "";
+
+        // 2.仅在有可用资料时使用知识增强提示词
+        return new ModelRequest(
+                request.message(),
+                context.isEmpty() ? SYSTEM_PROMPT : RAG_PROMPT,
+                context.isEmpty() ? null : Map.of("context", context),
+                request.history(), request.historyNotice());
+    }
+}

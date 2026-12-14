@@ -23,7 +23,6 @@ import io.micrometer.observation.Observation;
 import io.micrometer.observation.ObservationRegistry;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -35,20 +34,15 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
-import reactor.core.publisher.Flux;
-import reactor.core.publisher.Mono;
-import reactor.core.scheduler.Schedulers;
 
 /**
- * 组织知识检索、问答上下文和报告来源，统一检索范围、排序规则及检索过程观测。
+ * 负责查询改写、知识检索、资料拼接和报告来源校验，统一检索范围、排序规则及检索过程观测。
  */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class KnowledgeRagServiceImpl implements KnowledgeRagService {
 
-    private static final String SYSTEM_PROMPT = "system";
-    private static final String RAG_PROMPT = "knowledgebase-rag-system";
     private static final String QUERY_REWRITE_PROMPT = "knowledgebase-query-rewrite";
 
     private static final int REPORT_TOP_K = 8;
@@ -67,55 +61,25 @@ public class KnowledgeRagServiceImpl implements KnowledgeRagService {
     private final AiObservations aiObservations;
 
     /**
-     * 检索知识并生成回复，三个检索分支使用同一份历史。
-     *
-     * @param actor              已认证操作者
-     * @param conversationId     会话编号
-     * @param request            模型请求
-     * @param ragDocumentIds     私有文档范围，空列表关闭私有检索，null 表示全部
-     * @param useSystemKnowledge 是否检索系统知识库
-     * @return 模型增量文本，检索及生成错误立即传播
-     */
-    @Override
-    public Flux<String> streamAnswer(CurrentActor actor, Long conversationId, ModelRequest request,
-            List<Long> ragDocumentIds, boolean useSystemKnowledge) {
-        return Mono.fromCallable(() -> prepareAnswerRequest(actor, conversationId, request,
-                ragDocumentIds, useSystemKnowledge))
-                .subscribeOn(Schedulers.boundedElastic())
-                .flatMapMany(prepared -> modelGateway.stream(actor, prepared));
-    }
-
-    /**
-     * 为本轮回答准备受预算限制的知识上下文，保留当前问题及历史消息。
+     * 按授权范围检索知识，按原文顺序拼接片段并限制上下文长度。
      *
      * @param actor 已认证操作者
      * @param conversationId 用于关联检索日志的会话编号
-     * @param request 当前问题、历史及提示词变量
-     * @param ragDocumentIds 私有文档范围，null 表示全部，空集合表示关闭私有检索
+     * @param userMessage 当前用户问题
+     * @param ragDocumentIds 个人文档范围，null 表示全部，空列表表示关闭
      * @param useSystemKnowledge 是否检索系统知识库
-     * @return 已选择提示词并装配检索资料的模型请求
+     * @return 可供回答使用的资料正文，无可用正文时返回空字符串
      */
-    private ModelRequest prepareAnswerRequest(CurrentActor actor, Long conversationId, ModelRequest request,
+    @Override
+    public String retrieveContext(CurrentActor actor, Long conversationId, String userMessage,
             List<Long> ragDocumentIds, boolean useSystemKnowledge) {
-        String prompt = SYSTEM_PROMPT;
-        Map<String, Object> variables = request.promptVars() == null
-                ? null
-                : new HashMap<>(request.promptVars());
-        // null 表示不限用户文档，系统知识库由独立开关控制
-        if (ragDocumentIds == null || !ragDocumentIds.isEmpty() || useSystemKnowledge) {
-            KnowledgeRetrievalResponse ranked = retrieveRanked(actor, request.message(), ragDocumentIds,
-                    useSystemKnowledge, conversationId);
-            String context = buildContext(ranked.hits(), ragConfig.getSearch().getContextBudget());
-            if (!context.isEmpty()) {
-                variables = variables == null ? new HashMap<>() : variables;
-                variables.put("context", context);
-                prompt = RAG_PROMPT;
-            }
-            log.info("RAG 上下文完成 conversationId={} userId={} contextChars={} contextBudget={}",
-                    conversationId, actor.userId(), context.length(), ragConfig.getSearch().getContextBudget());
-        }
-        return new ModelRequest(request.message(), prompt, variables,
-                request.history(), request.historyNotice());
+        KnowledgeRetrievalResponse ranked = retrieveRanked(actor, userMessage, ragDocumentIds,
+                useSystemKnowledge, conversationId);
+        int budget = ragConfig.getSearch().getContextBudget();
+        String context = buildContext(ranked.hits(), budget);
+        log.info("RAG 上下文完成 conversationId={} userId={} contextChars={} contextBudget={}",
+                conversationId, actor.userId(), context.length(), budget);
+        return context;
     }
 
     /**
