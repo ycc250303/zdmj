@@ -113,13 +113,11 @@ if action == "backup":
         archive.add(root, arcname="knowledge")
     print("备份完成:", backup)
     sys.exit(0)
-rows = json.loads(sql("SELECT coalesce(json_agg(d), '[]') FROM (SELECT id,user_id,type,content,metadata,content_hash,file_status FROM knowledge_documents WHERE scope=1 ORDER BY id) d;"))
+rows = json.loads(sql("SELECT coalesce(json_agg(d), '[]') FROM (SELECT id,user_id,content,metadata,content_hash,file_status FROM knowledge_documents WHERE scope=1 ORDER BY id) d;"))
 references = set()
 for row in rows:
     key = row["content"]
     meta = row["metadata"] or {}
-    if row["type"] != 1:
-        continue
     if not re.fullmatch(r"user-" + str(row["user_id"]) + r"/[a-f0-9]{32}\.(pdf|md)", key):
         raise SystemExit("错误: 原文件标识无效，文档编号=" + str(row["id"]))
     for field in ("pendingKey", "retiredFile"):

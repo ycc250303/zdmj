@@ -447,10 +447,8 @@ CREATE TABLE IF NOT EXISTS knowledge_documents (
     -- 使用范围：1用户私有、2系统通用、3学习路径
     user_id BIGINT,
     -- 私有文档引用 users.id，系统资料为空
-    type SMALLINT NOT NULL,
-    -- 来源类型（枚举：1=上传PDF或Markdown文件/2=GitHub仓库/3=DeepWiki）
     content TEXT NOT NULL,
-    -- 文件类型保存用户目录相对标识，链接类型保存来源地址
+    -- 私有文档保存用户目录相对标识，系统资料保存稳定来源路径
     file_status SMALLINT NOT NULL DEFAULT 1 CONSTRAINT ck_knowledge_documents_file_status CHECK (file_status BETWEEN 0 AND 3),
     -- 原文件状态（0=写入中/1=可用/2=失败/3=删除中）
     title VARCHAR(500),
@@ -492,12 +490,7 @@ CREATE TABLE IF NOT EXISTS knowledge_vectors (
     content TEXT,
     -- 文档块内容
     metadata JSONB,
-    -- 元数据（文件名、标签、项目名等）
-    -- metadata 示例
-    -- {
-    --   "knowledgeDocumentId": "知识文档ID",
-    --   "source": "文档来源（文件名、URL等）"
-    -- }
+    -- 片段独有属性，可空，文档编号和来源通过关联文档获取
     chunk_index INTEGER NOT NULL CONSTRAINT ck_knowledge_vectors_chunk_index CHECK (chunk_index >= 0),
     -- 文档块索引
     chunk_hash VARCHAR(64),

@@ -21,6 +21,8 @@ import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -51,6 +53,7 @@ import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+/** 验证岗位读写、缓存一致性及分页筛选的业务规则。 */
 @ExtendWith(MockitoExtension.class)
 class JobServiceImplTest {
     @Mock
@@ -166,10 +169,17 @@ class JobServiceImplTest {
         verify(jobMapper, never()).selectDetailById(any());
     }
 
-    @Test
-    void create_save_whenCompanyExists_shouldReuseCompanyAndInitLists() {
+    /**
+     * 验证复用已有公司创建岗位时，链接缺省和显式提供的场景均保留业务字段。
+     *
+     * @param link 请求链接，null 表示未提供
+     * @param expectedLink 响应链接，未提供时应为空字符串
+     */
+    @ParameterizedTest
+    @CsvSource(value = {"NULL,''", "https://example.com/jobs/1,https://example.com/jobs/1"}, nullValues = "NULL")
+    void 创建岗位_复用公司并初始化集合_按请求保存链接(String link, String expectedLink) {
         JobRequest dto = new JobRequest(null, "Java", "ZDMJ", null, null, null, null, "desc", null, null, null,
-                null, null, null);
+                null, link, null);
 
         Company company = new Company();
         company.setId(88L);
@@ -186,28 +196,7 @@ class JobServiceImplTest {
         assertEquals(88L, created.companyId());
         assertEquals("desc", created.description());
         assertNotNull(created.keywords());
-        assertEquals("", created.link());
-        verify(jobMapper).insert(any(Job.class));
-    }
-
-    @Test
-    void create_save_whenLinkProvided_shouldPersistLink() {
-        JobRequest dto = new JobRequest(null, "Java", "ZDMJ", null, null, null, null, "desc", null, null, null,
-                null, "https://example.com/jobs/1", null);
-
-        Company company = new Company();
-        company.setId(88L);
-        company.setName("ZDMJ");
-        doReturn(company).when(companyMapper).selectOne(any());
-        doAnswer(call -> {
-            Job job = call.getArgument(0);
-            job.setId(1L);
-            return 1;
-        }).when(jobMapper).insert(any(Job.class));
-
-        JobResponse created = jobService.create(dto);
-
-        assertEquals("https://example.com/jobs/1", created.link());
+        assertEquals(expectedLink, created.link());
         verify(jobMapper).insert(any(Job.class));
     }
 

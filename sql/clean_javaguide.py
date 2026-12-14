@@ -322,8 +322,6 @@ def refresh(root: Path, config_path: Path) -> dict:
                         "--bare", "--depth=1", "--single-branch", "--branch", "main",
                         source_url, str(repo)], check=True)
         report = build(repo, output, config_path)
-        subprocess.run(["sha256sum", "--check", "--strict", "--quiet", "SHA256SUMS"],
-                       cwd=output, check=True)
         state = {"run_id": run_id, "started_at": started_at.isoformat(),
                  "completed_at": datetime.now(timezone.utc).isoformat(), "status": "success",
                  **{key: report[key] for key in ("source_commit", "rules_hash", "cleaner_hash",

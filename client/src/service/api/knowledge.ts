@@ -1,37 +1,15 @@
 import { request } from '../request';
 import type * as KnowledgeApi from './knowledge.types';
 
-/**
- * =====================================================================
- * TypeScript 类型定义区域 (DTOs)
- * 规范：与后端 API 严格对齐，保障数据结构在前端的强类型约束
- * =====================================================================
- */
-
 export type { KnowledgeApi };
 
-/**
- * =====================================================================
- * API 请求封装区域
- * 规范：统一使用 request() 进行调用，返回 Promise 响应
- * API路径：/api/zdmj 前缀由后端统一处理
- * =====================================================================
- */
-
-// ========== 知识文档管理 ==========
-
 /** 分页查询知识文档列表 */
-export function fetchGetKnowledgeDocumentList(params?: KnowledgeApi.KnowledgeQueryParams) {
-  return request<KnowledgeApi.PageResult<KnowledgeApi.KnowledgeDocumentDTO>>({
+export function fetchGetKnowledgeDocumentList(params?: Api.Common.PageQueryParams) {
+  return request<Api.Common.PageDTO<KnowledgeApi.KnowledgeDocumentDTO>>({
     url: '/knowledge-document',
     method: 'get',
     params
   });
-}
-
-/** 根据ID查询知识文档详情 */
-export function fetchGetKnowledgeDocumentDetail(id: number) {
-  return request<KnowledgeApi.KnowledgeDocumentDTO>({ url: `/knowledge-document/${id}`, method: 'get' });
 }
 
 /** 创建知识文档 */
@@ -40,7 +18,7 @@ export function fetchCreateKnowledgeDocument(data: KnowledgeApi.KnowledgeDocumen
     url: '/knowledge-document',
     method: 'post',
     data: documentBody(data, file),
-    timeout: 300000
+    timeout: 60000
   });
 }
 
@@ -50,7 +28,7 @@ export function fetchUpdateKnowledgeDocument(data: KnowledgeApi.KnowledgeDocumen
     url: '/knowledge-document',
     method: 'put',
     data: documentBody(data, file),
-    timeout: 300000
+    timeout: 60000
   });
 }
 
@@ -61,11 +39,10 @@ export function fetchDeleteKnowledgeDocument(id: number) {
 
 /** 构建文档表单，文件标识由服务器生成。 */
 function documentBody(data: KnowledgeApi.KnowledgeDocumentCreate | KnowledgeApi.KnowledgeDocumentUpdate, file?: File) {
-  if (!file) return data;
   const body = new FormData();
   body.append('title', data.title);
-  body.append('type', String(data.type));
-  body.append('file', file);
+  if (file) body.append('file', file);
+  else body.append('content', data.content);
   if ('id' in data) body.append('id', String(data.id));
   return body;
 }
@@ -75,8 +52,8 @@ export function fetchDownloadKnowledgeDocument(id: number) {
   return request<Blob, 'blob'>({ url: `/knowledge-document/${id}/download`, responseType: 'blob' });
 }
 
-/** 同步重新生成文档向量。 */
-export function fetchRetryKnowledgeEmbedding(id: number) {
+/** 同步处理已保存的文件，或恢复未完成的文件操作。 */
+export function fetchProcessKnowledgeDocument(id: number) {
   return request<KnowledgeApi.KnowledgeDocumentDTO>({
     url: `/knowledge-document/${id}/embedding`,
     method: 'post',

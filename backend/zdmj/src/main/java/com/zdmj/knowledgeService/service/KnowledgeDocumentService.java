@@ -2,85 +2,65 @@ package com.zdmj.knowledgeService.service;
 
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.model.PageDTO;
-import com.zdmj.knowledgeService.dto.KnowledgeDocumentDownload;
-import com.zdmj.knowledgeService.dto.KnowledgeDocumentPublicResponse;
-import com.zdmj.knowledgeService.dto.KnowledgeDocumentRequest;
 import com.zdmj.knowledgeService.dto.KnowledgeDocumentResponse;
-import com.zdmj.knowledgeService.entity.KnowledgeDocument;
-import java.util.Objects;
+import com.zdmj.knowledgeService.dto.KnowledgeDocumentRequest;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.core.io.Resource;
+import org.springframework.http.ResponseEntity;
 
+/** 知识文档业务接口，负责文档生命周期、资源归属和原文件下载。 */
 public interface KnowledgeDocumentService {
 
-    /**
-     * 创建知识文档
-     *
-     * @param actor 已认证操作者，包含用户编号
-     * @param request 知识文档请求
-     * @return 知识文档
+    /** 查询本人私有文档的公开信息。
+     * @param actor 已认证操作者
+     * @param id 文档编号
+     * @return 隐藏内部文件信息的文档响应
      */
-    KnowledgeDocumentResponse create(CurrentActor actor, KnowledgeDocumentRequest request);
+    KnowledgeDocumentResponse get(CurrentActor actor, Long id);
 
-    /**
-     * 根据ID获取知识文档（内部完整实体，含权限校验）
-     *
-     * @param actor 已认证操作者，包含用户编号
-     * @param id 知识文档ID
-     * @return 知识文档实体
+    /** 分页查询当前用户的文档，按创建时间及编号倒序排列。
+     * @param actor 已认证操作者
+     * @param page 页码，可省略
+     * @param limit 每页数量，可省略
+     * @return 文档分页结果
      */
-    KnowledgeDocument getById(CurrentActor actor, Long id);
+    PageDTO<KnowledgeDocumentResponse> page(CurrentActor actor, Integer page, Integer limit);
 
-    /**
-     * 对外查询单条文档（脱敏字段）
-     *
-     * @param actor 已认证操作者，包含用户编号
+    /** 更新文档标题及业务元数据，提供原文件时保存待替换版本并继续提供原件。
+     * @param actor 已认证操作者
+     * @param request 文档编号及待更新信息
+     * @param file 可选的替换原文件；省略时保留文件和向量状态
+     * @return 更新后的文档信息
      */
-    KnowledgeDocumentPublicResponse getPublicById(CurrentActor actor, Long id);
+    KnowledgeDocumentResponse update(CurrentActor actor, KnowledgeDocumentRequest request, MultipartFile file);
 
-    /**
-     * 分页查询当前用户知识文档（列表项为 {@link KnowledgeDocumentPublicResponse}）
-     *
-     * @param actor 已认证操作者，包含用户编号
-     */
-    PageDTO<KnowledgeDocumentPublicResponse> getByPage(CurrentActor actor, Integer page, Integer limit);
-
-    /**
-     * 更新知识文档
-     *
-     * @param actor 已认证操作者，包含用户编号
-     * @param request 知识文档请求
-     * @return 知识文档
-     */
-    KnowledgeDocumentResponse update(CurrentActor actor, KnowledgeDocumentRequest request);
-
-    /**
-     * 删除知识文档
-     *
-     * @param actor 已认证操作者，包含用户编号
-     * @param id 知识文档ID
+    /** 清理原文件后在同一事务中删除文档与向量，无返回值。
+     * @param actor 已认证操作者
+     * @param id 文档编号
      */
     void delete(CurrentActor actor, Long id);
-    /** 接收文件并同步保存和向量化。 */
-    KnowledgeDocumentResponse upload(CurrentActor actor, KnowledgeDocumentRequest request,
+
+    /** 保存原文件和摘要，向量化由独立请求触发。
+     * @param actor 已认证操作者
+     * @param request 文档标题及业务元数据
+     * @param file 待保存的原文件
+     * @return 保存后的待处理文档
+     */
+    KnowledgeDocumentResponse create(CurrentActor actor, KnowledgeDocumentRequest request,
             MultipartFile file);
 
-    /** 替换当前文档原文件，保留文档编号并重新向量化。 */
-    KnowledgeDocumentResponse replace(CurrentActor actor, KnowledgeDocumentRequest request,
-            MultipartFile file);
+    /** 校验文档归属及原文件状态，生成保留中文附件名称的下载响应。
+     * @param actor 已认证操作者
+     * @param id 文档编号
+     * @return 附件响应，输入流由 HTTP 响应转换器关闭
+     */
+    ResponseEntity<Resource> download(CurrentActor actor, Long id);
 
-    /** 验证归属后打开原文件，响应转换器负责关闭输入流。 */
-    KnowledgeDocumentDownload openDownload(CurrentActor actor, Long id);
+    /** 同步生成向量、发布替换文件或恢复失败操作，有效原向量继续复用。
+     * @param actor 已认证操作者
+     * @param id 文档编号
+     * @return 重新处理后的文档信息
+     */
+    KnowledgeDocumentResponse retry(CurrentActor actor, Long id);
 
-    /** 显式重新执行当前文档向量化。 */
-    KnowledgeDocumentResponse retryEmbedding(CurrentActor actor, Long id);
-
-    /** 已登记文档的处理失败；保留原始异常类型供 HTTP 层选择错误码并返回文档编号。 */
-    final class OperationFailure extends RuntimeException {
-        private final Long documentId;
-        public OperationFailure(Long documentId, RuntimeException cause) {
-            super(cause);
-            this.documentId = Objects.requireNonNull(documentId);
-        }
-        public Long documentId() { return documentId; }
-    }
 }

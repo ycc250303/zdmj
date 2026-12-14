@@ -54,8 +54,6 @@ EMBED_DIMENSIONS = 1024
 EMBED_BASE_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1"
 
 EMBEDDING_SUCCESS = 3  # KnowledgeEmbeddingStatusEnum.SUCCESS
-# 文档 type：当前 Java 枚举无 MARKDOWN，预导入用 1 占位；content 存稳定路径标识
-DOC_TYPE_PLACEHOLDER = 1
 
 PUNCTUATION = (".", "?", "!", "\n", "。", "？", "！")
 
@@ -180,16 +178,16 @@ def save_document(conn, scope: int, content_key: str, title: str, raw: str,
         with conn.cursor() as cur:
             cur.execute(
                 """
-                INSERT INTO knowledge_documents(scope,user_id,type,content,title,content_hash,
+                INSERT INTO knowledge_documents(scope,user_id,content,title,content_hash,
                     file_status,embedding_status,chunk_count,metadata,created_at,updated_at)
-                VALUES (%s,NULL,%s,%s,%s,%s,1,3,%s,%s::jsonb,NOW(),NOW())
+                VALUES (%s,NULL,%s,%s,%s,1,3,%s,%s::jsonb,NOW(),NOW())
                 ON CONFLICT (scope,content) WHERE scope IN (2,3)
                 DO UPDATE SET title=EXCLUDED.title,content_hash=EXCLUDED.content_hash,
                     metadata=EXCLUDED.metadata,file_status=1,embedding_status=3,
                     chunk_count=EXCLUDED.chunk_count,updated_at=EXCLUDED.updated_at
                 RETURNING id
                 """,
-                (scope, DOC_TYPE_PLACEHOLDER, content_key, title, sha256_hex(raw), len(chunks),
+                (scope, content_key, title, sha256_hex(raw), len(chunks),
                  json.dumps(metadata, ensure_ascii=False)),
             )
             doc_id = cur.fetchone()[0]

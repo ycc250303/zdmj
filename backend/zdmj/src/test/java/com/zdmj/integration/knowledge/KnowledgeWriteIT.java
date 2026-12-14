@@ -77,7 +77,7 @@ class KnowledgeWriteIT extends IntegrationTestBase {
         var pair = users.createPair();
         int userScope = KnowledgeScopeEnum.USER.getCode(), systemScope = KnowledgeScopeEnum.SYSTEM.getCode();
         int learningScope = KnowledgeScopeEnum.LEARNING_PATH.getCode();
-        String insert = "INSERT INTO knowledge_documents(scope,user_id,type,content) VALUES(?,?,1,?)";
+        String insert = "INSERT INTO knowledge_documents(scope,user_id,content) VALUES(?,?,?)";
         for (Object[] invalid : new Object[][]{{userScope, null}, {userScope, 0L},
                 {systemScope, pair.userA().getId()}, {learningScope, pair.userA().getId()}, {4, null}}) {
             assertThatThrownBy(() -> jdbc.update(insert, invalid[0], invalid[1], "invalid"))
@@ -105,6 +105,29 @@ class KnowledgeWriteIT extends IntegrationTestBase {
     }
 
     @Test
+    void 删除来源类型迁移_保留文档和向量并允许重复执行() throws Exception {
+        var user = users.createPair().userA();
+        long document = upload(jwt.authorize(user), "迁移保留的知识内容");
+        String documentBefore = jdbc.queryForObject(
+                "SELECT to_jsonb(d)::text FROM knowledge_documents d WHERE id=?", String.class, document);
+        var vectorsBefore = jdbc.queryForList(
+                "SELECT to_jsonb(v)::text FROM knowledge_vectors v WHERE document_id=? ORDER BY id", String.class, document);
+        jdbc.execute("ALTER TABLE knowledge_documents ADD COLUMN type SMALLINT NOT NULL DEFAULT 1");
+        String migration = Files.readString(Path.of(System.getProperty("zdmj.repo.root"),
+                "sql/migrations/20261211_drop_knowledge_document_type.sql"));
+        jdbc.execute(migration);
+        jdbc.execute(migration);
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM information_schema.columns
+                WHERE table_schema='public' AND table_name='knowledge_documents' AND column_name='type'
+                """, Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT to_jsonb(d)::text FROM knowledge_documents d WHERE id=?",
+                String.class, document)).isEqualTo(documentBefore);
+        assertThat(jdbc.queryForList("SELECT to_jsonb(v)::text FROM knowledge_vectors v WHERE document_id=? ORDER BY id",
+                String.class, document)).containsExactlyElementsOf(vectorsBefore);
+    }
+
+    @Test
     void 数据库结构脚本只包含结构操作() throws Exception {
         var directory = Path.of(System.getProperty("zdmj.repo.root"), "sql/migrations");
         try (var paths = Files.walk(directory)) {
@@ -127,7 +150,7 @@ class KnowledgeWriteIT extends IntegrationTestBase {
             sessions.getMapper(KnowledgeVectorMapper.class).batchInsert(invocation.getArgument(0));
             return count;
         }).when(vectors).batchInsert(anyList());
-        assertThatThrownBy(() -> embedding.vectorizeAndStore(new CurrentActor(user.getId()), document))
+        assertThatThrownBy(() -> embedding.embed(new CurrentActor(user.getId()), document, fileKey(document)))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("向量写入数量");
         assertThat(vectorRows(document)).isEqualTo(oldVectors);
         assertThat(completedInfo(document)).isEqualTo(oldInfo);
@@ -145,7 +168,7 @@ class KnowledgeWriteIT extends IntegrationTestBase {
             rows.getFirst().setEmbedding("[1]");
             return sessions.getMapper(KnowledgeVectorMapper.class).batchInsert(rows);
         }).when(vectors).batchInsert(anyList());
-        assertThatThrownBy(() -> embedding.vectorizeAndStore(new CurrentActor(user.getId()), document))
+        assertThatThrownBy(() -> embedding.embed(new CurrentActor(user.getId()), document, fileKey(document)))
                 .hasRootCauseInstanceOf(PSQLException.class);
         assertThat(vectorRows(document)).isEqualTo(old);
         assertThat(jdbc.queryForObject("SELECT embedding_status FROM knowledge_documents WHERE id=?", Integer.class, document)).isEqualTo(4);
@@ -169,7 +192,7 @@ class KnowledgeWriteIT extends IntegrationTestBase {
             return sizes.size() == 2 ? 0 : inserted;
         }).when(vectors).batchInsert(anyList());
 
-        assertThatThrownBy(() -> embedding.vectorizeAndStore(new CurrentActor(user.getId()), document))
+        assertThatThrownBy(() -> embedding.embed(new CurrentActor(user.getId()), document, fileKey(document)))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("向量写入数量");
 
         assertThat(sizes).containsExactly(500, 1);
@@ -188,17 +211,30 @@ class KnowledgeWriteIT extends IntegrationTestBase {
             clock.setInstant(completed);
             return sessions.getMapper(KnowledgeVectorMapper.class).batchInsert(invocation.getArgument(0));
         }).when(vectors).batchInsert(anyList());
-        embedding.vectorizeAndStore(new CurrentActor(user.getId()), document);
+        embedding.embed(new CurrentActor(user.getId()), document, fileKey(document));
         var time = Timestamp.valueOf(LocalDateTime.ofInstant(completed, clock.getZone()));
         assertThat(jdbc.queryForMap("SELECT last_embedded_at,updated_at FROM knowledge_documents WHERE id=?", document))
                 .containsEntry("last_embedded_at", time).containsEntry("updated_at", time);
     }
 
+    /**
+     * 读取本次测试预期处理的原文件标识。
+     * @param id 文档编号
+     * @return 当前原文件的服务器标识
+     */
+    private String fileKey(long id) {
+        return jdbc.queryForObject("SELECT content FROM knowledge_documents WHERE id=?", String.class, id);
+    }
+
     private long upload(String token, String text) throws Exception {
-        return ApiClient.dataId(mvc.perform(multipart(ApiClient.PREFIX + "/knowledge-document")
+        long id = ApiClient.dataId(mvc.perform(multipart(ApiClient.PREFIX + "/knowledge-document")
                 .file(new MockMultipartFile("file", "test.md", "text/markdown", text.getBytes(StandardCharsets.UTF_8)))
-                .param("title", "文档").param("type", "1")
+                .param("title", "文档")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)).andReturn());
+        ApiClient.requireOk(mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(
+                ApiClient.PREFIX + "/knowledge-document/" + id + "/embedding")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)).andReturn());
+        return id;
     }
 
     private List<Map<String,Object>> vectorRows(long document) {

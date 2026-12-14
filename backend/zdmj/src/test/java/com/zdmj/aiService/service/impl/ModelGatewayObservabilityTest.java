@@ -8,6 +8,7 @@ import com.zdmj.aiService.dto.ResolvedModelConfig;
 import com.zdmj.aiService.enums.ModelCode;
 import com.zdmj.aiService.service.UserLlmConfigService;
 import com.zdmj.aiService.support.ModelClientFactory;
+import com.zdmj.common.config.OpenAiClientResources;
 import com.zdmj.common.context.AiObservations;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.prompt.PromptLoader;
@@ -63,6 +64,7 @@ class ModelGatewayObservabilityTest {
     private final List<SpanData> exported = new CopyOnWriteArrayList<>();
     private final AtomicInteger requests = new AtomicInteger();
     private SdkTracerProvider provider;
+    private OpenAiClientResources resources;
     private ModelClientFactory factory;
     private HttpServer server;
     private ObservationRegistry originalRegistry;
@@ -105,7 +107,8 @@ class ModelGatewayObservabilityTest {
             }
         });
         server.start();
-        factory = spy(new ModelClientFactory(registry));
+        resources = new OpenAiClientResources(registry, Optional.of(ModelClientFactory.openAiStreamingInterceptor()));
+        factory = spy(new ModelClientFactory(registry, resources));
         doAnswer(invocation -> redirect((ChatModel) invocation.callRealMethod()))
                 .when(factory).buildUserModel(any(), any());
     }
@@ -113,7 +116,7 @@ class ModelGatewayObservabilityTest {
     @AfterEach
     void tearDown() {
         server.stop(0);
-        factory.close();
+        resources.close();
         provider.close();
         Hooks.disableAutomaticContextPropagation();
         ObservationThreadLocalAccessor.getInstance().setObservationRegistry(originalRegistry);

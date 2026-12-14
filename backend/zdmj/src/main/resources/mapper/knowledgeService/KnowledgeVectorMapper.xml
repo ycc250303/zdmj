@@ -34,7 +34,6 @@
       document_id,
       embedding,
       content,
-      metadata,
       chunk_index,
       chunk_hash,
       token_count
@@ -45,7 +44,6 @@
         #{r.documentId},
         CAST(#{r.embedding} AS vector),
         #{r.content},
-        #{r.metadata, typeHandler=com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler},
         #{r.chunkIndex},
         #{r.chunkHash},
         #{r.tokenCount}
@@ -57,17 +55,14 @@
       pgvector 运算符 <=> 表示余弦距离（与索引 vector_cosine_ops 一致）。
       相似度常用写法：score = 1 - distance，便于设阈值（如 0.28）。
     -->
-    <select id="searchBySimilarity" resultMap="KnowledgeRetrievalMap">
-      <bind name="userScope" value="@com.zdmj.knowledgeService.enums.KnowledgeScopeEnum@USER.getCode()" />
-      <bind name="systemScope" value="@com.zdmj.knowledgeService.enums.KnowledgeScopeEnum@SYSTEM.getCode()" />
-      <bind name="learningPathScope" value="@com.zdmj.knowledgeService.enums.KnowledgeScopeEnum@LEARNING_PATH.getCode()" />
+    <sql id="candidates">
       SELECT
           kv.id,
           kv.document_id AS documentId,
           kv.chunk_index AS chunkIndex,
           kv.content,
           jsonb_build_object('documentTitle', kd.title,
-              'source', CASE WHEN kd.scope = #{userScope} AND kd.user_id IS NOT NULL AND kd.type = 1 AND kd.file_status = 1
+              'source', CASE WHEN kd.scope = #{userScope} AND kd.user_id IS NOT NULL AND kd.file_status = 1
                   THEN '/knowledge-document/' || kd.id || '/download' ELSE NULL END) AS metadata,
           kd.metadata->>'docCategory' AS docCategory,
           (1 - (kv.embedding <![CDATA[ <=> ]]> CAST(#{queryEmbedding} AS vector))) AS score
@@ -77,6 +72,13 @@
         AND kd.scope = #{scope}
         AND ((#{scope} = #{userScope} AND kd.user_id = #{userId})
           OR (#{scope} IN (#{systemScope}, #{learningPathScope}) AND kd.user_id IS NULL))
+    </sql>
+
+    <select id="searchBySimilarity" resultMap="KnowledgeRetrievalMap">
+      <bind name="userScope" value="@com.zdmj.knowledgeService.enums.KnowledgeScopeEnum@USER.getCode()" />
+      <bind name="systemScope" value="@com.zdmj.knowledgeService.enums.KnowledgeScopeEnum@SYSTEM.getCode()" />
+      <bind name="learningPathScope" value="@com.zdmj.knowledgeService.enums.KnowledgeScopeEnum@LEARNING_PATH.getCode()" />
+      <include refid="candidates"/>
       ORDER BY kv.embedding <![CDATA[ <=> ]]> CAST(#{queryEmbedding} AS vector)
       LIMIT #{limit}
   </select>
@@ -85,22 +87,7 @@
       <bind name="userScope" value="@com.zdmj.knowledgeService.enums.KnowledgeScopeEnum@USER.getCode()" />
       <bind name="systemScope" value="@com.zdmj.knowledgeService.enums.KnowledgeScopeEnum@SYSTEM.getCode()" />
       <bind name="learningPathScope" value="@com.zdmj.knowledgeService.enums.KnowledgeScopeEnum@LEARNING_PATH.getCode()" />
-      SELECT
-          kv.id,
-          kv.document_id AS documentId,
-          kv.chunk_index AS chunkIndex,
-          kv.content,
-          jsonb_build_object('documentTitle', kd.title,
-              'source', CASE WHEN kd.scope = #{userScope} AND kd.user_id IS NOT NULL AND kd.type = 1 AND kd.file_status = 1
-                  THEN '/knowledge-document/' || kd.id || '/download' ELSE NULL END) AS metadata,
-          kd.metadata->>'docCategory' AS docCategory,
-          (1 - (kv.embedding <![CDATA[ <=> ]]> CAST(#{queryEmbedding} AS vector))) AS score
-      FROM knowledge_vectors kv
-      JOIN knowledge_documents kd ON kd.id = kv.document_id
-      WHERE kd.file_status = 1 AND kd.embedding_status = 3
-        AND kd.scope = #{scope}
-        AND ((#{scope} = #{userScope} AND kd.user_id = #{userId})
-          OR (#{scope} IN (#{systemScope}, #{learningPathScope}) AND kd.user_id IS NULL))
+      <include refid="candidates"/>
         AND kv.document_id IN
       <foreach collection="documentIds" item="did" open="(" separator="," close=")">
         #{did}

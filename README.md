@@ -3,9 +3,9 @@
 面向计算机类校招场景的求职学习规划平台：简历画像、可解释人岗匹配、知识库 RAG 与职业生涯发展报告。
 
 [![Java](https://img.shields.io/badge/Java-21-orange?logo=openjdk)](https://openjdk.org/)
-[![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.5-green?logo=springboot)](https://spring.io/projects/spring-boot)
-[![Vue](https://img.shields.io/badge/Vue-3.5-42b883?logo=vuedotjs)](https://vuejs.org/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.9-blue?logo=typescript)](https://www.typescriptlang.org/)
+[![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.1.3-green?logo=springboot)](https://spring.io/projects/spring-boot)
+[![Vue](https://img.shields.io/badge/Vue-3.5.24-42b883?logo=vuedotjs)](https://vuejs.org/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.9.3-blue?logo=typescript)](https://www.typescriptlang.org/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-pgvector-336791?logo=postgresql)](https://www.postgresql.org/)
 
 ---
@@ -36,7 +36,7 @@
 └──────────────────────────┬──────────────────────────────┘
                            │ HTTP / SSE
 ┌──────────────────────────▼──────────────────────────────┐
-│  Spring Boot 3.5（按业务域分包）                          │
+│  Spring Boot 4.1.3（按业务域分包）                        │
 │  userAuth / resume / job / match / careerReport          │
 │  knowledge / conversation + common（鉴权、LLM、RAG）        │
 └───────┬────────────┬────────────┬──────────┘
@@ -56,15 +56,15 @@
 
 | 技术 | 版本 | 说明 |
 | --- | --- | --- |
-| Spring Boot | 3.5 | 应用框架 |
+| Spring Boot | 4.1.3 | 应用框架 |
 | Java | 21 | 开发语言 |
-| Spring AI | 1.1 | OpenAI 兼容接入（DashScope / DeepSeek） |
-| MyBatis-Plus | 3.5 | ORM |
+| Spring AI | 2.0.3 | OpenAI 兼容接入（DashScope / DeepSeek） |
+| MyBatis-Plus | 3.5.19 | ORM |
 | Spring Security + JWT | — | 认证授权，登录态缓存在 Redis |
 | PostgreSQL + pgvector | 15 | 业务库 + 向量检索 |
 | Redis | 7 | 会话缓存、接口限流 |
-| Apache Tika | 3.3 | 简历 / 知识文档解析 |
-| MapStruct | 1.5 | 对象映射 |
+| Apache Tika | 3.3.0 | 简历 / 知识文档解析 |
+| MapStruct | 1.5.5.Final | 对象映射 |
 | Maven | 3.9+ | 构建工具 |
 
 数据层用 PostgreSQL + pgvector，关系数据与向量检索共用一套库，避免再引入独立向量组件。Redis 承担登录态和限流计数。画像、匹配、报告在请求内返回；对话仍走 SSE。
@@ -73,15 +73,15 @@
 
 | 技术 | 版本 | 说明 |
 | --- | --- | --- |
-| Vue | 3.5 | UI 框架（Soybean Admin） |
-| TypeScript | 5.9 | 开发语言 |
-| Vite | 7 | 构建工具 |
-| Naive UI | 2.43 | 组件库 |
-| UnoCSS | 66 | 原子化样式 |
-| Pinia | 3 | 状态管理 |
-| Vue Router | 4 | 路由 |
-| ECharts | 6 | 画像 / 匹配可视化 |
-| pnpm | 10+ | 包管理器（Node ≥ 20.19） |
+| Vue | 3.5.24 | UI 框架（Soybean Admin） |
+| TypeScript | 5.9.3 | 开发语言 |
+| Vite | 7.2.2 | 构建工具 |
+| Naive UI | 2.43.1 | 组件库 |
+| UnoCSS | 66.5.6 | 原子化样式 |
+| Pinia | 3.0.4 | 状态管理 |
+| Vue Router | 4.6.3 | 路由 |
+| ECharts | 6.0.0 | 画像 / 匹配可视化 |
+| pnpm | ≥10.5.0 | 包管理器（Node ≥20.19.0） |
 
 ---
 
@@ -147,7 +147,7 @@ zdmj/
 
 ## 快速开始
 
-环境要求：JDK 21、Maven 3.9+、Node.js 20+、pnpm 10+、Docker（推荐，用于 PostgreSQL / Redis）。大模型至少配置 DashScope 或 DeepSeek 之一。
+环境要求：JDK 21、Maven 3.9+、Node.js ≥20.19.0、pnpm ≥10.5.0、Docker（推荐，用于 PostgreSQL / Redis）。大模型至少配置 DashScope 或 DeepSeek 之一。
 
 ### 1. 克隆并配置
 

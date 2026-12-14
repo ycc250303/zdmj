@@ -1,6 +1,7 @@
 package com.zdmj.integration.knowledge;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.zdmj.knowledgeService.mapper.KnowledgeDocumentMapper;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import com.zdmj.knowledgeService.entity.KnowledgeDocument;
@@ -26,6 +27,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /** 使用真实 Mapper SQL 和隔离数据记录范围过滤、分页及向量检索的执行计划。 */
 class KnowledgeQueryPlanIT extends IntegrationTestBase {
+    @Autowired private KnowledgeDocumentMapper documents;
     private final JdbcTemplate jdbc;
     private final TestUsers users;
     private final SqlSessionFactory sessions;
@@ -59,19 +61,20 @@ class KnowledgeQueryPlanIT extends IntegrationTestBase {
         report.put("hnswEfSearch", jdbc.queryForObject("SHOW hnsw.ef_search", String.class));
 
         // 2.分页查询复用生产条件与稳定排序，分别记录浅页和深页。
-        var wrapper = new LambdaQueryWrapper<KnowledgeDocument>()
-                .eq(KnowledgeDocument::getScope, 1).eq(KnowledgeDocument::getUserId, owner)
-                .orderByDesc(KnowledgeDocument::getCreatedAt).orderByDesc(KnowledgeDocument::getId);
-        String documentStatement = "com.zdmj.knowledgeService.mapper.KnowledgeDocumentMapper.selectList";
-        Map<String, Object> pageParameters = Map.of("ew", wrapper);
-        var countWrapper = new LambdaQueryWrapper<KnowledgeDocument>()
-                .eq(KnowledgeDocument::getScope, 1).eq(KnowledgeDocument::getUserId, owner);
-        report.put("pageCount", explain("com.zdmj.knowledgeService.mapper.KnowledgeDocumentMapper.selectCount",
-                Map.of("ew", countWrapper), ""));
+        String documentStatement = "com.zdmj.knowledgeService.mapper.KnowledgeDocumentMapper.pageOwned";
+        Map<String, Object> pageParameters = Map.of("userId", owner);
+        report.put("pageCount", explain(documentStatement, pageParameters, "count"));
         report.put("pageFirst", explain(documentStatement, pageParameters, " LIMIT 20 OFFSET 0"));
         report.put("pageDeep", explain(documentStatement, pageParameters, " LIMIT 20 OFFSET 80"));
-        List<Long> first = jdbc.queryForList("SELECT id FROM knowledge_documents WHERE scope=1 AND user_id=? ORDER BY created_at DESC,id DESC LIMIT 20", Long.class, owner);
-        List<Long> second = jdbc.queryForList("SELECT id FROM knowledge_documents WHERE scope=1 AND user_id=? ORDER BY created_at DESC,id DESC LIMIT 20 OFFSET 20", Long.class, owner);
+        Page<KnowledgeDocument> page = documents.pageOwned(new Page<>(1, 20), owner);
+        List<Long> first = page.getRecords().stream().map(KnowledgeDocument::getId).toList();
+        List<Long> second = documents.pageOwned(new Page<>(2, 20), owner).getRecords().stream()
+                .map(KnowledgeDocument::getId).toList();
+        assertThat(page.getTotal()).isEqualTo(jdbc.queryForObject(
+                "SELECT count(*) FROM knowledge_documents WHERE scope=1 AND user_id=?", Long.class, owner));
+        assertThat(first).containsExactlyElementsOf(jdbc.queryForList(
+                "SELECT id FROM knowledge_documents WHERE scope=1 AND user_id=? ORDER BY created_at DESC,id DESC LIMIT 20",
+                Long.class, owner));
         assertThat(first).hasSize(20).doesNotContainAnyElementsOf(second);
 
         // 3.记录私有、系统、学习路径和限定文档的真实检索；独立计算可见片段数量。
@@ -118,10 +121,10 @@ class KnowledgeQueryPlanIT extends IntegrationTestBase {
     /** 生成不同范围、用户与状态的数据，向量使用确定的哈希值构造，禁止依赖随机测试结果。 */
     private void seedDocuments(long owner, long other) {
         jdbc.update("""
-                INSERT INTO knowledge_documents(scope,user_id,type,content,title,file_status,embedding_status,chunk_count,created_at)
+                INSERT INTO knowledge_documents(scope,user_id,content,title,file_status,embedding_status,chunk_count,created_at)
                 SELECT CASE WHEN g<=1600 THEN 1 WHEN g<=1900 THEN 2 ELSE 3 END,
                   CASE WHEN g<=100 THEN ? WHEN g<=1600 THEN ? ELSE NULL END,
-                  1,'plan-fixture-'||g,'查询计划文档'||g,
+                  'plan-fixture-'||g,'查询计划文档'||g,
                   CASE WHEN g%20=0 THEN 2 ELSE 1 END,
                   CASE WHEN g%25=0 THEN 4 ELSE 3 END,4,
                   TIMESTAMP '2026-01-01' + (g%10)*INTERVAL '1 second'
@@ -142,8 +145,11 @@ class KnowledgeQueryPlanIT extends IntegrationTestBase {
     private JsonNode explain(String statementId, Map<String, Object> parameters, String suffix) throws Exception {
         MappedStatement statement = sessions.getConfiguration().getMappedStatement(statementId);
         BoundSql bound = statement.getBoundSql(parameters);
+        String sql = suffix.equals("count")
+                ? "SELECT count(*) FROM (" + bound.getSql() + ") AS documents"
+                : bound.getSql() + suffix;
         String result = jdbc.execute((ConnectionCallback<String>) connection -> {
-            try (var command = connection.prepareStatement("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + bound.getSql() + suffix)) {
+            try (var command = connection.prepareStatement("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + sql)) {
                 new DefaultParameterHandler(statement, parameters, bound).setParameters(command);
                 try (var rows = command.executeQuery()) {
                     if (!rows.next()) { throw new IllegalStateException("执行计划不能为空"); }

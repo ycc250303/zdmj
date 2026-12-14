@@ -45,11 +45,11 @@ class RecordDtoContractTest {
 
     @Test
     void 知识文档_表单构造绑定_保留字段与创建校验() throws Exception {
-        mockMvc.perform(multipart(BASE + "/document").param("title", "学习笔记").param("type", "1"))
+        mockMvc.perform(multipart(BASE + "/document").param("title", "学习笔记"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.title").value("学习笔记"))
-                .andExpect(jsonPath("$.data.type").value(1));
-        mockMvc.perform(multipart(BASE + "/document").param("title", " ").param("type", "1"))
+                .andExpect(jsonPath("$.data.type").doesNotExist());
+        mockMvc.perform(multipart(BASE + "/document").param("title", " "))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value(1001))
                 .andExpect(jsonPath("$.detail").value(containsString("文档标题不能为空")));

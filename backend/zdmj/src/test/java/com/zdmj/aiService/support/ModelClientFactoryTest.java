@@ -22,10 +22,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -37,6 +39,7 @@ import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import com.zdmj.aiService.enums.ModelCode;
+import com.zdmj.common.config.OpenAiClientResources;
 
 import io.netty.buffer.Unpooled;
 import reactor.core.Disposable;
@@ -46,6 +49,15 @@ import reactor.netty.DisposableServer;
 import static reactor.netty.http.server.HttpServer.create;
 
 class ModelClientFactoryTest {
+
+    private final OpenAiClientResources resources = new OpenAiClientResources(ObservationRegistry.NOOP,
+            Optional.of(ModelClientFactory.openAiStreamingInterceptor()));
+    private final ModelClientFactory factory = new ModelClientFactory(ObservationRegistry.NOOP, resources);
+
+    @AfterEach
+    void releaseResources() {
+        resources.close();
+    }
 
     @ParameterizedTest
     @EnumSource(ModelCode.class)
@@ -75,7 +87,6 @@ class ModelClientFactoryTest {
             }
         });
         server.start();
-        var factory = new ModelClientFactory(ObservationRegistry.NOOP);
         try {
             var model = (probe ? factory.buildProbe(ModelCode.DEEPSEEK_FLASH, "sk-test")
                     : factory.buildUserModel(ModelCode.DEEPSEEK_FLASH, "sk-test"));
@@ -84,13 +95,11 @@ class ModelClientFactoryTest {
             assertEquals(1, requests.get());
         } finally {
             server.stop(0);
-            factory.close();
         }
     }
 
     @Test
     void stream_whenCompleted_shouldReturnContentAndAllowNextRequest() throws Exception {
-        var factory = new ModelClientFactory(ObservationRegistry.NOOP);
         var requests = new AtomicInteger();
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/v1/chat/completions", exchange -> {
@@ -105,7 +114,7 @@ class ModelClientFactoryTest {
         });
         server.start();
         try {
-            var client = localClient(factory, server.getAddress().getPort(), 1000);
+            var client = localClient(server.getAddress().getPort(), 1000);
             for (int index = 0; index < 2; index++) {
                 assertEquals(List.of("hello"), client.stream(new Prompt("hi"))
                         .map(response -> response.getResult().getOutput().getText())
@@ -114,7 +123,6 @@ class ModelClientFactoryTest {
             assertEquals(2, requests.get());
         } finally {
             server.stop(0);
-            factory.close();
         }
     }
 
@@ -123,7 +131,6 @@ class ModelClientFactoryTest {
     void stream_whenResponseStops_shouldTimeoutAndCloseConnection(boolean sendFirstChunk) throws Exception {
         CountDownLatch closed = new CountDownLatch(1);
         AtomicBoolean received = new AtomicBoolean();
-        var factory = new ModelClientFactory(ObservationRegistry.NOOP);
         DisposableServer server = create()
                 .host("127.0.0.1").port(0)
                 .doOnConnection(connection -> connection.channel().closeFuture()
@@ -135,7 +142,7 @@ class ModelClientFactoryTest {
                                     .map(text -> Unpooled.copiedBuffer(
                                             text, StandardCharsets.UTF_8)), buffer -> true).then())).bindNow();
         try {
-            var client = localClient(factory, server.port(), 500);
+            var client = localClient(server.port(), 500);
             assertThatThrownBy(() -> client.stream(new Prompt("hi"))
                     .doOnNext(response -> received.set(true)).blockLast(Duration.ofSeconds(5)))
                     .hasCauseInstanceOf(SocketTimeoutException.class);
@@ -143,13 +150,11 @@ class ModelClientFactoryTest {
             assertTrue(closed.await(5, TimeUnit.SECONDS));
         } finally {
             server.disposeNow();
-            factory.close();
         }
     }
 
     @Test
     void stream_whenCancelled_shouldCloseProviderConnection() throws Exception {
-        var factory = new ModelClientFactory(ObservationRegistry.NOOP);
         CountDownLatch received = new CountDownLatch(1);
         CountDownLatch closed = new CountDownLatch(1);
         DisposableServer server = create()
@@ -162,7 +167,9 @@ class ModelClientFactoryTest {
                                             text, StandardCharsets.UTF_8)), buffer -> true).then())).bindNow();
         Disposable subscription = null;
         try {
-            subscription = localClient(factory, server.port(), 30_000).stream(new Prompt("hi"))
+            var client = factory.buildUserModel(ModelCode.DEEPSEEK_FLASH, "sk-test");
+            redirect(client, server.port());
+            subscription = client.stream(new Prompt("hi"))
                     .subscribe(response -> received.countDown());
             assertTrue(received.await(5, TimeUnit.SECONDS));
             subscription.dispose();
@@ -172,13 +179,11 @@ class ModelClientFactoryTest {
                 subscription.dispose();
             }
             server.disposeNow();
-            factory.close();
         }
     }
 
     @Test
     void stream_whenCancelledBeforeHeaders_shouldCloseProviderConnection() throws Exception {
-        var factory = new ModelClientFactory(ObservationRegistry.NOOP);
         CountDownLatch requested = new CountDownLatch(1);
         CountDownLatch closed = new CountDownLatch(1);
         DisposableServer server = create().host("127.0.0.1").port(0)
@@ -190,7 +195,9 @@ class ModelClientFactoryTest {
                 }))).bindNow();
         Disposable subscription = null;
         try {
-            subscription = localClient(factory, server.port(), 30_000).stream(new Prompt("hi")).subscribe();
+            var client = factory.buildUserModel(ModelCode.DEEPSEEK_FLASH, "sk-test");
+            redirect(client, server.port());
+            subscription = client.stream(new Prompt("hi")).subscribe();
             assertTrue(requested.await(5, TimeUnit.SECONDS));
             subscription.dispose();
             assertTrue(closed.await(5, TimeUnit.SECONDS));
@@ -199,15 +206,13 @@ class ModelClientFactoryTest {
                 subscription.dispose();
             }
             server.disposeNow();
-            factory.close();
         }
     }
 
-    private static ChatModel localClient(ModelClientFactory factory, int port, int readTimeoutMs) {
-        var options = (ClientOptions) ReflectionTestUtils.invokeMethod(factory, "clientOptions",
-                "http://127.0.0.1:" + port, "sk-test", 1000, readTimeoutMs);
-        return new ModelClient((com.openai.core.http.HttpClient) ReflectionTestUtils.getField(factory, "httpClient"),
-                options, (OpenAiChatOptions) factory.buildUserModel(ModelCode.DEEPSEEK_FLASH, "sk-test").getOptions(),
+    private ChatModel localClient(int port, int readTimeoutMs) {
+        var options = resources.clientOptions("http://127.0.0.1:" + port, "sk-test", 1000, readTimeoutMs);
+        return new ModelClient(resources.transport(), options,
+                (OpenAiChatOptions) factory.buildUserModel(ModelCode.DEEPSEEK_FLASH, "sk-test").getOptions(),
                 ObservationRegistry.NOOP);
     }
 
@@ -234,10 +239,9 @@ class ModelClientFactoryTest {
                 + "\"content\":\"hello\"},\"finish_reason\":null}]}\n\n";
     }
 
-    private static void verifyRequest(ModelCode model, boolean probe) {
-        ModelClientFactory configuration = new ModelClientFactory(ObservationRegistry.NOOP);
+    private void verifyRequest(ModelCode model, boolean probe) {
         ChatModel client = (probe
-                ? configuration.buildProbe(model, "sk-test") : configuration.buildUserModel(model, "sk-test"));
+                ? factory.buildProbe(model, "sk-test") : factory.buildUserModel(model, "sk-test"));
         OpenAiChatOptions options = (OpenAiChatOptions) client.getOptions();
         assertEquals(model.apiModelName(), options.getModel());
         if (probe) {
@@ -298,7 +302,6 @@ class ModelClientFactoryTest {
             }
         } finally {
             server.stop(0);
-            configuration.close();
         }
     }
 }
