@@ -43,7 +43,7 @@ class SkillServiceImplTest {
     void skills_新增_填写归属与业务字段() {
         doAnswer(call -> { Skill item = call.getArgument(0); item.setId(10L); return 1; }).when(skillMapper).insert(any(Skill.class));
         String name = "a".repeat(255);
-        service.replaceAll(actor, List.of(new SkillRequest(null, name, "  ")));
+        service.replaceAll(actor, List.of(new ResumeSkill(null, name, "  ")));
         var capture = ArgumentCaptor.forClass(Skill.class);
         verify(skillMapper).insert(capture.capture());
         assertThat(capture.getValue().getUserId()).isEqualTo(1L);
@@ -58,8 +58,8 @@ class SkillServiceImplTest {
         Skill existing = new Skill(); existing.setId(id); existing.setUserId(1L);
         when(skillMapper.selectByUserId(1L)).thenReturn(List.of(existing));
         when(skillMapper.replaceOwned(eq(1L), any(), any())).thenReturn(1);
-        service.replaceAll(actor, List.of(new SkillRequest(id, "  Java  ", "  ")));
-        var capture = ArgumentCaptor.forClass(SkillRequest.class);
+        service.replaceAll(actor, List.of(new ResumeSkill(id, "  Java  ", "  ")));
+        var capture = ArgumentCaptor.forClass(ResumeSkill.class);
         verify(skillMapper).replaceOwned(eq(1L), capture.capture(), eq(LocalDateTime.of(2024, 1, 1, 8, 0)));
         assertThat(capture.getValue().id()).isEqualTo(10L);
         assertThat(capture.getValue().name()).isEqualTo("Java");
@@ -71,7 +71,7 @@ class SkillServiceImplTest {
     void skills_不存在_拒绝且无写入() {
         Long id = 10L;
 
-        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new SkillRequest(id, "  Java  ", "  "))))
+        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new ResumeSkill(id, "  Java  ", "  "))))
                 .isInstanceOfSatisfying(BusinessException.class, ex -> assertThat(ex.getCode()).isEqualTo(ErrorCode.SKILL_NOT_FOUND.getCode()));
         verify(skillMapper, never()).replaceOwned(any(), any(), any());
         verify(skillMapper, never()).insert(any(Skill.class));
@@ -83,7 +83,7 @@ class SkillServiceImplTest {
     void skills_他人编号_拒绝且无写入() {
         Long id = 10L;
         Skill foreign = new Skill(); foreign.setUserId(2L); when(skillMapper.selectById(10L)).thenReturn(foreign);
-        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new SkillRequest(id, "  Java  ", "  "))))
+        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new ResumeSkill(id, "  Java  ", "  "))))
                 .isInstanceOfSatisfying(BusinessException.class, ex -> assertThat(ex.getCode()).isEqualTo(ErrorCode.NO_PERMISSION.getCode()));
         verify(skillMapper, never()).replaceOwned(any(), any(), any());
         verify(skillMapper, never()).insert(any(Skill.class));
@@ -94,7 +94,7 @@ class SkillServiceImplTest {
     @Test
     void skills_重复编号_在删除之前拒绝() {
         Long id = 10L;
-        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new SkillRequest(id, "  Java  ", "  "), new SkillRequest(id, "  Java  ", "  "))))
+        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new ResumeSkill(id, "  Java  ", "  "), new ResumeSkill(id, "  Java  ", "  "))))
                 .isInstanceOfSatisfying(BusinessException.class, ex -> assertThat(ex.getCode()).isEqualTo(ErrorCode.VALIDATION_ERROR.getCode()));
         verify(skillMapper, never()).delete(any(Wrapper.class));
     }
@@ -116,7 +116,7 @@ class SkillServiceImplTest {
     void skills_新增数量异常_暴露实现异常(int affected) {
         Long id = null;
         when(skillMapper.insert(any(Skill.class))).thenReturn(affected);
-        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new SkillRequest(id, "  Java  ", "  ")))).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new ResumeSkill(id, "  Java  ", "  ")))).isInstanceOf(IllegalStateException.class);
     }
 
 
@@ -125,7 +125,7 @@ class SkillServiceImplTest {
         Long id = 10L;
         Skill existing = new Skill(); existing.setId(id); existing.setUserId(1L);
         when(skillMapper.selectByUserId(1L)).thenReturn(List.of(existing));
-        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new SkillRequest(id, "  Java  ", "  ")))).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new ResumeSkill(id, "  Java  ", "  ")))).isInstanceOf(IllegalStateException.class);
     }
 
 
@@ -139,8 +139,8 @@ class SkillServiceImplTest {
 
     @Test
     void 技能_空白名称及名称和说明超限_校验拒绝() {
-        for (SkillRequest request : List.of(new SkillRequest(null, " ", null),
-                new SkillRequest(null, "a".repeat(256), null), new SkillRequest(null, "Java", "说".repeat(501)))) {
+        for (ResumeSkill request : List.of(new ResumeSkill(null, " ", null),
+                new ResumeSkill(null, "a".repeat(256), null), new ResumeSkill(null, "Java", "说".repeat(501)))) {
             assertThatThrownBy(() -> service.replaceAll(actor, List.of(request)))
                     .isInstanceOfSatisfying(BusinessException.class, ex -> assertThat(ex.getCode()).isEqualTo(1001));
         }

@@ -13,7 +13,7 @@ import jakarta.validation.constraints.Size;
 import java.time.LocalDate;
 
 /**
- * 教育经历请求
+ * 简历教育经历条目，供栏目保存、导入确认和简历查询共同使用。
  * 栏目与导入均采用完整条目写入；必填字段每次提供，可选字段省略或为 null 时清空
  *
  * @param id 教育经历ID 更新已有条目时必填，创建时不需要
@@ -24,7 +24,7 @@ import java.time.LocalDate;
  * @param endDate 毕业时间（格式：YYYY-MM-DD，例如：2024-06-30） 创建和更新时都可选（在读情况）
  * @param gpa 绩点
  */
-public record EducationRequest(
+public record ResumeEducation(
         @NotNull(message = "教育经历ID不能为空", groups = UpdateGroup.class)
         Long id,
         @NotBlank(message = "学校名称不能为空", groups = CreateGroup.class)

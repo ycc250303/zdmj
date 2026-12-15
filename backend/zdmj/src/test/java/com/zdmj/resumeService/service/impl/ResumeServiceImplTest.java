@@ -12,11 +12,11 @@ import com.zdmj.resumeService.dto.ResumeContentSaveRequest;
 import com.zdmj.resumeService.dto.ResumeImportAwardItem;
 import com.zdmj.resumeService.dto.ResumeImportCareerItem;
 import com.zdmj.resumeService.dto.ResumeImportEducationItem;
-import com.zdmj.resumeService.dto.ResumeImportParseRequest;
+import com.zdmj.resumeService.dto.ResumeTextRequest;
 import com.zdmj.resumeService.dto.ResumeImportParseResponse;
 import com.zdmj.resumeService.dto.ResumeImportProjectItem;
-import com.zdmj.resumeService.dto.ResumePersonalInfoDTO;
-import com.zdmj.resumeService.dto.SkillRequest;
+import com.zdmj.resumeService.dto.ResumePersonalInfo;
+import com.zdmj.resumeService.dto.ResumeSkill;
 import com.zdmj.resumeService.mapper.ResumeContentRow;
 import com.zdmj.resumeService.mapper.ResumeMapper;
 import com.zdmj.resumeService.service.AwardService;
@@ -181,7 +181,7 @@ class ResumeServiceImplTest {
 
     @Test
     void parseImport_missingInput_shouldThrowValidationError() {
-        ResumeImportParseRequest request = new ResumeImportParseRequest(null);
+        ResumeTextRequest request = new ResumeTextRequest(null);
 
         BusinessException ex = assertThrows(BusinessException.class, () -> resumeService.parseImport(actor, request));
 
@@ -191,7 +191,7 @@ class ResumeServiceImplTest {
 
     @Test
     void parseImport_blankRawText_shouldThrowTextEmpty() {
-        ResumeImportParseRequest request = new ResumeImportParseRequest("   ");
+        ResumeTextRequest request = new ResumeTextRequest("   ");
 
         BusinessException ex = assertThrows(BusinessException.class, () -> resumeService.parseImport(actor, request));
 
@@ -200,7 +200,7 @@ class ResumeServiceImplTest {
 
     @Test
     void parseImport_llmFailure_shouldThrowParseFailed() {
-        ResumeImportParseRequest request = new ResumeImportParseRequest("张三 某某大学 软件工程");
+        ResumeTextRequest request = new ResumeTextRequest("张三 某某大学 软件工程");
 
         doThrow(new RuntimeException("llm down")).when(modelGateway).generateStructured(any(), argThat(ResumeServiceImplTest::resumeImportRequest), eq(ResumeImportParseResponse.class));
 
@@ -211,7 +211,7 @@ class ResumeServiceImplTest {
 
     @Test
     void parseImport_success_shouldNormalizeAndUseImportPrompt() {
-        ResumeImportParseRequest request = new ResumeImportParseRequest("resume body");
+        ResumeTextRequest request = new ResumeTextRequest("resume body");
 
         ResumeImportParseResponse llmResult = new ResumeImportParseResponse();
         ResumeImportEducationItem edu = new ResumeImportEducationItem();
@@ -241,7 +241,7 @@ class ResumeServiceImplTest {
 
     @Test
     void parseImport_yearOnlyDate_shouldNormalizeToNull() {
-        ResumeImportParseRequest request = new ResumeImportParseRequest("resume");
+        ResumeTextRequest request = new ResumeTextRequest("resume");
 
         ResumeImportParseResponse llmResult = new ResumeImportParseResponse();
         ResumeImportEducationItem edu = new ResumeImportEducationItem();
@@ -260,7 +260,7 @@ class ResumeServiceImplTest {
 
     @Test
     void parseImport_chineseYearMonth_shouldUseFirstDay() {
-        ResumeImportParseRequest request = new ResumeImportParseRequest("resume");
+        ResumeTextRequest request = new ResumeTextRequest("resume");
 
         ResumeImportParseResponse llmResult = new ResumeImportParseResponse();
         ResumeImportCareerItem career = new ResumeImportCareerItem();
@@ -277,7 +277,7 @@ class ResumeServiceImplTest {
 
     @Test
     void parseImport_awardYearOnlyInName_shouldNormalizeAward() {
-        ResumeImportParseRequest request = new ResumeImportParseRequest("2024年同济大学本科生奖学金");
+        ResumeTextRequest request = new ResumeTextRequest("2024年同济大学本科生奖学金");
 
         ResumeImportParseResponse llmResult = new ResumeImportParseResponse();
         ResumeImportAwardItem award = new ResumeImportAwardItem();
@@ -296,7 +296,7 @@ class ResumeServiceImplTest {
 
     @Test
     void parseImport_shouldKeepAwardsFromSingleParseCall() {
-        ResumeImportParseRequest request = new ResumeImportParseRequest(
+        ResumeTextRequest request = new ResumeTextRequest(
                 """
     GPA: 4.43/5.00，获同济大学本科优秀学生奖学金二等奖
     以项目负责人身份获 2025 年中国高校计算机大赛智能交互创新赛全国一等奖、AIGC 创新赛全国三等奖
@@ -329,7 +329,7 @@ class ResumeServiceImplTest {
 
     @Test
     void parseImport_llmMissesScholarship_shouldNotRegexFillFromSource() {
-        ResumeImportParseRequest request = new ResumeImportParseRequest(
+        ResumeTextRequest request = new ResumeTextRequest(
                 """
     获奖情况
     2024年同济大学本科生奖学金
@@ -353,7 +353,7 @@ class ResumeServiceImplTest {
 
     @Test
     void parseImport_projectDescriptionMentioningAward_shouldNotInventAward() {
-        ResumeImportParseRequest request = new ResumeImportParseRequest("resume");
+        ResumeTextRequest request = new ResumeTextRequest("resume");
 
         ResumeImportParseResponse llmResult = new ResumeImportParseResponse();
         ResumeImportProjectItem project = new ResumeImportProjectItem();
@@ -374,7 +374,7 @@ class ResumeServiceImplTest {
     @Test
     void parseImport_shouldNotTruncateLongRawText() {
         String raw = "a".repeat(16000);
-        ResumeImportParseRequest request = new ResumeImportParseRequest(raw);
+        ResumeTextRequest request = new ResumeTextRequest(raw);
 
         ResumeImportParseResponse llmResult = new ResumeImportParseResponse();
         doReturn(llmResult).when(modelGateway).generateStructured(any(), argThat(ResumeServiceImplTest::resumeImportRequest), eq(ResumeImportParseResponse.class));
@@ -455,7 +455,7 @@ class ResumeServiceImplTest {
         request.setCareers(List.of());
         request.setProjects(List.of());
         request.setAwards(List.of());
-        request.setPersonalInfo(new ResumePersonalInfoDTO("  张三  ", "", " https://example.com ", " 上海 "));
+        request.setPersonalInfo(new ResumePersonalInfo("  张三  ", "", " https://example.com ", " 上海 "));
         resumeService.saveImportedContent(actor, request);
         verify(skillService).replaceAll(actor, request.getSkills());
         verify(educationService).replaceAll(actor, request.getEducations());
@@ -475,7 +475,7 @@ class ResumeServiceImplTest {
         ResumeContentRow row = emptyContent();
         row.setSkills("[{\"id\":9,\"name\":\"Java\"}]");
         doReturn(row).when(resumeMapper).selectContentByUserId(1L);
-        List<SkillRequest> skills = List.of(new SkillRequest(null, "Java", null));
+        List<ResumeSkill> skills = List.of(new ResumeSkill(null, "Java", null));
         assertEquals("Java", resumeService.saveSkills(actor, skills).skills().get(0).name());
         resumeService.saveEducations(actor, List.of());
         resumeService.saveCareers(actor, List.of());

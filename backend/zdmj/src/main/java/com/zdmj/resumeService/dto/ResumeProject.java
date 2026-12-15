@@ -12,7 +12,7 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * 项目经历请求
+ * 简历项目经历条目，供栏目保存、导入确认和简历查询共同使用。
  *
  * @param id 项目经历ID 更新已有条目时必填，创建时不需要
  * @param name 项目名称 创建时必填，完整保存时必填
@@ -25,7 +25,7 @@ import java.util.List;
  * @param highlights 项目亮点（字符串数组，每项一条）。 完整保存时省略或为 null 清空；空列表表示清空。
  * @param url 项目链接
  */
-public record ProjectExperienceRequest(
+public record ResumeProject(
         @NotNull(message = "项目经历ID不能为空", groups = UpdateGroup.class)
         Long id,
         @NotBlank(message = "项目名称不能为空", groups = CreateGroup.class)
@@ -49,7 +49,7 @@ public record ProjectExperienceRequest(
         String url) {
 
     /** 复制集合结构，保留既有空值和元素语义。 */
-    public ProjectExperienceRequest {
+    public ResumeProject {
         techStack = techStack == null ? null
                 : Collections.unmodifiableList(new ArrayList<>(techStack));
         highlights = highlights == null ? null

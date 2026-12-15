@@ -16,24 +16,24 @@ public class ResumeContentSaveRequest {
 
     @NotNull(message = "技能列表不能为 null")
     @Valid
-    private List<@NotNull SkillRequest> skills;
+    private List<@NotNull ResumeSkill> skills;
 
     @NotNull(message = "教育经历列表不能为 null")
     @Valid
-    private List<@NotNull EducationRequest> educations;
+    private List<@NotNull ResumeEducation> educations;
 
     @NotNull(message = "工作经历列表不能为 null")
     @Valid
-    private List<@NotNull CareerRequest> careers;
+    private List<@NotNull ResumeCareer> careers;
 
     @NotNull(message = "项目经历列表不能为 null")
     @Valid
-    private List<@NotNull ProjectExperienceRequest> projects;
+    private List<@NotNull ResumeProject> projects;
 
     @NotNull(message = "获奖信息列表不能为 null")
     @Valid
-    private List<@NotNull AwardRequest> awards;
+    private List<@NotNull ResumeAward> awards;
 
     @Valid
-    private ResumePersonalInfoDTO personalInfo;
+    private ResumePersonalInfo personalInfo;
 }

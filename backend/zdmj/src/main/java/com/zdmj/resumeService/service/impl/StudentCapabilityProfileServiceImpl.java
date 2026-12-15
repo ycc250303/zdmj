@@ -22,7 +22,7 @@ import com.zdmj.resumeService.api.StudentCapabilitySuggestion;
 import com.zdmj.resumeService.api.StudentProfileReader;
 import com.zdmj.resumeService.api.StudentProfileSnapshot;
 import com.zdmj.resumeService.api.VersionedStudentProfile;
-import com.zdmj.resumeService.dto.CapabilityProfileGenerateRequest;
+import com.zdmj.resumeService.dto.ResumeTextRequest;
 import com.zdmj.resumeService.dto.StudentCapabilityProfileResponse;
 import com.zdmj.resumeService.entity.StudentCapabilityProfile;
 import com.zdmj.resumeService.mapper.StudentCapabilityProfileMapper;
@@ -145,7 +145,7 @@ public class StudentCapabilityProfileServiceImpl implements StudentCapabilityPro
      */
     @Override
     @Transactional(propagation = Propagation.NEVER)
-    public StudentCapabilityProfileResponse generateProfile(CurrentActor actor, CapabilityProfileGenerateRequest reqDTO) {
+    public StudentCapabilityProfileResponse generateProfile(CurrentActor actor, ResumeTextRequest reqDTO) {
         String sourceText = resolveSourceText(reqDTO);
         configChecker.requireConfig(actor);
         return generateFromText(actor, sourceText);
@@ -322,12 +322,12 @@ public class StudentCapabilityProfileServiceImpl implements StudentCapabilityPro
     }
 
     /**
-     * 解析简历文本
-     * @param actor 已认证操作者，包含用户编号
-     * @param reqDTO 简历生成请求DTO
+     * 从画像生成请求中读取简历纯文本。
+     *
+     * @param reqDTO 简历纯文本请求
      * @return 简历文本
      */
-    private String resolveSourceText(CapabilityProfileGenerateRequest reqDTO) {
+    private String resolveSourceText(ResumeTextRequest reqDTO) {
         String sourceText;
         if (StringUtils.hasText(reqDTO.rawText())) {
             log.info("从纯文本解析内容");

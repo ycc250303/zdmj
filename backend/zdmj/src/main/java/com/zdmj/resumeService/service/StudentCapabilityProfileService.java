@@ -1,7 +1,7 @@
 package com.zdmj.resumeService.service;
 
 import com.zdmj.common.context.CurrentActor;
-import com.zdmj.resumeService.dto.CapabilityProfileGenerateRequest;
+import com.zdmj.resumeService.dto.ResumeTextRequest;
 import com.zdmj.resumeService.dto.StudentCapabilityProfileResponse;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -34,7 +34,7 @@ public interface StudentCapabilityProfileService {
      * @return 生成后的画像
      * @throws com.zdmj.common.exception.BusinessException 文本为空、生成失败或分析期间画像已经更新
      */
-    StudentCapabilityProfileResponse generateProfile(CurrentActor actor, CapabilityProfileGenerateRequest reqDTO);
+    StudentCapabilityProfileResponse generateProfile(CurrentActor actor, ResumeTextRequest reqDTO);
 
     /**
      * 从上传文件提取文本后生成画像，不保存文件，使用与纯文本入口相同的 CAS 保存规则。

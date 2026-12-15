@@ -42,7 +42,7 @@ class AwardServiceImplTest {
     void awards_新增_填写归属与业务字段() {
         doAnswer(call -> { Award item = call.getArgument(0); item.setId(10L); return 1; }).when(awardMapper).insert(any(Award.class));
         Long id = null;
-        service.replaceAll(actor, List.of(new AwardRequest(id, "奖项", LocalDate.of(2020, 1, 1), null)));
+        service.replaceAll(actor, List.of(new ResumeAward(id, "奖项", LocalDate.of(2020, 1, 1), null)));
         var capture = ArgumentCaptor.forClass(Award.class);
         verify(awardMapper).insert(capture.capture());
         assertThat(capture.getValue().getUserId()).isEqualTo(1L);
@@ -56,8 +56,8 @@ class AwardServiceImplTest {
         Award existing = new Award(); existing.setId(id); existing.setUserId(1L);
         when(awardMapper.selectByUserId(1L)).thenReturn(List.of(existing));
         when(awardMapper.replaceOwned(eq(1L), any(), any())).thenReturn(1);
-        service.replaceAll(actor, List.of(new AwardRequest(id, "奖项", LocalDate.of(2020, 1, 1), null)));
-        var capture = ArgumentCaptor.forClass(AwardRequest.class);
+        service.replaceAll(actor, List.of(new ResumeAward(id, "奖项", LocalDate.of(2020, 1, 1), null)));
+        var capture = ArgumentCaptor.forClass(ResumeAward.class);
         verify(awardMapper).replaceOwned(eq(1L), capture.capture(), eq(LocalDateTime.of(2024, 1, 1, 8, 0)));
         assertThat(capture.getValue().id()).isEqualTo(10L);
     }
@@ -67,7 +67,7 @@ class AwardServiceImplTest {
     void awards_不存在_拒绝且无写入() {
         Long id = 10L;
 
-        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new AwardRequest(id, "奖项", LocalDate.of(2020, 1, 1), null))))
+        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new ResumeAward(id, "奖项", LocalDate.of(2020, 1, 1), null))))
                 .isInstanceOfSatisfying(BusinessException.class, ex -> assertThat(ex.getCode()).isEqualTo(ErrorCode.AWARD_NOT_FOUND.getCode()));
         verify(awardMapper, never()).replaceOwned(any(), any(), any());
         verify(awardMapper, never()).insert(any(Award.class));
@@ -79,7 +79,7 @@ class AwardServiceImplTest {
     void awards_他人编号_拒绝且无写入() {
         Long id = 10L;
         Award foreign = new Award(); foreign.setUserId(2L); when(awardMapper.selectById(10L)).thenReturn(foreign);
-        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new AwardRequest(id, "奖项", LocalDate.of(2020, 1, 1), null))))
+        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new ResumeAward(id, "奖项", LocalDate.of(2020, 1, 1), null))))
                 .isInstanceOfSatisfying(BusinessException.class, ex -> assertThat(ex.getCode()).isEqualTo(ErrorCode.NO_PERMISSION.getCode()));
         verify(awardMapper, never()).replaceOwned(any(), any(), any());
         verify(awardMapper, never()).insert(any(Award.class));
@@ -90,7 +90,7 @@ class AwardServiceImplTest {
     @Test
     void awards_重复编号_在删除之前拒绝() {
         Long id = 10L;
-        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new AwardRequest(id, "奖项", LocalDate.of(2020, 1, 1), null), new AwardRequest(id, "奖项", LocalDate.of(2020, 1, 1), null))))
+        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new ResumeAward(id, "奖项", LocalDate.of(2020, 1, 1), null), new ResumeAward(id, "奖项", LocalDate.of(2020, 1, 1), null))))
                 .isInstanceOfSatisfying(BusinessException.class, ex -> assertThat(ex.getCode()).isEqualTo(ErrorCode.VALIDATION_ERROR.getCode()));
         verify(awardMapper, never()).delete(any(Wrapper.class));
     }
@@ -112,7 +112,7 @@ class AwardServiceImplTest {
     void awards_新增数量异常_暴露实现异常(int affected) {
         Long id = null;
         when(awardMapper.insert(any(Award.class))).thenReturn(affected);
-        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new AwardRequest(id, "奖项", LocalDate.of(2020, 1, 1), null)))).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new ResumeAward(id, "奖项", LocalDate.of(2020, 1, 1), null)))).isInstanceOf(IllegalStateException.class);
     }
 
 
@@ -121,7 +121,7 @@ class AwardServiceImplTest {
         Long id = 10L;
         Award existing = new Award(); existing.setId(id); existing.setUserId(1L);
         when(awardMapper.selectByUserId(1L)).thenReturn(List.of(existing));
-        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new AwardRequest(id, "奖项", LocalDate.of(2020, 1, 1), null)))).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new ResumeAward(id, "奖项", LocalDate.of(2020, 1, 1), null)))).isInstanceOf(IllegalStateException.class);
     }
 
 

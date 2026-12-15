@@ -10,7 +10,7 @@ import jakarta.validation.constraints.Size;
 import java.time.LocalDate;
 
 /**
- * 工作/实习经历请求
+ * 简历工作或实习经历条目，供栏目保存、导入确认和简历查询共同使用。
  *
  * @param id 工作/实习经历ID（主键，自增，更新时不能为空）
  * @param company 公司名称（创建时不能为空）
@@ -19,7 +19,7 @@ import java.time.LocalDate;
  * @param endDate 离职时间（在职可为空）
  * @param details 工作职责/业绩（可富文本）
  */
-public record CareerRequest(
+public record ResumeCareer(
         @NotNull(message = "工作/实习经历ID不能为空", groups = UpdateGroup.class)
         Long id,
         @NotBlank(message = "公司名称不能为空", groups = CreateGroup.class)

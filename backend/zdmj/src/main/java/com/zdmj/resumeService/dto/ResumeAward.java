@@ -17,7 +17,7 @@ import java.time.LocalDate;
  * @param awardDate 获奖日期，格式为 yyyy-MM-dd；创建时必填
  * @param description 奖项说明；完整保存时省略或为 null 清空
  */
-public record AwardRequest(
+public record ResumeAward(
         @NotNull(message = "获奖信息ID不能为空", groups = UpdateGroup.class)
         Long id,
         @NotBlank(message = "奖项名称不能为空", groups = CreateGroup.class)

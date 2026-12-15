@@ -19,7 +19,7 @@ import com.zdmj.modelService.api.ModelRequest;
 import com.zdmj.modelService.api.UserLlmConfigChecker;
 import com.zdmj.resumeService.api.StudentCapabilityScoreDetail;
 import com.zdmj.resumeService.api.StudentCapabilitySuggestion;
-import com.zdmj.resumeService.dto.CapabilityProfileGenerateRequest;
+import com.zdmj.resumeService.dto.ResumeTextRequest;
 import com.zdmj.resumeService.dto.StudentCapabilityProfileResponse;
 import com.zdmj.resumeService.entity.StudentCapabilityProfile;
 import com.zdmj.resumeService.mapper.StudentCapabilityProfileMapper;
@@ -177,7 +177,7 @@ class StudentCapabilityProfileServiceImplTest {
 
     @Test
     void generateProfile_missingInput_shouldThrow400AndSkipLlm() {
-        CapabilityProfileGenerateRequest req = new CapabilityProfileGenerateRequest(null);
+        ResumeTextRequest req = new ResumeTextRequest(null);
 
         BusinessException ex = assertThrows(BusinessException.class, () -> service.generateProfile(actor, req));
 
@@ -191,7 +191,7 @@ class StudentCapabilityProfileServiceImplTest {
             "false, 大模型生成能力画像失败，请稍后重试"
     })
     void generateProfile_modelFailure_shouldReturnScenarioMessage(boolean invalidSchema, String expectedMessage) {
-        CapabilityProfileGenerateRequest req = new CapabilityProfileGenerateRequest("java spring boot redis mysql");
+        ResumeTextRequest req = new ResumeTextRequest("java spring boot redis mysql");
         RuntimeException failure = invalidSchema ? new IllegalStateException("bad schema") : new RuntimeException("timeout");
         doThrow(failure).when(modelGateway)
                 .generateStructured(any(), any(ModelRequest.class), eq(StudentCapabilityProfileResponse.class));
@@ -207,7 +207,7 @@ class StudentCapabilityProfileServiceImplTest {
     @MethodSource("profileScores")
     void generateProfile_newProfile_shouldNormalizeAndSave(StudentCapabilityScoreDetail detail,
             Integer modelScore, int expectedScore) {
-        CapabilityProfileGenerateRequest req = new CapabilityProfileGenerateRequest("java spring boot redis mysql");
+        ResumeTextRequest req = new ResumeTextRequest("java spring boot redis mysql");
 
         StudentCapabilityProfileResponse ai = new StudentCapabilityProfileResponse();
         ai.setScoreDetail(detail);
@@ -296,7 +296,7 @@ class StudentCapabilityProfileServiceImplTest {
 
     @Test
     void generateProfile_existingProfile_shouldReplaceExpectedRevision() {
-        CapabilityProfileGenerateRequest req = new CapabilityProfileGenerateRequest("java spring boot redis mysql");
+        ResumeTextRequest req = new ResumeTextRequest("java spring boot redis mysql");
 
         StudentCapabilityProfileResponse ai = new StudentCapabilityProfileResponse();
         StudentCapabilityScoreDetail detail = new StudentCapabilityScoreDetail(30,
@@ -355,7 +355,7 @@ class StudentCapabilityProfileServiceImplTest {
         }
 
         RuntimeException exception = assertThrows(RuntimeException.class, () -> service.generateProfile(actor,
-                new CapabilityProfileGenerateRequest("Java Spring Boot MySQL Redis")));
+                new ResumeTextRequest("Java Spring Boot MySQL Redis")));
 
         if (affected == 0) {
             assertEquals(ErrorCode.CAPABILITY_PROFILE_GENERATION_CONFLICT.getCode(),
@@ -379,7 +379,7 @@ class StudentCapabilityProfileServiceImplTest {
         doThrow(failure).when(transactionManager).commit(transactionStatus);
 
         assertEquals(failure, assertThrows(TransactionSystemException.class,
-                () -> service.generateProfile(actor, new CapabilityProfileGenerateRequest("Java Spring Boot MySQL Redis"))));
+                () -> service.generateProfile(actor, new ResumeTextRequest("Java Spring Boot MySQL Redis"))));
         verify(studentCapabilityProfileMapper).insertIfAbsent(any());
     }
 
@@ -445,7 +445,7 @@ class StudentCapabilityProfileServiceImplTest {
         doReturn(dto).when(modelGateway).generateStructured(any(), any(), eq(StudentCapabilityProfileResponse.class));
 
         BusinessException ex = assertThrows(BusinessException.class,
-                () -> service.generateProfile(actor, new CapabilityProfileGenerateRequest("Java Spring Boot MySQL Redis")));
+                () -> service.generateProfile(actor, new ResumeTextRequest("Java Spring Boot MySQL Redis")));
 
         assertEquals(ErrorCode.CAPABILITY_PROFILE_SCORE_INVALID.getCode(), ex.getCode());
         assertNotNull(ex.getMessage());
@@ -455,7 +455,7 @@ class StudentCapabilityProfileServiceImplTest {
 
     @Test
     void generateProfile_whenScoreSerializationFails_shouldThrowAndSkipSave() {
-        CapabilityProfileGenerateRequest req = new CapabilityProfileGenerateRequest("java spring boot redis mysql");
+        ResumeTextRequest req = new ResumeTextRequest("java spring boot redis mysql");
 
         ReflectionTestUtils.setField(service, "objectMapper", new ObjectMapper() {
             @Override

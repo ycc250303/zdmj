@@ -11,7 +11,7 @@ import jakarta.validation.constraints.Size;
  * @param homepageUrl 个人主页，最长 500 个字符
  * @param preferredWorkCity 意向工作城市，最长 255 个字符
  */
-public record ResumePersonalInfoDTO(
+public record ResumePersonalInfo(
         @Size(max = 100, message = "姓名长度不能超过100个字符")
         String name,
         @Size(max = 50, message = "电话长度不能超过50个字符")

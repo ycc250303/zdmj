@@ -105,44 +105,50 @@ public class ResumeServiceImpl implements ResumeService {
         return toContentResponse(resumeMapper.selectContentByUserId(userId));
     }
 
+    /** {@inheritDoc} */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public ResumeContentResponse saveSkills(CurrentActor actor, List<SkillRequest> items) {
+    public ResumeContentResponse saveSkills(CurrentActor actor, List<ResumeSkill> items) {
         skillService.replaceAll(actor, items);
         return toContentResponse(resumeMapper.selectContentByUserId(actor.userId()));
     }
 
+    /** {@inheritDoc} */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public ResumeContentResponse saveEducations(CurrentActor actor, List<EducationRequest> items) {
+    public ResumeContentResponse saveEducations(CurrentActor actor, List<ResumeEducation> items) {
         educationService.replaceAll(actor, items);
         return toContentResponse(resumeMapper.selectContentByUserId(actor.userId()));
     }
 
+    /** {@inheritDoc} */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public ResumeContentResponse saveCareers(CurrentActor actor, List<CareerRequest> items) {
+    public ResumeContentResponse saveCareers(CurrentActor actor, List<ResumeCareer> items) {
         careerService.replaceAll(actor, items);
         return toContentResponse(resumeMapper.selectContentByUserId(actor.userId()));
     }
 
+    /** {@inheritDoc} */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public ResumeContentResponse saveProjects(CurrentActor actor, List<ProjectExperienceRequest> items) {
+    public ResumeContentResponse saveProjects(CurrentActor actor, List<ResumeProject> items) {
         projectExperienceService.replaceAll(actor, items);
         return toContentResponse(resumeMapper.selectContentByUserId(actor.userId()));
     }
 
+    /** {@inheritDoc} */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public ResumeContentResponse saveAwards(CurrentActor actor, List<AwardRequest> items) {
+    public ResumeContentResponse saveAwards(CurrentActor actor, List<ResumeAward> items) {
         awardService.replaceAll(actor, items);
         return toContentResponse(resumeMapper.selectContentByUserId(actor.userId()));
     }
 
+    /** {@inheritDoc} */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public ResumeContentResponse savePersonalInfo(CurrentActor actor, ResumePersonalInfoDTO info) {
+    public ResumeContentResponse savePersonalInfo(CurrentActor actor, ResumePersonalInfo info) {
         sectionValidator.validateForSave(info);
         syncPersonalInfo(actor, info);
         return toContentResponse(resumeMapper.selectContentByUserId(actor.userId()));
@@ -170,13 +176,13 @@ public class ResumeServiceImpl implements ResumeService {
         if (row == null) {
             return null;
         }
-        ResumePersonalInfoDTO info = new ResumePersonalInfoDTO(row.getPersonalName(), row.getPersonalPhone(),
+        ResumePersonalInfo info = new ResumePersonalInfo(row.getPersonalName(), row.getPersonalPhone(),
                 row.getPersonalWebsite(), row.getPreferredWorkCity());
-        return new ResumeContentResponse(readSection(row.getSkills(), SkillResponse.class),
-                readSection(row.getEducations(), EducationRequest.class),
-                readSection(row.getCareers(), CareerRequest.class),
-                readSection(row.getProjects(), ProjectExperienceRequest.class),
-                readSection(row.getAwards(), AwardRequest.class), info);
+        return new ResumeContentResponse(readSection(row.getSkills(), ResumeSkill.class),
+                readSection(row.getEducations(), ResumeEducation.class),
+                readSection(row.getCareers(), ResumeCareer.class),
+                readSection(row.getProjects(), ResumeProject.class),
+                readSection(row.getAwards(), ResumeAward.class), info);
     }
 
     /**
@@ -198,7 +204,7 @@ public class ResumeServiceImpl implements ResumeService {
         }
     }
 
-    private void syncPersonalInfo(CurrentActor actor, ResumePersonalInfoDTO info) {
+    private void syncPersonalInfo(CurrentActor actor, ResumePersonalInfo info) {
         if (info == null) {
             return;
         }
@@ -216,7 +222,7 @@ public class ResumeServiceImpl implements ResumeService {
      * @return 解析后的简历
      */
     @Override
-    public ResumeImportParseResponse parseImport(CurrentActor actor, ResumeImportParseRequest request) {
+    public ResumeImportParseResponse parseImport(CurrentActor actor, ResumeTextRequest request) {
         Objects.requireNonNull(actor, "actor 不能为空");
         log.info("开始识别简历结构化字段");
 
@@ -288,7 +294,7 @@ public class ResumeServiceImpl implements ResumeService {
      * @return 去除首尾空白后的文本
      * @throws BusinessException 未提供文本或文本为空白
      */
-    private String resolveImportSourceText(ResumeImportParseRequest request) {
+    private String resolveImportSourceText(ResumeTextRequest request) {
         if (request.rawText() != null) {
             String text = request.rawText().trim();
             if (!StringUtils.hasText(text)) {

@@ -8,7 +8,7 @@ import com.zdmj.modelService.api.ModelGateway;
 import com.zdmj.modelService.api.ModelRequest;
 import com.zdmj.resumeService.api.StudentCapabilityScoreDetail;
 import com.zdmj.resumeService.api.StudentProfileReader;
-import com.zdmj.resumeService.dto.CapabilityProfileGenerateRequest;
+import com.zdmj.resumeService.dto.ResumeTextRequest;
 import com.zdmj.resumeService.dto.StudentCapabilityProfileResponse;
 import com.zdmj.resumeService.entity.StudentCapabilityProfile;
 import com.zdmj.resumeService.mapper.StudentCapabilityProfileMapper;
@@ -285,7 +285,7 @@ class ProfileCasIT extends IntegrationTestBase {
             if (upload) {
                 profileService.generateProfile(actor, textFile("Java Spring Boot MySQL Redis"));
             } else {
-                profileService.generateProfile(actor, new CapabilityProfileGenerateRequest("Java Spring Boot MySQL Redis"));
+                profileService.generateProfile(actor, new ResumeTextRequest("Java Spring Boot MySQL Redis"));
             }
         }));
         verify(modelGateway, never()).generateStructured(any(), any(), any());

@@ -4,7 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.common.model.CreateGroup;
-import com.zdmj.resumeService.dto.ProjectExperienceRequest;
+import com.zdmj.resumeService.dto.ResumeProject;
 import com.zdmj.resumeService.entity.ProjectExperience;
 import com.zdmj.resumeService.mapper.ProjectExperienceMapper;
 import com.zdmj.resumeService.service.ProjectExperienceService;
@@ -29,15 +29,16 @@ public class ProjectExperienceServiceImpl implements ProjectExperienceService {
     private final Clock clock;
     private final ResumeSectionValidator sectionValidator;
 
+    /** {@inheritDoc} */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void replaceAll(CurrentActor actor, List<ProjectExperienceRequest> incoming) {
+    public void replaceAll(CurrentActor actor, List<ResumeProject> incoming) {
         Long userId = actor.userId();
         Objects.requireNonNull(incoming, "栏目列表不能为空");
         List<ProjectExperience> existing = projectExperienceMapper.selectByUserId(userId);
         Map<Long, ProjectExperience> owned = sectionValidator.indexById(existing, ProjectExperience::getId);
-        Set<Long> ids = sectionValidator.incomingIds(incoming, ProjectExperienceRequest::id);
-        for (ProjectExperienceRequest dto : incoming) {
+        Set<Long> ids = sectionValidator.incomingIds(incoming, ResumeProject::id);
+        for (ResumeProject dto : incoming) {
             sectionValidator.validateForSave(dto, CreateGroup.class);
             ExperienceDateValidator.rejectIfEndBeforeStart(dto.startDate(), dto.endDate(), ErrorCode.PROJECT_END_TIME_INVALID);
             if (dto.id() != null && !owned.containsKey(dto.id())) {
@@ -50,7 +51,7 @@ public class ProjectExperienceServiceImpl implements ProjectExperienceService {
                         .eq(ProjectExperience::getId, item.getId()).eq(ProjectExperience::getUserId, userId)));
             }
         }
-        for (ProjectExperienceRequest dto : incoming) {
+        for (ResumeProject dto : incoming) {
             if (dto.id() == null) {
                 ProjectExperience item = new ProjectExperience();
                 item.setUserId(userId);

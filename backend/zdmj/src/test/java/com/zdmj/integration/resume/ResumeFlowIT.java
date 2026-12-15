@@ -4,11 +4,11 @@ import tools.jackson.databind.ObjectMapper;
 import com.jayway.jsonpath.JsonPath;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.ErrorCode;
-import com.zdmj.resumeService.dto.AwardRequest;
-import com.zdmj.resumeService.dto.CareerRequest;
-import com.zdmj.resumeService.dto.EducationRequest;
-import com.zdmj.resumeService.dto.ProjectExperienceRequest;
-import com.zdmj.resumeService.dto.SkillRequest;
+import com.zdmj.resumeService.dto.ResumeAward;
+import com.zdmj.resumeService.dto.ResumeCareer;
+import com.zdmj.resumeService.dto.ResumeEducation;
+import com.zdmj.resumeService.dto.ResumeProject;
+import com.zdmj.resumeService.dto.ResumeSkill;
 import com.zdmj.resumeService.service.AwardService;
 import com.zdmj.resumeService.service.CareerService;
 import com.zdmj.resumeService.service.EducationService;
@@ -74,6 +74,24 @@ class ResumeFlowIT extends IntegrationTestBase {
         this.testUsers = testUsers;
         this.testJwt = testJwt;
         this.jdbcTemplate = jdbcTemplate;
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/resumes/import/parse", "/capability-profile/generate"})
+    void 共用文本请求_超过长度限制_两个入口均拒绝且不写业务数据(String endpoint) throws Exception {
+        User user = testUsers.createPair().userA();
+        String token = testJwt.authorize(user);
+        String request = "{\"rawText\":\"" + "文".repeat(50001) + "\"}";
+
+        ApiClient.assertProblem(api.post(token, endpoint, request), 400, 1001);
+
+        String content = ApiClient.requireOk(api.get(token, "/resumes/me/content"));
+        for (String section : List.of("skills", "educations", "careers", "projects", "awards")) {
+            assertThat(JsonPath.<List<?>>read(content, "$.data." + section)).isEmpty();
+        }
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM student_capability_profiles WHERE user_id = ?", Long.class, user.getId()))
+                .isZero();
     }
 
     @Test
@@ -267,11 +285,11 @@ class ResumeFlowIT extends IntegrationTestBase {
         try {
             Assertions.assertThatThrownBy(() -> {
                 switch (section) {
-                    case "skills" -> skillService.replaceAll(actor, items.stream().map(item -> mapper.convertValue(item, SkillRequest.class)).toList());
-                    case "educations" -> educationService.replaceAll(actor, items.stream().map(item -> mapper.convertValue(item, EducationRequest.class)).toList());
-                    case "careers" -> careerService.replaceAll(actor, items.stream().map(item -> mapper.convertValue(item, CareerRequest.class)).toList());
-                    case "projects" -> projectExperienceService.replaceAll(actor, items.stream().map(item -> mapper.convertValue(item, ProjectExperienceRequest.class)).toList());
-                    case "awards" -> awardService.replaceAll(actor, items.stream().map(item -> mapper.convertValue(item, AwardRequest.class)).toList());
+                    case "skills" -> skillService.replaceAll(actor, items.stream().map(item -> mapper.convertValue(item, ResumeSkill.class)).toList());
+                    case "educations" -> educationService.replaceAll(actor, items.stream().map(item -> mapper.convertValue(item, ResumeEducation.class)).toList());
+                    case "careers" -> careerService.replaceAll(actor, items.stream().map(item -> mapper.convertValue(item, ResumeCareer.class)).toList());
+                    case "projects" -> projectExperienceService.replaceAll(actor, items.stream().map(item -> mapper.convertValue(item, ResumeProject.class)).toList());
+                    case "awards" -> awardService.replaceAll(actor, items.stream().map(item -> mapper.convertValue(item, ResumeAward.class)).toList());
                     default -> throw new IllegalArgumentException("未知栏目: " + section);
                 }
             }).isInstanceOf(DataIntegrityViolationException.class);

@@ -42,7 +42,7 @@ class EducationServiceImplTest {
     void educations_新增_填写归属与业务字段() {
         doAnswer(call -> { Education item = call.getArgument(0); item.setId(10L); return 1; }).when(educationMapper).insert(any(Education.class));
         Long id = null;
-        service.replaceAll(actor, List.of(new EducationRequest(id, "测试大学", "计算机", 3, LocalDate.of(2020, 1, 1), null, null)));
+        service.replaceAll(actor, List.of(new ResumeEducation(id, "测试大学", "计算机", 3, LocalDate.of(2020, 1, 1), null, null)));
         var capture = ArgumentCaptor.forClass(Education.class);
         verify(educationMapper).insert(capture.capture());
         assertThat(capture.getValue().getUserId()).isEqualTo(1L);
@@ -57,8 +57,8 @@ class EducationServiceImplTest {
         Education existing = new Education(); existing.setId(id); existing.setUserId(1L);
         when(educationMapper.selectByUserId(1L)).thenReturn(List.of(existing));
         when(educationMapper.replaceOwned(eq(1L), any(), any())).thenReturn(1);
-        service.replaceAll(actor, List.of(new EducationRequest(id, "测试大学", "计算机", 3, LocalDate.of(2020, 1, 1), null, null)));
-        var capture = ArgumentCaptor.forClass(EducationRequest.class);
+        service.replaceAll(actor, List.of(new ResumeEducation(id, "测试大学", "计算机", 3, LocalDate.of(2020, 1, 1), null, null)));
+        var capture = ArgumentCaptor.forClass(ResumeEducation.class);
         verify(educationMapper).replaceOwned(eq(1L), capture.capture(), eq(LocalDateTime.of(2024, 1, 1, 8, 0)));
         assertThat(capture.getValue().id()).isEqualTo(10L);
     }
@@ -68,7 +68,7 @@ class EducationServiceImplTest {
     void educations_不存在_拒绝且无写入() {
         Long id = 10L;
 
-        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new EducationRequest(id, "测试大学", "计算机", 3, LocalDate.of(2020, 1, 1), null, null))))
+        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new ResumeEducation(id, "测试大学", "计算机", 3, LocalDate.of(2020, 1, 1), null, null))))
                 .isInstanceOfSatisfying(BusinessException.class, ex -> assertThat(ex.getCode()).isEqualTo(ErrorCode.EDUCATION_NOT_FOUND.getCode()));
         verify(educationMapper, never()).replaceOwned(any(), any(), any());
         verify(educationMapper, never()).insert(any(Education.class));
@@ -80,7 +80,7 @@ class EducationServiceImplTest {
     void educations_他人编号_拒绝且无写入() {
         Long id = 10L;
         Education foreign = new Education(); foreign.setUserId(2L); when(educationMapper.selectById(10L)).thenReturn(foreign);
-        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new EducationRequest(id, "测试大学", "计算机", 3, LocalDate.of(2020, 1, 1), null, null))))
+        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new ResumeEducation(id, "测试大学", "计算机", 3, LocalDate.of(2020, 1, 1), null, null))))
                 .isInstanceOfSatisfying(BusinessException.class, ex -> assertThat(ex.getCode()).isEqualTo(ErrorCode.NO_PERMISSION.getCode()));
         verify(educationMapper, never()).replaceOwned(any(), any(), any());
         verify(educationMapper, never()).insert(any(Education.class));
@@ -91,7 +91,7 @@ class EducationServiceImplTest {
     @Test
     void educations_重复编号_在删除之前拒绝() {
         Long id = 10L;
-        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new EducationRequest(id, "测试大学", "计算机", 3, LocalDate.of(2020, 1, 1), null, null), new EducationRequest(id, "测试大学", "计算机", 3, LocalDate.of(2020, 1, 1), null, null))))
+        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new ResumeEducation(id, "测试大学", "计算机", 3, LocalDate.of(2020, 1, 1), null, null), new ResumeEducation(id, "测试大学", "计算机", 3, LocalDate.of(2020, 1, 1), null, null))))
                 .isInstanceOfSatisfying(BusinessException.class, ex -> assertThat(ex.getCode()).isEqualTo(ErrorCode.VALIDATION_ERROR.getCode()));
         verify(educationMapper, never()).delete(any(Wrapper.class));
     }
@@ -113,7 +113,7 @@ class EducationServiceImplTest {
     void educations_新增数量异常_暴露实现异常(int affected) {
         Long id = null;
         when(educationMapper.insert(any(Education.class))).thenReturn(affected);
-        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new EducationRequest(id, "测试大学", "计算机", 3, LocalDate.of(2020, 1, 1), null, null)))).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new ResumeEducation(id, "测试大学", "计算机", 3, LocalDate.of(2020, 1, 1), null, null)))).isInstanceOf(IllegalStateException.class);
     }
 
 
@@ -122,7 +122,7 @@ class EducationServiceImplTest {
         Long id = 10L;
         Education existing = new Education(); existing.setId(id); existing.setUserId(1L);
         when(educationMapper.selectByUserId(1L)).thenReturn(List.of(existing));
-        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new EducationRequest(id, "测试大学", "计算机", 3, LocalDate.of(2020, 1, 1), null, null)))).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new ResumeEducation(id, "测试大学", "计算机", 3, LocalDate.of(2020, 1, 1), null, null)))).isInstanceOf(IllegalStateException.class);
     }
 
 
@@ -138,7 +138,7 @@ class EducationServiceImplTest {
     void 经历日期_结束早于开始_新增与更新均拒绝() {
         LocalDate start = LocalDate.of(2024, 1, 1), end = start.minusDays(1);
         for (Long id : Arrays.asList(null, 10L)) {
-            assertThatThrownBy(() -> service.replaceAll(actor, List.of(new EducationRequest(id,"大学","专业",3,start,end,null))))
+            assertThatThrownBy(() -> service.replaceAll(actor, List.of(new ResumeEducation(id,"大学","专业",3,start,end,null))))
                     .isInstanceOfSatisfying(BusinessException.class, ex -> assertThat(ex.getCode()).isEqualTo(ErrorCode.EDUCATION_GRADUATE_TIME_INVALID.getCode()));
         }
     }

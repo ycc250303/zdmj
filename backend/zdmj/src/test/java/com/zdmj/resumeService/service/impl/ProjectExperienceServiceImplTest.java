@@ -42,7 +42,7 @@ class ProjectExperienceServiceImplTest {
     void projects_新增_填写归属与业务字段() {
         doAnswer(call -> { ProjectExperience item = call.getArgument(0); item.setId(10L); return 1; }).when(projectExperienceMapper).insert(any(ProjectExperience.class));
         Long id = null;
-        service.replaceAll(actor, List.of(new ProjectExperienceRequest(id, "项目", LocalDate.of(2020, 1, 1), null, "开发", "描述", "贡献", List.of(), List.of(), null)));
+        service.replaceAll(actor, List.of(new ResumeProject(id, "项目", LocalDate.of(2020, 1, 1), null, "开发", "描述", "贡献", List.of(), List.of(), null)));
         var capture = ArgumentCaptor.forClass(ProjectExperience.class);
         verify(projectExperienceMapper).insert(capture.capture());
         assertThat(capture.getValue().getUserId()).isEqualTo(1L);
@@ -58,8 +58,8 @@ class ProjectExperienceServiceImplTest {
         ProjectExperience existing = new ProjectExperience(); existing.setId(id); existing.setUserId(1L);
         when(projectExperienceMapper.selectByUserId(1L)).thenReturn(List.of(existing));
         when(projectExperienceMapper.replaceOwned(eq(1L), any(), any())).thenReturn(1);
-        service.replaceAll(actor, List.of(new ProjectExperienceRequest(id, "项目", LocalDate.of(2020, 1, 1), null, "开发", "描述", "贡献", List.of(), List.of(), null)));
-        var capture = ArgumentCaptor.forClass(ProjectExperienceRequest.class);
+        service.replaceAll(actor, List.of(new ResumeProject(id, "项目", LocalDate.of(2020, 1, 1), null, "开发", "描述", "贡献", List.of(), List.of(), null)));
+        var capture = ArgumentCaptor.forClass(ResumeProject.class);
         verify(projectExperienceMapper).replaceOwned(eq(1L), capture.capture(), eq(LocalDateTime.of(2024, 1, 1, 8, 0)));
         assertThat(capture.getValue().id()).isEqualTo(10L);
     }
@@ -69,7 +69,7 @@ class ProjectExperienceServiceImplTest {
     void projects_不存在_拒绝且无写入() {
         Long id = 10L;
 
-        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new ProjectExperienceRequest(id, "项目", LocalDate.of(2020, 1, 1), null, "开发", "描述", "贡献", List.of(), List.of(), null))))
+        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new ResumeProject(id, "项目", LocalDate.of(2020, 1, 1), null, "开发", "描述", "贡献", List.of(), List.of(), null))))
                 .isInstanceOfSatisfying(BusinessException.class, ex -> assertThat(ex.getCode()).isEqualTo(ErrorCode.PROJECT_EXPERIENCE_NOT_FOUND.getCode()));
         verify(projectExperienceMapper, never()).replaceOwned(any(), any(), any());
         verify(projectExperienceMapper, never()).insert(any(ProjectExperience.class));
@@ -81,7 +81,7 @@ class ProjectExperienceServiceImplTest {
     void projects_他人编号_拒绝且无写入() {
         Long id = 10L;
         ProjectExperience foreign = new ProjectExperience(); foreign.setUserId(2L); when(projectExperienceMapper.selectById(10L)).thenReturn(foreign);
-        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new ProjectExperienceRequest(id, "项目", LocalDate.of(2020, 1, 1), null, "开发", "描述", "贡献", List.of(), List.of(), null))))
+        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new ResumeProject(id, "项目", LocalDate.of(2020, 1, 1), null, "开发", "描述", "贡献", List.of(), List.of(), null))))
                 .isInstanceOfSatisfying(BusinessException.class, ex -> assertThat(ex.getCode()).isEqualTo(ErrorCode.NO_PERMISSION.getCode()));
         verify(projectExperienceMapper, never()).replaceOwned(any(), any(), any());
         verify(projectExperienceMapper, never()).insert(any(ProjectExperience.class));
@@ -92,7 +92,7 @@ class ProjectExperienceServiceImplTest {
     @Test
     void projects_重复编号_在删除之前拒绝() {
         Long id = 10L;
-        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new ProjectExperienceRequest(id, "项目", LocalDate.of(2020, 1, 1), null, "开发", "描述", "贡献", List.of(), List.of(), null), new ProjectExperienceRequest(id, "项目", LocalDate.of(2020, 1, 1), null, "开发", "描述", "贡献", List.of(), List.of(), null))))
+        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new ResumeProject(id, "项目", LocalDate.of(2020, 1, 1), null, "开发", "描述", "贡献", List.of(), List.of(), null), new ResumeProject(id, "项目", LocalDate.of(2020, 1, 1), null, "开发", "描述", "贡献", List.of(), List.of(), null))))
                 .isInstanceOfSatisfying(BusinessException.class, ex -> assertThat(ex.getCode()).isEqualTo(ErrorCode.VALIDATION_ERROR.getCode()));
         verify(projectExperienceMapper, never()).delete(any(Wrapper.class));
     }
@@ -114,7 +114,7 @@ class ProjectExperienceServiceImplTest {
     void projects_新增数量异常_暴露实现异常(int affected) {
         Long id = null;
         when(projectExperienceMapper.insert(any(ProjectExperience.class))).thenReturn(affected);
-        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new ProjectExperienceRequest(id, "项目", LocalDate.of(2020, 1, 1), null, "开发", "描述", "贡献", List.of(), List.of(), null)))).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new ResumeProject(id, "项目", LocalDate.of(2020, 1, 1), null, "开发", "描述", "贡献", List.of(), List.of(), null)))).isInstanceOf(IllegalStateException.class);
     }
 
 
@@ -123,7 +123,7 @@ class ProjectExperienceServiceImplTest {
         Long id = 10L;
         ProjectExperience existing = new ProjectExperience(); existing.setId(id); existing.setUserId(1L);
         when(projectExperienceMapper.selectByUserId(1L)).thenReturn(List.of(existing));
-        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new ProjectExperienceRequest(id, "项目", LocalDate.of(2020, 1, 1), null, "开发", "描述", "贡献", List.of(), List.of(), null)))).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> service.replaceAll(actor, List.of(new ResumeProject(id, "项目", LocalDate.of(2020, 1, 1), null, "开发", "描述", "贡献", List.of(), List.of(), null)))).isInstanceOf(IllegalStateException.class);
     }
 
 
@@ -139,7 +139,7 @@ class ProjectExperienceServiceImplTest {
     void 经历日期_结束早于开始_新增与更新均拒绝() {
         LocalDate start = LocalDate.of(2024, 1, 1), end = start.minusDays(1);
         for (Long id : Arrays.asList(null, 10L)) {
-            assertThatThrownBy(() -> service.replaceAll(actor, List.of(new ProjectExperienceRequest(id,"项目",start,end,"开发","描述","贡献",null,null,null))))
+            assertThatThrownBy(() -> service.replaceAll(actor, List.of(new ResumeProject(id,"项目",start,end,"开发","描述","贡献",null,null,null))))
                     .isInstanceOfSatisfying(BusinessException.class, ex -> assertThat(ex.getCode()).isEqualTo(ErrorCode.PROJECT_END_TIME_INVALID.getCode()));
         }
     }
