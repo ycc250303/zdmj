@@ -63,7 +63,7 @@ public class PromptServiceImpl implements PromptService {
      */
     @Override
     public PromptTemplate render(ModelRequest request) {
-        String name = request.promptName();
+        String name = request.prompt().name();
         // 1.只缓存 production 标签的原始模板，成功加载后开始计时
         PromptTemplate template = cache.compute(name, (key, cached) -> {
             if (cached != null && clock.instant().isBefore(cached.getKey())) {
@@ -134,8 +134,8 @@ public class PromptServiceImpl implements PromptService {
         return VARIABLE.matcher(text).replaceAll(match -> {
             String key = match.group(1);
             Object value = "message".equals(key) ? request.message()
-                    : request.promptVars() == null ? null : request.promptVars().get(key);
-            Assert.state(value != null, "提示词 " + request.promptName() + " 缺少变量 " + key);
+                    : request.prompt().variables().get(key);
+            Assert.state(value != null, "提示词 " + request.prompt().name() + " 缺少变量 " + key);
             return Matcher.quoteReplacement(value.toString());
         });
     }

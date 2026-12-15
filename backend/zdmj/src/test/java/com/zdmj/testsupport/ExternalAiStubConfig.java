@@ -143,13 +143,13 @@ public class ExternalAiStubConfig {
     @Primary
     PromptService testPromptService() {
         return request -> {
-            String name = request.promptName();
+            String name = request.prompt().name();
             String system = switch (name) {
                 case "job-detect" -> "你是岗位分类器";
                 case "career-report/generate" -> "请生成结构化职业发展报告";
                 case "career-report/polish" -> "请对以下职业发展报告进行润色";
                 case "career-report/integrity-check" -> "请检查这份职业发展报告是否完整且可执行";
-                case "knowledgebase-rag-system" -> "测试资料：" + request.promptVars().get("context");
+                case "knowledgebase-rag-system" -> "测试资料：" + request.prompt().variables().get("context");
                 default -> name.startsWith("resume-analysis/") ? "专项评估"
                         : name.startsWith("job-student-match/") ? "请输出 JSON" : name;
             };

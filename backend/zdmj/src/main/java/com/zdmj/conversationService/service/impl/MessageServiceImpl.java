@@ -206,11 +206,10 @@ public class MessageServiceImpl implements MessageService {
         if (messageMapper.hasProcessing(userId, request.conversationId())) {
             throw new BusinessException(ErrorCode.CONVERSATION_GENERATING);
         }
-        // 2.获取最近20条对话消息记录
+        // 2.读取最近20轮用户问题及关联回复
         List<Message> history = messageMapper.selectContextHistory(userId, request.conversationId(), 20);
         List<ModelHistoryMessage> input = new ArrayList<>();
-        StringBuilder notice = new StringBuilder();
-        // 3.遍历历史消息记录，构建输入和提示
+        // 3.按原顺序保留用户问题和已有的助手回复正文
         for (Message message : history) {
             if (message.getRole() == MessageRoleEnum.USER.getCode()) {
                 input.add(new ModelHistoryMessage(ModelMessageRole.USER, message.getContent()));
@@ -221,16 +220,6 @@ public class MessageServiceImpl implements MessageService {
                 }
                 if (!message.getContent().isBlank()) {
                     input.add(new ModelHistoryMessage(ModelMessageRole.ASSISTANT, message.getContent()));
-                }
-                if (state != MessageGenerationStatusEnum.COMPLETED) {
-                    String description = switch (state) {
-                        case FAILED -> "生成失败";
-                        case CANCELLED -> "生成已取消";
-                        case LEGACY_UNKNOWN -> "完整性未知";
-                        default -> throw new IllegalStateException("不支持的历史状态");
-                    };
-                    notice.append("序号").append(message.getSequence()).append("的助手回复")
-                            .append(description).append("，问题和已有内容已保留。\n");
                 }
             }
         }
@@ -280,8 +269,7 @@ public class MessageServiceImpl implements MessageService {
             } catch (IllegalArgumentException exception) {
                 throw new IllegalStateException("会话检索配置非法，conversationId=" + request.conversationId(), exception);
             }
-            return new AgentRequest(request.conversationId(), request.message(), input, notice.toString(),
-                    documentIds, useSystemKnowledge);
+            return new AgentRequest(request.conversationId(), request.message(), input, documentIds, useSystemKnowledge);
         };
     }
 

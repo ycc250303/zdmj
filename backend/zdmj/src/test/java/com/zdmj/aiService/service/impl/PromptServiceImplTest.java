@@ -2,6 +2,7 @@ package com.zdmj.aiService.service.impl;
 
 import com.sun.net.httpserver.HttpServer;
 import com.zdmj.llmService.api.ModelRequest;
+import com.zdmj.llmService.api.PromptSpec;
 import com.zdmj.llmService.service.impl.PromptServiceImpl;
 import com.zdmj.testsupport.MutableClock;
 import java.net.InetSocketAddress;
@@ -65,7 +66,7 @@ class PromptServiceImplTest {
         String name = "knowledgebase-rag-system";
         response = text(1, "资料 {{context}}");
         String privateData = "$1\\文档 {{message}}";
-        var result = service.render(new ModelRequest("问题", name, Map.of("context", privateData)));
+        var result = service.render(new ModelRequest("问题", PromptSpec.of(name, Map.of("context", privateData))));
         assertThat(result.system()).isEqualTo("资料 " + privateData);
         assertThat(result.userMessage()).isNull();
         assertThat(result.version()).isOne();
@@ -73,7 +74,7 @@ class PromptServiceImplTest {
         assertThat(path).isEqualTo("/api/public/v2/prompts/knowledgebase-rag-system?label=production");
         response = text(2, "新资料 {{context}}");
         clock.setInstant(Instant.EPOCH.plusSeconds(59));
-        var next = new ModelRequest("问题", name, Map.of("context", "乙"));
+        var next = new ModelRequest("问题", PromptSpec.of(name, Map.of("context", "乙")));
         assertThat(service.render(next).system()).isEqualTo("资料 乙");
         assertThat(reads.get()).isOne();
         clock.setInstant(Instant.EPOCH.plusSeconds(60));
@@ -98,9 +99,9 @@ class PromptServiceImplTest {
                 "config", Map.of("temperature", "ignored", "max_tokens", 0),
                 "prompt", List.of(Map.of("role", "system", "content", "日期 {{currentDate}}，示例 {\"a\":1}"),
                         Map.of("role", "user", "content", "{{ currentDate }} 报告：{{message}}")));
-        assertThatThrownBy(() -> service.render(new ModelRequest("输入", name, null)))
+        assertThatThrownBy(() -> service.render(new ModelRequest("输入", PromptSpec.of(name))))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("currentDate");
-        var result = service.render(new ModelRequest("原始{{currentDate}}", name, Map.of("currentDate", "今天")));
+        var result = service.render(new ModelRequest("原始{{currentDate}}", PromptSpec.of(name, Map.of("currentDate", "今天"))));
         assertThat(result.system()).isEqualTo("日期 今天，示例 {\"a\":1}");
         assertThat(result.userMessage()).isEqualTo("今天 报告：原始{{currentDate}}");
         assertThat(path).isEqualTo("/api/public/v2/prompts/career-report%2Fgenerate?label=production");
@@ -109,7 +110,7 @@ class PromptServiceImplTest {
     @Test
     void 查询改写从本轮消息取值且只允许一个输入占位符() {
         String name = "knowledgebase-query-rewrite";
-        var request = new ModelRequest("Java {{message}}", name, null);
+        var request = new ModelRequest("Java {{message}}", PromptSpec.of(name));
         for (String user : List.of("{{question}}", "{{message}} {{message}}")) {
             response = rewrite(user);
             assertThatThrownBy(() -> service.render(request)).isInstanceOf(IllegalStateException.class)
@@ -126,7 +127,7 @@ class PromptServiceImplTest {
 
     @Test
     void 到期加载失败立即报错且不返回旧版本() {
-        var request = new ModelRequest("问", "knowledgebase-rag-system", Map.of("context", "内容"));
+        var request = new ModelRequest("问", PromptSpec.of("knowledgebase-rag-system", Map.of("context", "内容")));
         response = text(1, "{{context}}");
         service.render(request);
         clock.setInstant(Instant.EPOCH.plusSeconds(60));
@@ -140,7 +141,7 @@ class PromptServiceImplTest {
 
     @Test
     void 拒绝无效版本错误类型和无效正文() {
-        var request = new ModelRequest("问", "knowledgebase-rag-system", Map.of("context", "资料"));
+        var request = new ModelRequest("问", PromptSpec.of("knowledgebase-rag-system", Map.of("context", "资料")));
         response = text(0, "{{context}}");
         assertThatThrownBy(() -> service.render(request)).isInstanceOf(IllegalStateException.class).hasMessageContaining("版本");
         response = text(1, "遗漏知识变量");
@@ -148,7 +149,7 @@ class PromptServiceImplTest {
                 .hasMessageContaining("context");
         response = text(1, "");
         assertThatThrownBy(() -> service.render(request)).isInstanceOf(IllegalStateException.class);
-        response = Map.of("name", request.promptName(), "version", 1, "type", "chat",
+        response = Map.of("name", request.prompt().name(), "version", 1, "type", "chat",
                 "prompt", List.of());
         assertThatThrownBy(() -> service.render(request)).isInstanceOf(IllegalStateException.class);
     }

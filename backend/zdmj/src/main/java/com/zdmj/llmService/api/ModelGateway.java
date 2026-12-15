@@ -36,7 +36,7 @@ public interface ModelGateway {
     <T> T generateStructured(CurrentActor actor, ModelRequest request, Class<T> outputType);
 
     /**
-     * 按用户配置流式生成，历史与完成情况由调用方显式提供，网关不持久化历史。
+     * 按用户配置流式生成，历史消息由调用方显式提供，网关不持久化历史。
      *
      * @param actor   已认证操作者
      * @param request 包含当前问题、历史快照与系统提示词的输入

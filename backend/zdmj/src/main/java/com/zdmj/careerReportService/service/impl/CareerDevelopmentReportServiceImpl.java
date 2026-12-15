@@ -23,6 +23,7 @@ import com.zdmj.knowledgeService.api.KnowledgeRagService;
 import com.zdmj.knowledgeService.api.KnowledgeReference;
 import com.zdmj.llmService.api.ModelGateway;
 import com.zdmj.llmService.api.ModelRequest;
+import com.zdmj.llmService.api.PromptSpec;
 import com.zdmj.llmService.api.PromptName;
 import com.zdmj.llmService.api.UserLlmConfigChecker;
 import com.zdmj.matchService.api.JobMatchAnalysis;
@@ -182,7 +183,7 @@ public class CareerDevelopmentReportServiceImpl
 
         CareerReportCheckResponse modelCheck = modelGateway.generateStructured(actor,
                 new ModelRequest(toJson(reportContent),
-                        PromptName.CAREER_REPORT_INTEGRITY_CHECK.key(), null), CareerReportCheckResponse.class);
+                        PromptSpec.of(PromptName.CAREER_REPORT_INTEGRITY_CHECK.key())), CareerReportCheckResponse.class);
         CareerReportCheckResponse check = mergeIntegrityChecks(local, modelCheck);
         Integer completenessScore = check.completenessScore();
         String qualityFlags = toJson(qualityFlags(check));
@@ -254,7 +255,7 @@ public class CareerDevelopmentReportServiceImpl
         LlmReportPayload payload;
         try {
             payload = modelGateway.generateStructured(actor,
-                    new ModelRequest(message, prompt, variables), LlmReportPayload.class);
+                    new ModelRequest(message, PromptSpec.of(prompt, variables)), LlmReportPayload.class);
         } catch (RuntimeException exception) {
             throw new BusinessException(failure, exception);
         }

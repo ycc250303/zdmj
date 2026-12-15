@@ -8,6 +8,7 @@ import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.llmService.api.ModelGateway;
 import com.zdmj.llmService.api.ModelRequest;
+import com.zdmj.llmService.api.PromptSpec;
 import com.zdmj.llmService.api.PromptName;
 import com.zdmj.llmService.api.UserLlmConfigChecker;
 import com.zdmj.common.document.DocumentTextExtractor;
@@ -236,7 +237,7 @@ public class ResumeServiceImpl implements ResumeService {
         try {
             parsed = modelGateway.generateStructured(
                     actor,
-                    new ModelRequest(sourceText, PromptName.RESUME_IMPORT_PARSE.key(), null), ResumeImportParseResponse.class);
+                    new ModelRequest(sourceText, PromptSpec.of(PromptName.RESUME_IMPORT_PARSE.key())), ResumeImportParseResponse.class);
         } catch (BusinessException e) {
             throw e;
         } catch (IllegalStateException e) {

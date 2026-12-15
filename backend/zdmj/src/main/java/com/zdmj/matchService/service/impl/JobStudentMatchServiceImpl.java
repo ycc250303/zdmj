@@ -19,6 +19,7 @@ import com.zdmj.jobService.api.JobRoleDetectionResult;
 import com.zdmj.jobService.api.JobRoleDetectionService;
 import com.zdmj.llmService.api.ModelGateway;
 import com.zdmj.llmService.api.ModelRequest;
+import com.zdmj.llmService.api.PromptSpec;
 import com.zdmj.llmService.api.PromptName;
 import com.zdmj.llmService.api.UserLlmConfigChecker;
 import com.zdmj.matchService.api.JobMatchAnalysis;
@@ -217,7 +218,7 @@ public class JobStudentMatchServiceImpl implements JobStudentMatchService, JobMa
         JobStudentMatchResponse aiResult;
         try {
             aiResult = modelGateway.generateStructured(actor,
-                    new ModelRequest(userMessage, promptName, null), JobStudentMatchResponse.class);
+                    new ModelRequest(userMessage, PromptSpec.of(promptName)), JobStudentMatchResponse.class);
         } catch (IllegalStateException e) {
             log.error("人岗匹配结构化输出解析失败 jobId={} userId={}", jobId, userId, e);
             throw new BusinessException(ErrorCode.MATCH_GENERATION_FAILED);

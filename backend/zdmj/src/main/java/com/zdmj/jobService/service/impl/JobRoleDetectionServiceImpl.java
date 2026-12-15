@@ -8,6 +8,7 @@ import com.zdmj.jobService.dto.JobRoleModelResponse;
 import com.zdmj.jobService.dto.JobRoleScore;
 import com.zdmj.llmService.api.ModelGateway;
 import com.zdmj.llmService.api.ModelRequest;
+import com.zdmj.llmService.api.PromptSpec;
 import com.zdmj.llmService.api.PromptName;
 
 import java.util.Locale;
@@ -45,7 +46,7 @@ public final class JobRoleDetectionServiceImpl implements JobRoleDetectionServic
         }
 
         JobRoleModelResponse result = modelGateway.generateStructured(actor,
-                new ModelRequest(text, PromptName.JOB_DETECT.key(), null), JobRoleModelResponse.class);
+                new ModelRequest(text, PromptSpec.of(PromptName.JOB_DETECT.key())), JobRoleModelResponse.class);
         if (result == null || !StringUtils.hasText(result.roleCode())) {
             throw new IllegalStateException("模型未返回岗位方向");
         }

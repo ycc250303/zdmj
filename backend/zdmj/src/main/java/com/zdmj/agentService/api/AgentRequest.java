@@ -9,7 +9,6 @@ import java.util.List;
  * @param conversationId 已校验归属的会话编号
  * @param message 当前用户问题，历史中不再重复包含本条消息
  * @param history 按时间正序排列的历史消息
- * @param historyNotice 历史回复完成情况，无需说明时为空字符串
  * @param ragDocumentIds 个人文档范围，null 表示全部，空列表表示关闭，非空列表表示指定文档
  * @param useSystemKnowledge 是否允许检索系统知识库
  */
@@ -17,7 +16,6 @@ public record AgentRequest(
         Long conversationId,
         String message,
         List<ModelHistoryMessage> history,
-        String historyNotice,
         List<Long> ragDocumentIds,
         boolean useSystemKnowledge) {
 
@@ -27,7 +25,6 @@ public record AgentRequest(
      * @param conversationId 已校验归属的会话编号
      * @param message 当前用户问题
      * @param history 有序历史消息
-     * @param historyNotice 历史回复完成情况
      * @param ragDocumentIds 个人文档范围，null 表示全部，空列表表示关闭
      * @param useSystemKnowledge 是否允许检索系统知识库
      */

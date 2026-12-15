@@ -144,7 +144,7 @@ class CareerDevelopmentReportServiceImplTest {
 
         doAnswer(invocation -> {
             ModelRequest request = invocation.getArgument(1, ModelRequest.class);
-            assertThat(request.promptVars()).containsEntry("currentDate", "2024-09-02");
+            assertThat(request.prompt().variables()).containsEntry("currentDate", "2024-09-02");
             assertThat(request.message()).contains("## 当前日期（北京时间）\n2024-09-02");
             assertThat(request.message()).contains("## 岗位信息");
             assertThat(request.message()).contains("## 人岗匹配");
@@ -308,7 +308,7 @@ class CareerDevelopmentReportServiceImplTest {
         stubOwnedReport();
         doAnswer(invocation -> {
             ModelRequest request = invocation.getArgument(1, ModelRequest.class);
-            assertThat(request.promptVars()).containsEntry("currentDate", "2024-09-02");
+            assertThat(request.prompt().variables()).containsEntry("currentDate", "2024-09-02");
             assertThat(request.message()).contains("## 当前日期（北京时间）\n2024-09-02");
             if (scenario.equals("nullPayload")) {
                 return null;

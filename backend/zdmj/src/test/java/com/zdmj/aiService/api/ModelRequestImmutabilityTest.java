@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test;
 import com.zdmj.llmService.api.ModelHistoryMessage;
 import com.zdmj.llmService.api.ModelMessageRole;
 import com.zdmj.llmService.api.ModelRequest;
+import com.zdmj.llmService.api.PromptSpec;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -21,10 +22,10 @@ class ModelRequestImmutabilityTest {
         var history = new ArrayList<ModelHistoryMessage>();
         var message = new ModelHistoryMessage(ModelMessageRole.USER, "任务");
         history.add(message);
-        var text = new ModelRequest("消息", "system", original, history, "生成失败");
+        var text = new ModelRequest("消息", PromptSpec.of("system", original), history);
         original.clear();
         history.clear();
-        Map<String, Object> variables = text.promptVars();
+        Map<String, Object> variables = text.prompt().variables();
         assertEquals("原始问题", variables.get("question"));
         assertTrue(variables.containsKey("optional"));
         assertNull(variables.get("optional"));
@@ -34,23 +35,29 @@ class ModelRequestImmutabilityTest {
     }
 
     @Test
-    void nullVariablesRemainNull() {
-        var request = new ModelRequest("消息", "system", null);
-        assertNull(request.promptVars());
+    void requestWithoutVariablesUsesImmutableEmptyMap() {
+        var request = new ModelRequest("消息", PromptSpec.of("system"));
+        assertEquals(Map.of(), request.prompt().variables());
+        assertThrows(UnsupportedOperationException.class,
+                () -> request.prompt().variables().put("context", "资料"));
         assertEquals(List.of(), request.history());
-        assertEquals("", request.historyNotice());
     }
 
     @Test
     void requestRequiresPromptName() {
-        assertThrows(IllegalArgumentException.class, () -> new ModelRequest("继续", null, null));
-        assertThrows(IllegalArgumentException.class, () -> new ModelRequest("继续", " ", null));
+        assertThrows(IllegalArgumentException.class, () -> new ModelRequest("继续", PromptSpec.of(null)));
+        assertThrows(IllegalArgumentException.class, () -> new ModelRequest("继续", PromptSpec.of(" ")));
+    }
+
+    @Test
+    void requestRejectsMissingPromptAndVariableMap() {
+        assertThrows(NullPointerException.class, () -> new ModelRequest("继续", null));
+        assertThrows(NullPointerException.class, () -> PromptSpec.of("system", null));
     }
 
     @Test
     void requestRejectsInvalidHistory() {
-        assertThrows(NullPointerException.class, () -> new ModelRequest("继续", "system", null, null, ""));
-        assertThrows(NullPointerException.class, () -> new ModelRequest("继续", "system", null, List.of(), null));
+        assertThrows(NullPointerException.class, () -> new ModelRequest("继续", PromptSpec.of("system"), null));
         assertThrows(NullPointerException.class, () -> new ModelHistoryMessage(null, "任务"));
         assertThrows(IllegalArgumentException.class,
                 () -> new ModelHistoryMessage(ModelMessageRole.USER, " "));

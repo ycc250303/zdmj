@@ -43,7 +43,7 @@ class JobRoleDetectionServiceImplTest {
     private void response(String code, Double confidence) {
         var response = new JobRoleModelResponse(code, confidence, "识别依据");
         doReturn(response).when(gateway).generateStructured(eq(actor), argThat((ModelRequest request) ->
-                request.promptName().equals("job-detect") && request.promptVars() == null), eq(JobRoleModelResponse.class));
+                request.prompt().name().equals("job-detect") && request.prompt().variables().isEmpty()), eq(JobRoleModelResponse.class));
     }
 
     @Test

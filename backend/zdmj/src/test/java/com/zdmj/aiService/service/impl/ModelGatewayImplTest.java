@@ -11,6 +11,7 @@ import com.zdmj.llmService.service.PromptService;
 import com.zdmj.llmService.api.ModelHistoryMessage;
 import com.zdmj.llmService.api.ModelMessageRole;
 import com.zdmj.llmService.api.ModelRequest;
+import com.zdmj.llmService.api.PromptSpec;
 import com.zdmj.llmService.dto.PromptTemplate;
 import com.zdmj.llmService.dto.ResolvedModelConfig;
 import com.zdmj.llmService.enums.ModelCode;
@@ -21,7 +22,6 @@ import com.zdmj.llmService.support.ModelClientFactory;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
-import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -61,7 +61,7 @@ class ModelGatewayImplTest {
     @Test
     void 流式入口_身份缺失_立即失败() {
         BusinessException exception = assertThrows(BusinessException.class,
-                () -> gateway().stream(null, new ModelRequest("问题", "system", null)));
+                () -> gateway().stream(null, new ModelRequest("问题", PromptSpec.of("system"))));
 
         assertEquals(ErrorCode.USER_NOT_LOGIN, exception.getErrorCode());
         verifyNoInteractions(configurationReader, clients, promptService);
@@ -71,7 +71,7 @@ class ModelGatewayImplTest {
     @Test
     void 同步入口_身份缺失_立即抛出未登录异常() {
         ModelGatewayImpl gateway = gateway();
-        ModelRequest request = new ModelRequest("问题", "system", null);
+        ModelRequest request = new ModelRequest("问题", PromptSpec.of("system"));
 
         assertEquals(ErrorCode.USER_NOT_LOGIN, assertThrows(BusinessException.class,
                 () -> gateway.generate(null, request)).getErrorCode());
@@ -87,7 +87,7 @@ class ModelGatewayImplTest {
         when(configurationReader.findConfig(actor)).thenReturn(Optional.empty());
 
         BusinessException exception = assertThrows(BusinessException.class,
-                () -> gateway().stream(actor, new ModelRequest("问题", "system", null)));
+                () -> gateway().stream(actor, new ModelRequest("问题", PromptSpec.of("system"))));
 
         assertEquals(ErrorCode.USER_LLM_NOT_CONFIGURED, exception.getErrorCode());
         verify(clients, never()).buildUserModel(any(), any());
@@ -99,7 +99,7 @@ class ModelGatewayImplTest {
         ModelGatewayImpl gateway = gateway();
 
         BusinessException ex = assertThrows(BusinessException.class,
-                () -> gateway.generate(new CurrentActor(1L), new ModelRequest("hi", "system", null)));
+                () -> gateway.generate(new CurrentActor(1L), new ModelRequest("hi", PromptSpec.of("system"))));
 
         assertEquals(ErrorCode.USER_LLM_NOT_CONFIGURED.getCode(), ex.getCode());
         verify(clients, never()).buildUserModel(any(), any());
@@ -112,7 +112,7 @@ class ModelGatewayImplTest {
 
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> gateway.generateStructured(new CurrentActor(1L),
-                        new ModelRequest("resume", "resume-import-parse", null), Sample.class));
+                        new ModelRequest("resume", PromptSpec.of("resume-import-parse")), Sample.class));
 
         assertEquals(ErrorCode.USER_LLM_NOT_CONFIGURED.getCode(), ex.getCode());
         verify(clients, never()).buildUserModel(any(), any());
@@ -121,7 +121,7 @@ class ModelGatewayImplTest {
     @Test
     void operationParameters_whenMissing_shouldRejectBeforeBuildingClient() {
         ModelGatewayImpl gateway = gateway();
-        ModelRequest input = new ModelRequest("hi", "system", null);
+        ModelRequest input = new ModelRequest("hi", PromptSpec.of("system"));
 
         assertThrows(IllegalArgumentException.class,
                 () -> gateway.generateStructured(new CurrentActor(1L), input, null));
@@ -153,21 +153,19 @@ class ModelGatewayImplTest {
         var gateway = new ModelGatewayImpl(promptService, configurationReader, clients,
                 ObservationRegistry.NOOP, new AiObservations(new tools.jackson.databind.ObjectMapper(), false, "test", 20000));
 
-        assertEquals(List.of("reply"), gateway.stream(actor, new ModelRequest("first", "system", null,
-                List.of(new ModelHistoryMessage(ModelMessageRole.USER, "previous"),
-                        new ModelHistoryMessage(ModelMessageRole.ASSISTANT, "partial")),
-                "历史回复生成失败"))
+        assertEquals(List.of("reply"), gateway.stream(actor, new ModelRequest("first",
+                PromptSpec.of("system"), List.of(new ModelHistoryMessage(ModelMessageRole.USER, "previous"),
+                        new ModelHistoryMessage(ModelMessageRole.ASSISTANT, "partial"))))
                 .collectList().block(Duration.ofSeconds(5)));
-        assertEquals("reply", gateway.generate(actor, new ModelRequest("plain", "system", null)));
-        assertEquals(List.of("reply"), gateway.stream(actor, new ModelRequest("second", "system", null))
+        assertEquals("reply", gateway.generate(actor, new ModelRequest("plain", PromptSpec.of("system"))));
+        assertEquals(List.of("reply"), gateway.stream(actor, new ModelRequest("second", PromptSpec.of("system")))
                 .collectList().block(Duration.ofSeconds(5)));
         var streams = ArgumentCaptor.forClass(Prompt.class);
         verify(model, Mockito.times(2)).stream(streams.capture());
         assertEquals(List.of("previous", "partial", "first"), streams.getAllValues().getFirst().getInstructions()
                 .stream().filter(m -> m.getMessageType() != MessageType.SYSTEM)
                 .map(Message::getText).toList());
-        Assertions.assertTrue(streams.getAllValues().getFirst().getSystemMessage()
-                .getText().contains("历史回复生成失败"));
+        assertEquals("对话指令", streams.getAllValues().getFirst().getSystemMessage().getText());
         assertEquals(List.of("对话指令", "second"), streams.getAllValues().getLast().getInstructions().stream()
                 .map(Message::getText).toList());
         var prompt = ArgumentCaptor.forClass(Prompt.class);
@@ -178,7 +176,7 @@ class ModelGatewayImplTest {
         verify(clients).buildUserModel(first.model(), first.apiKey());
         verify(clients, Mockito.times(2)).buildUserModel(updated.model(), updated.apiKey());
         assertEquals(ErrorCode.USER_LLM_NOT_CONFIGURED, assertThrows(BusinessException.class,
-                () -> gateway.generate(actor, new ModelRequest("deleted", "system", null))).getErrorCode());
+                () -> gateway.generate(actor, new ModelRequest("deleted", PromptSpec.of("system")))).getErrorCode());
     }
 
     private ModelGatewayImpl gateway() {

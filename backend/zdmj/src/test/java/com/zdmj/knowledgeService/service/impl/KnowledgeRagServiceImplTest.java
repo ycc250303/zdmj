@@ -13,6 +13,7 @@ import com.zdmj.llmService.api.ModelGateway;
 import com.zdmj.llmService.api.ModelHistoryMessage;
 import com.zdmj.llmService.api.ModelMessageRole;
 import com.zdmj.llmService.api.ModelRequest;
+import com.zdmj.llmService.api.PromptSpec;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.context.AiObservations;
 import io.micrometer.observation.Observation;
@@ -211,7 +212,7 @@ class KnowledgeRagServiceImplTest {
     void 查询改写用于检索且Agent使用原问题和检索正文生成回答() {
         actor = new CurrentActor(403L);
         ragConfig.getRewrite().setEnabled(true);
-        when(modelGateway.generate(same(actor), eq(new ModelRequest("raw question", "knowledgebase-query-rewrite", null))))
+        when(modelGateway.generate(same(actor), eq(new ModelRequest("raw question", PromptSpec.of("knowledgebase-query-rewrite")))))
                 .thenReturn("rewritten question");
 
         when(embeddingService.embed(List.of("raw question", "rewritten question")))
@@ -222,8 +223,8 @@ class KnowledgeRagServiceImplTest {
         when(knowledgeVectorMapper.searchBySimilarity(eq(403L), eq(KnowledgeScopeEnum.USER.getCode()), eq("[0.3,0.4]"), anyInt()))
                 .thenReturn(List.of(hit));
         AgentRequest request = agentRequest(15L, "raw question");
-        ModelRequest answer = new ModelRequest(request.message(), "knowledgebase-rag-system",
-                Map.of("context", "命中内容"), request.history(), request.historyNotice());
+        ModelRequest answer = new ModelRequest(request.message(),
+                PromptSpec.of("knowledgebase-rag-system", Map.of("context", "命中内容")), request.history());
         when(modelGateway.stream(same(actor), eq(answer))).thenReturn(Flux.just("rewritten-rag-answer"));
 
         var knowledge = new KnowledgeRagServiceImpl(embeddingService, ragConfig,
@@ -354,7 +355,7 @@ class KnowledgeRagServiceImplTest {
     void retrieveRankedRewriteEnabled_shouldSearchRawAndRewrittenThenMerge() {
         actor = new CurrentActor(407L);
         ragConfig.getRewrite().setEnabled(true);
-        when(modelGateway.generate(same(actor), eq(new ModelRequest("raw question", "knowledgebase-query-rewrite", null))))
+        when(modelGateway.generate(same(actor), eq(new ModelRequest("raw question", PromptSpec.of("knowledgebase-query-rewrite")))))
                 .thenReturn("rewritten question");
         mockVectors(0.3f, 0.4f);
 
@@ -386,7 +387,7 @@ class KnowledgeRagServiceImplTest {
     void retrieveRankedShortQuery_shouldRewriteBecauseDualPathKeepsOriginal() {
         actor = new CurrentActor(408L);
         ragConfig.getRewrite().setEnabled(true);
-        when(modelGateway.generate(same(actor), eq(new ModelRequest("Java", "knowledgebase-query-rewrite", null))))
+        when(modelGateway.generate(same(actor), eq(new ModelRequest("Java", PromptSpec.of("knowledgebase-query-rewrite")))))
                 .thenReturn("Java 后端开发");
         mockVectors(0.3f, 0.4f);
 
@@ -777,6 +778,6 @@ class KnowledgeRagServiceImplTest {
         return new AgentRequest(conversationId, message,
                 List.of(new ModelHistoryMessage(ModelMessageRole.USER, "之前的任务"),
                         new ModelHistoryMessage(ModelMessageRole.ASSISTANT, "部分回复")),
-                "上一轮生成失败", null, false);
+                null, false);
     }
 }

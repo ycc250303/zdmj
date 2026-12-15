@@ -8,6 +8,7 @@ import com.zdmj.llmService.api.ModelGateway;
 import com.zdmj.llmService.api.ModelHistoryMessage;
 import com.zdmj.llmService.api.ModelMessageRole;
 import com.zdmj.llmService.api.ModelRequest;
+import com.zdmj.llmService.api.PromptSpec;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -43,10 +44,9 @@ class AgentServiceImplTest {
         List<ModelHistoryMessage> history = List.of(
                 new ModelHistoryMessage(ModelMessageRole.USER, "介绍项目"),
                 new ModelHistoryMessage(ModelMessageRole.ASSISTANT, "项目使用了"));
-        String notice = "序号2的助手回复生成已取消";
         var inputHistory = new ArrayList<>(history);
         List<Long> inputIds = documentIds == null ? null : new ArrayList<>(documentIds);
-        AgentRequest request = new AgentRequest(42L, "继续", inputHistory, notice, inputIds, useSystemKnowledge);
+        AgentRequest request = new AgentRequest(42L, "继续", inputHistory, inputIds, useSystemKnowledge);
         inputHistory.clear();
         if (inputIds != null) {
             inputIds.add(99L);
@@ -54,8 +54,7 @@ class AgentServiceImplTest {
 
         when(knowledge.retrieveContext(actor, 42L, "继续", documentIds, useSystemKnowledge))
                 .thenReturn("项目资料");
-        ModelRequest expected = new ModelRequest("继续", "knowledgebase-rag-system",
-                Map.of("context", "项目资料"), history, notice);
+        ModelRequest expected = new ModelRequest("继续", PromptSpec.of("knowledgebase-rag-system", Map.of("context", "项目资料")), history);
         when(gateway.stream(actor, expected)).thenReturn(Flux.just("项目", "说明"));
 
         Flux<String> answer = agent.streamAnswer(actor, request);
@@ -67,8 +66,8 @@ class AgentServiceImplTest {
 
     @Test
     void 关闭全部知识来源时跳过检索并直接回答() {
-        var request = new AgentRequest(42L, "问题", List.of(), "", List.of(), false);
-        var expected = new ModelRequest("问题", "system", null);
+        var request = new AgentRequest(42L, "问题", List.of(), List.of(), false);
+        var expected = new ModelRequest("问题", PromptSpec.of("system"));
         when(gateway.stream(actor, expected)).thenReturn(Flux.just("回答"));
 
         Flux<String> answer = agent.streamAnswer(actor, request);
@@ -81,9 +80,9 @@ class AgentServiceImplTest {
     @Test
     void 无可用正文时使用普通提示词并保留历史() {
         var history = List.of(new ModelHistoryMessage(ModelMessageRole.USER, "上次问题"));
-        var request = new AgentRequest(42L, "继续", history, "上一轮生成失败", List.of(8L), false);
+        var request = new AgentRequest(42L, "继续", history, List.of(8L), false);
         when(knowledge.retrieveContext(actor, 42L, "继续", List.of(8L), false)).thenReturn("");
-        var expected = new ModelRequest("继续", "system", null, history, "上一轮生成失败");
+        var expected = new ModelRequest("继续", PromptSpec.of("system"), history);
         when(gateway.stream(actor, expected)).thenReturn(Flux.just("回答"));
 
         assertEquals(List.of("回答"), agent.streamAnswer(actor, request).collectList().block(Duration.ofSeconds(5)));
@@ -92,7 +91,7 @@ class AgentServiceImplTest {
 
     @Test
     void 检索失败时保留原始异常且不生成回答() {
-        var request = new AgentRequest(42L, "问题", List.of(), "", List.of(8L), false);
+        var request = new AgentRequest(42L, "问题", List.of(), List.of(8L), false);
         var failure = new IllegalStateException("检索失败");
         when(knowledge.retrieveContext(actor, 42L, "问题", List.of(8L), false)).thenThrow(failure);
 

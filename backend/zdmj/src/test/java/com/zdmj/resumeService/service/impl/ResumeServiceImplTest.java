@@ -322,7 +322,7 @@ class ResumeServiceImplTest {
                 ArgumentCaptor.forClass(ModelRequest.class);
         verify(modelGateway).generateStructured(any(), parseMsg.capture(), eq(ResumeImportParseResponse.class));
         assertTrue(parseMsg.getValue().message().contains("GPA: 4.43/5.00"));
-        assertEquals("resume-import-parse", parseMsg.getValue().promptName());
+        assertEquals("resume-import-parse", parseMsg.getValue().prompt().name());
         assertEquals(3, out.getAwards().size());
         assertEquals(1, out.getAwards().stream().filter(a -> a.getName().contains("优秀学生奖学金")).count());
     }
@@ -385,7 +385,7 @@ class ResumeServiceImplTest {
                 ArgumentCaptor.forClass(ModelRequest.class);
         verify(modelGateway).generateStructured(any(), parseMsg.capture(), eq(ResumeImportParseResponse.class));
         assertEquals(16000, parseMsg.getValue().message().length());
-        assertEquals("resume-import-parse", parseMsg.getValue().promptName());
+        assertEquals("resume-import-parse", parseMsg.getValue().prompt().name());
         assertEquals(true, out.getWarnings() == null || out.getWarnings().stream().noneMatch(w -> w.contains("截断")));
     }
 
@@ -500,7 +500,7 @@ class ResumeServiceImplTest {
     }
 
     private static boolean resumeImportRequest(ModelRequest request) {
-        return "resume-import-parse".equals(request.promptName())
-                && request.promptVars() == null;
+        return "resume-import-parse".equals(request.prompt().name())
+                && request.prompt().variables().isEmpty();
     }
 }

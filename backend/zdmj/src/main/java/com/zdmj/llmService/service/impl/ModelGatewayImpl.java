@@ -11,7 +11,6 @@ import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.openai.OpenAiChatModel.ResponseFormat;
 import org.springframework.stereotype.Service;
-import org.springframework.util.StringUtils;
 import org.springframework.ai.converter.BeanOutputConverter;
 import org.springframework.ai.converter.CompositeResponseTextCleaner;
 import org.springframework.ai.converter.WhitespaceCleaner;
@@ -128,7 +127,7 @@ public class ModelGatewayImpl implements ModelGateway {
      * 通过项目级 Agent 执行当前用户的流式对话。
      *
      * @param actor   当前操作者
-     * @param request 当前问题、提示词变量、历史消息及历史完成情况
+     * @param request 当前问题、提示词变量和历史消息
      * @return 支持下游取消的增量文本流
      */
     @Override
@@ -220,11 +219,7 @@ public class ModelGatewayImpl implements ModelGateway {
         ChatClientRequestSpec spec = client.prompt();
         // 2.将模板作为已渲染正文传入，避免再次解析 JSON 或用户输入中的大括号
         spec.templateRenderer(new NoOpTemplateRenderer());
-        String system = template.system();
-        if (StringUtils.hasText(request.historyNotice())) {
-            system += "\n\n【历史回复完成情况】\n" + request.historyNotice();
-        }
-        spec.system(system);
+        spec.system(template.system());
         // 3.历史按原顺序传入，Chat 模板已包含本轮输入
         spec.messages(request.history().stream().map(message -> switch (message.role()) {
             case USER -> (Message) new UserMessage(message.content());

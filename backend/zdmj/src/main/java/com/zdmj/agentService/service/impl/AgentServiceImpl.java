@@ -6,6 +6,7 @@ import com.zdmj.common.context.CurrentActor;
 import com.zdmj.knowledgeService.api.KnowledgeRagService;
 import com.zdmj.llmService.api.ModelGateway;
 import com.zdmj.llmService.api.ModelRequest;
+import com.zdmj.llmService.api.PromptSpec;
 import com.zdmj.llmService.api.PromptName;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
@@ -39,7 +40,7 @@ public class AgentServiceImpl implements AgentService {
     }
 
     /**
-     * 根据会话授权范围获取资料，选择回答提示词，保留用户原问题和历史完成情况。
+     * 根据会话授权范围获取资料，选择回答提示词，保留用户原问题和历史消息。
      *
      * @param actor   已认证操作者
      * @param request 本轮对话输入
@@ -58,10 +59,10 @@ public class AgentServiceImpl implements AgentService {
                 : "";
 
         // 2.仅在有可用资料时使用知识增强提示词
-        return new ModelRequest(
-                request.message(),
-                context.isEmpty() ? PromptName.SYSTEM.key() : PromptName.KNOWLEDGEBASE_RAG_SYSTEM.key(),
-                context.isEmpty() ? null : Map.of("context", context),
-                request.history(), request.historyNotice());
+        if (context.isEmpty()) {
+            return new ModelRequest(request.message(), PromptSpec.of(PromptName.SYSTEM.key()), request.history());
+        }
+        return new ModelRequest(request.message(),
+                PromptSpec.of(PromptName.KNOWLEDGEBASE_RAG_SYSTEM.key(), Map.of("context", context)), request.history());
     }
 }

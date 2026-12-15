@@ -14,6 +14,7 @@ import com.zdmj.jobService.api.JobRoleDetectionResult;
 import com.zdmj.jobService.api.JobRoleDetectionService;
 import com.zdmj.llmService.api.ModelGateway;
 import com.zdmj.llmService.api.ModelRequest;
+import com.zdmj.llmService.api.PromptSpec;
 import com.zdmj.llmService.api.PromptName;
 import com.zdmj.llmService.api.UserLlmConfigChecker;
 import com.zdmj.resumeService.api.StudentCapabilityScoreDetail;
@@ -206,7 +207,7 @@ public class StudentCapabilityProfileServiceImpl implements StudentCapabilityPro
             String promptName = PromptName.RESUME_ANALYSIS.forRole(jobRole.slug());
             log.info("使用提示词: {}", promptName);
             aiResult = modelGateway.generateStructured(actor,
-                    new ModelRequest(sourceText, promptName, null), StudentCapabilityProfileResponse.class);
+                    new ModelRequest(sourceText, PromptSpec.of(promptName)), StudentCapabilityProfileResponse.class);
             normalizeProfileScores(aiResult);
         } catch (BusinessException e) {
             throw e;

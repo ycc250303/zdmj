@@ -10,6 +10,7 @@ import com.zdmj.llmService.service.PromptService;
 import com.zdmj.llmService.api.PromptName;
 import com.zdmj.llmService.dto.PromptTemplate;
 import com.zdmj.llmService.api.ModelRequest;
+import com.zdmj.llmService.api.PromptSpec;
 import com.zdmj.llmService.dto.ResolvedModelConfig;
 import com.zdmj.llmService.enums.ModelCode;
 import com.zdmj.llmService.service.UserLlmConfigService;
@@ -145,7 +146,7 @@ class ModelGatewayObservabilityTest {
         var helper = new AiObservations(objectMapper, capture, "test", 20000);
         registry.observationConfig().observationPredicate(helper).observationFilter(helper);
         var gateway = gateway(helper);
-        var request = new ModelRequest("提问 b@example.com", name, null);
+        var request = new ModelRequest("提问 b@example.com", PromptSpec.of(name));
         var root = Observation.createNotStarted("answer-conversation", registry)
                 .highCardinalityKeyValue("langfuse.session.id", "conversation:1").start();
         try (var scope = root.openScope()) {
@@ -216,7 +217,7 @@ class ModelGatewayObservabilityTest {
         var helper = new AiObservations(objectMapper, true, "test", 20000);
         registry.observationConfig().observationPredicate(helper).observationFilter(helper);
         var gateway = gateway(helper);
-        var request = new ModelRequest("问题", "system", null);
+        var request = new ModelRequest("问题", PromptSpec.of("system"));
         var assertion = assertThatThrownBy(() -> {
             if (stream) gateway.stream(actor, request).blockLast(Duration.ofSeconds(5));
             else gateway.generate(actor, request);
@@ -237,7 +238,7 @@ class ModelGatewayObservabilityTest {
         var helper = new AiObservations(objectMapper, true, "test", 20000);
         registry.observationConfig().observationPredicate(helper).observationFilter(helper);
         assertThatThrownBy(() -> gateway(helper).generateStructured(actor,
-                new ModelRequest("问题", "resume-import-parse", null), Map.class)).isInstanceOf(RuntimeException.class);
+                new ModelRequest("问题", PromptSpec.of("resume-import-parse")), Map.class)).isInstanceOf(RuntimeException.class);
         assertThat(generations()).hasSize(1);
         assertThat(generations().getFirst().getStatus().getStatusCode())
                 .isEqualTo(io.opentelemetry.api.trace.StatusCode.OK);
@@ -254,7 +255,7 @@ class ModelGatewayObservabilityTest {
     void 流式调用取消_关闭模型与业务观测_不残留线程上下文() {
         var helper = new AiObservations(objectMapper, true, "test", 20000);
         registry.observationConfig().observationPredicate(helper).observationFilter(helper);
-        assertThat(gateway(helper).stream(actor, new ModelRequest("问题", "system", null))
+        assertThat(gateway(helper).stream(actor, new ModelRequest("问题", PromptSpec.of("system")))
                 .take(1).collectList().block(Duration.ofSeconds(5))).containsExactly(content);
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> {
             assertThat(generations()).hasSize(1);
@@ -272,7 +273,7 @@ class ModelGatewayObservabilityTest {
     void 流式重复订阅_各自记录完整输出_不会拼接上次结果() {
         var helper = new AiObservations(objectMapper, true, "test", 20000);
         registry.observationConfig().observationPredicate(helper).observationFilter(helper);
-        var source = gateway(helper).stream(actor, new ModelRequest("问题", "system", null));
+        var source = gateway(helper).stream(actor, new ModelRequest("问题", PromptSpec.of("system")));
         assertThat(source.collectList().block(Duration.ofSeconds(5))).containsExactly(content);
         assertThat(source.collectList().block(Duration.ofSeconds(5))).containsExactly(content);
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
@@ -287,7 +288,7 @@ class ModelGatewayObservabilityTest {
         failAfterChunk = true;
         var helper = new AiObservations(objectMapper, true, "test", 20000);
         registry.observationConfig().observationPredicate(helper).observationFilter(helper);
-        assertThatThrownBy(() -> gateway(helper).stream(actor, new ModelRequest("问题", "system", null))
+        assertThatThrownBy(() -> gateway(helper).stream(actor, new ModelRequest("问题", PromptSpec.of("system")))
                 .blockLast(Duration.ofSeconds(5))).isInstanceOf(RuntimeException.class);
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
                 assertThat(exported).filteredOn(span -> "generate-stream".equals(span.getName()))
@@ -309,8 +310,8 @@ class ModelGatewayObservabilityTest {
         var configurations = mock(UserLlmConfigService.class);
         when(configurations.findConfig(actor)).thenReturn(Optional.of(
                 new ResolvedModelConfig(ModelCode.DEEPSEEK_FLASH, "sk-test_secret123")));
-        PromptService prompts = request -> new PromptTemplate(request.promptName(), 7, "测试系统消息",
-                PromptName.fromKey(request.promptName()).isText() ? null : "任务：" + request.message());
+        PromptService prompts = request -> new PromptTemplate(request.prompt().name(), 7, "测试系统消息",
+                PromptName.fromKey(request.prompt().name()).isText() ? null : "任务：" + request.message());
         return new ModelGatewayImpl(prompts, configurations, factory, registry, helper);
     }
 

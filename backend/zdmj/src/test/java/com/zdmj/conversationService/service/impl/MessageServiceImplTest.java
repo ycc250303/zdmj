@@ -519,7 +519,6 @@ class MessageServiceImplTest {
         question.setContent("介绍项目");
         Message partial = new Message();
         partial.setRoleEnum(MessageRoleEnum.ASSISTANT);
-        partial.setSequence(2);
         partial.setGenerationStatus(MessageGenerationStatusEnum.CANCELLED.getCode());
         partial.setContent("项目使用了");
         doReturn(List.of(question, partial)).when(messageMapper).selectContextHistory(1L, 306L, 20);
@@ -533,7 +532,7 @@ class MessageServiceImplTest {
         var expected = new AgentRequest(306L, "ask", List.of(
                 new ModelHistoryMessage(ModelMessageRole.USER, "介绍项目"),
                 new ModelHistoryMessage(ModelMessageRole.ASSISTANT, "项目使用了")),
-                "序号2的助手回复生成已取消，问题和已有内容已保留。\n", List.of(9L), true);
+                List.of(9L), true);
         doReturn(Flux.just("ok")).when(agentService).streamAnswer(actor, expected);
 
         messageService.createStream(actor, dto).collectList().block(Duration.ofSeconds(5));
@@ -867,7 +866,7 @@ class MessageServiceImplTest {
      * @return 对应的 Agent 请求
      */
     private AgentRequest expectedAgentRequest(ChatStreamRequest request) {
-        return new AgentRequest(request.conversationId(), request.message(), List.of(), "", null, false);
+        return new AgentRequest(request.conversationId(), request.message(), List.of(), null, false);
     }
 
     private ChatStreamRequest prepareStream(long id) {

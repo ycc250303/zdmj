@@ -18,6 +18,7 @@ import com.zdmj.knowledgeService.mapper.KnowledgeVectorMapper;
 import com.zdmj.knowledgeService.service.KnowledgeEmbeddingService;
 import com.zdmj.llmService.api.ModelGateway;
 import com.zdmj.llmService.api.ModelRequest;
+import com.zdmj.llmService.api.PromptSpec;
 import com.zdmj.llmService.api.PromptName;
 
 import io.micrometer.observation.Observation;
@@ -351,7 +352,7 @@ public class KnowledgeRagServiceImpl implements KnowledgeRagService {
         try {
             queryText = modelGateway.generate(
                     actor,
-                    new ModelRequest(rawText, PromptName.KNOWLEDGEBASE_QUERY_REWRITE.key(), null));
+                    new ModelRequest(rawText, PromptSpec.of(PromptName.KNOWLEDGEBASE_QUERY_REWRITE.key())));
         } catch (BusinessException exception) {
             throw new BusinessException(exception.getErrorCode(), exception.getErrorCode().getMessage(), exception);
         } catch (IllegalArgumentException | IllegalStateException | NullPointerException exception) {

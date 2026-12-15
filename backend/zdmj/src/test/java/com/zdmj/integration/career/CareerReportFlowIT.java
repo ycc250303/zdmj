@@ -184,11 +184,11 @@ class CareerReportFlowIT extends IntegrationTestBase {
         verify(modelGateway, atLeastOnce()).generateStructured(any(), requests.capture(), any());
         var reportRequests = requests.getAllValues().stream()
                 .filter(request -> Set.of("career-report/generate", "career-report/polish")
-                        .contains(request.promptName())).toList();
+                        .contains(request.prompt().name())).toList();
         assertThat(reportRequests).hasSize(2);
-        assertThat(reportRequests.get(0).promptVars()).containsEntry("currentDate", "2024-09-01");
+        assertThat(reportRequests.get(0).prompt().variables()).containsEntry("currentDate", "2024-09-01");
         assertThat(reportRequests.get(0).message()).contains("## 当前日期（北京时间）\n2024-09-01");
-        assertThat(reportRequests.get(1).promptVars()).containsEntry("currentDate", "2024-09-02");
+        assertThat(reportRequests.get(1).prompt().variables()).containsEntry("currentDate", "2024-09-02");
         assertThat(reportRequests.get(1).message()).contains("## 当前日期（北京时间）\n2024-09-02");
         var times = jdbcTemplate.queryForMap(
                 "SELECT created_at, updated_at FROM career_development_reports WHERE id = ?", reportId);

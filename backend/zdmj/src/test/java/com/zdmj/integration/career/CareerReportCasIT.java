@@ -70,7 +70,7 @@ class CareerReportCasIT extends IntegrationTestBase {
         var release = new CountDownLatch(1);
         doAnswer(call -> {
             ModelRequest request = call.getArgument(1);
-            if (request.promptName().equals("career-report/" + operation)) {
+            if (request.prompt().name().equals("career-report/" + operation)) {
                 entered.countDown();
                 assertThat(release.await(20, TimeUnit.SECONDS)).isTrue();
             }
@@ -106,7 +106,7 @@ class CareerReportCasIT extends IntegrationTestBase {
         var first = new AtomicBoolean(true);
         doAnswer(call -> {
             ModelRequest request = call.getArgument(1);
-            if (request.promptName().equals("career-report/generate") && first.compareAndSet(true, false)) {
+            if (request.prompt().name().equals("career-report/generate") && first.compareAndSet(true, false)) {
                 entered.countDown();
                 assertThat(release.await(20, TimeUnit.SECONDS)).isTrue();
             }
@@ -140,7 +140,7 @@ class CareerReportCasIT extends IntegrationTestBase {
         var before = jdbc.queryForList("SELECT * FROM career_development_reports");
         doAnswer(call -> {
             ModelRequest request = call.getArgument(1);
-            if (request.promptName().equals("career-report/generate")) {
+            if (request.prompt().name().equals("career-report/generate")) {
                 switch (change) {
                     case "profile" -> jdbc.update("UPDATE student_capability_profiles SET revision=revision+1 WHERE user_id=?", owner.getId());
                     case "job" -> jdbc.update("UPDATE jobs SET description='新岗位' WHERE id=?", job);
@@ -191,7 +191,7 @@ class CareerReportCasIT extends IntegrationTestBase {
         var release = new CountDownLatch(1);
         doAnswer(call -> {
             ModelRequest request = call.getArgument(1);
-            if (request.promptName().startsWith("job-student-match/")) {
+            if (request.prompt().name().startsWith("job-student-match/")) {
                 entered.countDown();
                 assertThat(release.await(20, TimeUnit.SECONDS)).isTrue();
             }

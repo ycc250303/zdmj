@@ -161,8 +161,8 @@ class JobStudentMatchServiceImplTest {
 
         matchService.generate(actor, jobId, null);
 
-        verify(modelGateway).generateStructured(eq(new CurrentActor(USER_ID)), argThat((ModelRequest req) -> req.promptVars() == null
-                        && "job-student-match/default".equals(req.promptName())), eq(JobStudentMatchResponse.class));
+        verify(modelGateway).generateStructured(eq(new CurrentActor(USER_ID)), argThat((ModelRequest req) -> req.prompt().variables().isEmpty()
+                        && "job-student-match/default".equals(req.prompt().name())), eq(JobStudentMatchResponse.class));
         verify(matchMapper).insertIfAbsent(argThat(match -> USER_ID.equals(match.getUserId()) && jobId.equals(match.getJobId())));
     }
 
@@ -176,8 +176,8 @@ class JobStudentMatchServiceImplTest {
         ArgumentCaptor<ModelRequest> userMessageCaptor =
                 ArgumentCaptor.forClass(ModelRequest.class);
         verify(modelGateway).generateStructured(eq(new CurrentActor(USER_ID)), userMessageCaptor.capture(), eq(JobStudentMatchResponse.class));
-        assertNull(userMessageCaptor.getValue().promptVars());
-        assertEquals("job-student-match/java-backend", userMessageCaptor.getValue().promptName());
+        assertTrue(userMessageCaptor.getValue().prompt().variables().isEmpty());
+        assertEquals("job-student-match/java-backend", userMessageCaptor.getValue().prompt().name());
 
         String userMessage = userMessageCaptor.getValue().message();
         assertTrue(userMessage.contains("权重配置"),
@@ -195,7 +195,7 @@ class JobStudentMatchServiceImplTest {
         Long jobId = 21L;
         prepareJobAndProfiles(jobId, "java-backend");
         doThrow(new RuntimeException("llm down")).when(modelGateway)
-                .generateStructured(any(), argThat((ModelRequest req) -> req.promptVars() == null), eq(JobStudentMatchResponse.class));
+                .generateStructured(any(), argThat((ModelRequest req) -> req.prompt().variables().isEmpty()), eq(JobStudentMatchResponse.class));
 
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> matchService.generate(actor, jobId, null));
@@ -207,7 +207,7 @@ class JobStudentMatchServiceImplTest {
     void generate_modelGatewayReturnsNull_shouldThrow11001_matchGenerationFailed() {
         Long jobId = 22L;
         prepareJobAndProfiles(jobId, "java-backend");
-        doReturn(null).when(modelGateway).generateStructured(any(), argThat((ModelRequest req) -> req.promptVars() == null), eq(JobStudentMatchResponse.class));
+        doReturn(null).when(modelGateway).generateStructured(any(), argThat((ModelRequest req) -> req.prompt().variables().isEmpty()), eq(JobStudentMatchResponse.class));
 
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> matchService.generate(actor, jobId, null));
@@ -428,7 +428,7 @@ class JobStudentMatchServiceImplTest {
      */
     private void wireHappyPath(Long jobId, String roleType, JobStudentMatchResponse aiResult) {
         prepareJobAndProfiles(jobId, roleType);
-        doReturn(aiResult).when(modelGateway).generateStructured(any(), argThat((ModelRequest req) -> req.promptVars() == null), eq(JobStudentMatchResponse.class));
+        doReturn(aiResult).when(modelGateway).generateStructured(any(), argThat((ModelRequest req) -> req.prompt().variables().isEmpty()), eq(JobStudentMatchResponse.class));
         doReturn(null).when(matchMapper).selectOne(any());
         Mockito.doAnswer(call -> {
             call.<JobStudentMatch>getArgument(0).setId(10L);
