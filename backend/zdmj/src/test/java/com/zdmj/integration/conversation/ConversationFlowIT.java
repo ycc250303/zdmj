@@ -246,7 +246,7 @@ class ConversationFlowIT extends IntegrationTestBase {
                 .map(message -> message.getText()).toList();
         assertThat(text).hasSize(40).startsWith("问题2", "回复2").endsWith("问题21", "继续未完成的任务");
         assertThat(text).doesNotContain("问题1", "回复1", "其他会话的隐私", "其他用户的隐私", "");
-        assertThat(prompt.getSystemMessage().getText()).isEqualTo("system");
+        assertThat(prompt.getSystemMessage().getText()).isEqualTo("测试资料：");
         assertThat(jdbc.queryForObject("SELECT to_regclass('spring_ai_chat_memory')", String.class)).isNull();
     }
 

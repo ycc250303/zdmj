@@ -63,7 +63,7 @@ class PromptServiceImplTest {
 
     @Test
     void 无配置的模板支持更新和回滚且不缓存渲染后的数据() throws Exception {
-        String name = "knowledgebase-rag-system";
+        String name = "system";
         response = text(1, "资料 {{context}}");
         String privateData = "$1\\文档 {{message}}";
         var result = service.render(new ModelRequest("问题", PromptSpec.of(name, Map.of("context", privateData))));
@@ -71,7 +71,7 @@ class PromptServiceImplTest {
         assertThat(result.userMessage()).isNull();
         assertThat(result.version()).isOne();
         assertThat(auth).isEqualTo("Basic cGs6c2s=");
-        assertThat(path).isEqualTo("/api/public/v2/prompts/knowledgebase-rag-system?label=production");
+        assertThat(path).isEqualTo("/api/public/v2/prompts/system?label=production");
         response = text(2, "新资料 {{context}}");
         clock.setInstant(Instant.EPOCH.plusSeconds(59));
         var next = new ModelRequest("问题", PromptSpec.of(name, Map.of("context", "乙")));
@@ -127,7 +127,7 @@ class PromptServiceImplTest {
 
     @Test
     void 到期加载失败立即报错且不返回旧版本() {
-        var request = new ModelRequest("问", PromptSpec.of("knowledgebase-rag-system", Map.of("context", "内容")));
+        var request = new ModelRequest("问", PromptSpec.of("system", Map.of("context", "内容")));
         response = text(1, "{{context}}");
         service.render(request);
         clock.setInstant(Instant.EPOCH.plusSeconds(60));
@@ -141,7 +141,7 @@ class PromptServiceImplTest {
 
     @Test
     void 拒绝无效版本错误类型和无效正文() {
-        var request = new ModelRequest("问", PromptSpec.of("knowledgebase-rag-system", Map.of("context", "资料")));
+        var request = new ModelRequest("问", PromptSpec.of("system", Map.of("context", "资料")));
         response = text(0, "{{context}}");
         assertThatThrownBy(() -> service.render(request)).isInstanceOf(IllegalStateException.class).hasMessageContaining("版本");
         response = text(1, "遗漏知识变量");
@@ -154,7 +154,20 @@ class PromptServiceImplTest {
         assertThatThrownBy(() -> service.render(request)).isInstanceOf(IllegalStateException.class);
     }
 
+    @Test
+    void 统一模板接受空资料且拒绝缺少资料变量的请求() {
+        response = text(1, "知识库内容 <context>{{context}}</context>");
+        var empty = new ModelRequest("问", PromptSpec.of("system", Map.of("context", "")));
+        assertThat(service.render(empty).system()).isEqualTo("知识库内容 <context></context>");
+        assertThatThrownBy(() -> service.render(new ModelRequest("问", PromptSpec.of("system"))))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("缺少变量 context");
+        var withData = new ModelRequest("问", PromptSpec.of("system", Map.of("context", "项目资料")));
+        assertThat(service.render(withData).system()).contains("项目资料");
+        assertThat(service.render(empty).system()).doesNotContain("项目资料");
+        assertThat(reads.get()).isOne();
+    }
+
     private Map<String, Object> text(int version, String prompt) {
-        return Map.of("name", "knowledgebase-rag-system", "version", version, "type", "text", "prompt", prompt);
+        return Map.of("name", "system", "version", version, "type", "text", "prompt", prompt);
     }
 }

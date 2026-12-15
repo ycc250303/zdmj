@@ -16,7 +16,7 @@ class PromptResourcesTest {
     @Test
     void 全部岗位和固定模板具有唯一名称且类型正确() {
         var names = new HashSet<String>();
-        for (String key : List.of("system", "knowledgebase-rag-system")) {
+        for (String key : List.of("system")) {
             assertThat(PromptName.fromKey(key).isText()).isTrue();
             names.add(key);
         }
@@ -37,12 +37,12 @@ class PromptResourcesTest {
             names.add(analysis);
             names.add(match);
         }
-        assertThat(names).hasSize(30);
+        assertThat(names).hasSize(29);
     }
 
     @Test
     void 拒绝非业务路径和未指定岗位的目录() {
-        for (String path : List.of("", "/system", "../system", "a/../system", "https://example.com",
+        for (String path : List.of("knowledgebase-rag-system", "", "/system", "../system", "a/../system", "https://example.com",
                 "file:/system", "a\\system", "system.md", "resume-analysis/", "job-student-match/../system")) {
             assertThatThrownBy(() -> PromptName.fromKey(path)).isInstanceOf(IllegalArgumentException.class);
         }

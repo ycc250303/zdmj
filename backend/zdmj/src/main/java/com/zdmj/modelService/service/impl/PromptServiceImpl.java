@@ -98,10 +98,8 @@ public class PromptServiceImpl implements PromptService {
         if (business.isText()) {
             Assert.state("text".equals(response.path("type").asString()), "对话需要 Text 模板");
             system = content(prompt);
-            if (business == PromptName.KNOWLEDGEBASE_RAG_SYSTEM) {
-                Assert.state(VARIABLE.matcher(system).results().anyMatch(match -> "context".equals(match.group(1))),
-                        "知识增强模板缺少 context 变量");
-            }
+            Assert.state(VARIABLE.matcher(system).results().anyMatch(match -> "context".equals(match.group(1))),
+                    "统一对话模板缺少 context 变量");
         } else {
             Assert.state("chat".equals(response.path("type").asString()) && prompt.isArray() && prompt.size() == 2
                     && "system".equals(prompt.get(0).path("role").asString())

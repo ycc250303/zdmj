@@ -231,7 +231,7 @@ public class ModelGatewayImpl implements ModelGateway {
         var options = structured ? JSON_OBJECT_OPTIONS.clone() : OpenAiChatOptions.builder();
         spec.options(switch (PromptName.fromKey(template.name())) {
             case JOB_DETECT, KNOWLEDGEBASE_QUERY_REWRITE -> options.temperature(0.0).maxTokens(1024);
-            case SYSTEM, KNOWLEDGEBASE_RAG_SYSTEM -> options.temperature(0.3).maxTokens(4096);
+            case SYSTEM -> options.temperature(0.3).maxTokens(4096);
             default -> options.temperature(0.3).maxTokens(8192);
         });
         return action.apply(spec, template);

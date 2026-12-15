@@ -224,7 +224,7 @@ class KnowledgeRagServiceImplTest {
                 .thenReturn(List.of(hit));
         AgentRequest request = agentRequest(15L, "raw question");
         ModelRequest answer = new ModelRequest(request.message(),
-                PromptSpec.of("knowledgebase-rag-system", Map.of("context", "命中内容")), request.history());
+                PromptSpec.of("system", Map.of("context", "命中内容")), request.history());
         when(modelGateway.stream(same(actor), eq(answer))).thenReturn(Flux.just("rewritten-rag-answer"));
 
         var knowledge = new KnowledgeRagServiceImpl(embeddingService, ragConfig,

@@ -149,7 +149,13 @@ public class ExternalAiStubConfig {
                 case "career-report/generate" -> "请生成结构化职业发展报告";
                 case "career-report/polish" -> "请对以下职业发展报告进行润色";
                 case "career-report/integrity-check" -> "请检查这份职业发展报告是否完整且可执行";
-                case "knowledgebase-rag-system" -> "测试资料：" + request.prompt().variables().get("context");
+                case "system" -> {
+                    Object context = request.prompt().variables().get("context");
+                    if (!(context instanceof String)) {
+                        throw new IllegalStateException("统一对话请求缺少 context");
+                    }
+                    yield "测试资料：" + context;
+                }
                 default -> name.startsWith("resume-analysis/") ? "专项评估"
                         : name.startsWith("job-student-match/") ? "请输出 JSON" : name;
             };

@@ -4,10 +4,8 @@ import java.util.regex.Pattern;
 
 /** 统一约定生产提示词的名称和类型，岗位方向由调用方传入。 */
 public enum PromptName {
-    /** 普通对话。 */
+    /** 统一对话，context 为本轮检索内容，无资料时传入空字符串。 */
     SYSTEM("system"),
-    /** 使用检索资料的对话。 */
-    KNOWLEDGEBASE_RAG_SYSTEM("knowledgebase-rag-system"),
     /** 检索问题改写。 */
     KNOWLEDGEBASE_QUERY_REWRITE("knowledgebase-query-rewrite"),
     /** 岗位方向识别。 */
@@ -39,10 +37,10 @@ public enum PromptName {
 
     /**
      * 判断当前业务是否使用纯系统消息模板，无参数。
-     * @return 普通对话和知识增强对话使用 Text，其余业务使用 Chat
+     * @return 统一对话使用 Text，其余业务使用 Chat
      */
     public boolean isText() {
-        return this == SYSTEM || this == KNOWLEDGEBASE_RAG_SYSTEM;
+        return this == SYSTEM;
     }
 
     /**

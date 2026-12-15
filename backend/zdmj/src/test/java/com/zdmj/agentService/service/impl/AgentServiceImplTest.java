@@ -31,7 +31,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-/** 验证 Agent 按授权范围检索资料、选择回答提示词并保留身份与历史快照。 */
+/** 验证 Agent 按授权范围检索资料、使用统一回答提示词并保留身份与历史快照。 */
 class AgentServiceImplTest {
 
     private final CurrentActor actor = new CurrentActor(7L);
@@ -55,7 +55,7 @@ class AgentServiceImplTest {
 
         when(knowledge.retrieveContext(actor, 42L, "继续", documentIds, useSystemKnowledge))
                 .thenReturn("项目资料");
-        ModelRequest expected = new ModelRequest("继续", PromptSpec.of("knowledgebase-rag-system", Map.of("context", "项目资料")), history);
+        ModelRequest expected = new ModelRequest("继续", PromptSpec.of("system", Map.of("context", "项目资料")), history);
         when(gateway.stream(actor, expected)).thenReturn(Flux.just("项目", "说明"));
 
         Flux<String> answer = agent.streamAnswer(actor, request);
@@ -68,7 +68,7 @@ class AgentServiceImplTest {
     @Test
     void 关闭全部知识来源时跳过检索并直接回答() {
         var request = new AgentRequest(42L, "问题", List.of(), List.of(), false);
-        var expected = new ModelRequest("问题", PromptSpec.of("system"));
+        var expected = new ModelRequest("问题", PromptSpec.of("system", Map.of("context", "")));
         when(gateway.stream(actor, expected)).thenReturn(Flux.just("回答"));
 
         Flux<String> answer = agent.streamAnswer(actor, request);
@@ -79,11 +79,11 @@ class AgentServiceImplTest {
     }
 
     @Test
-    void 无可用正文时使用普通提示词并保留历史() {
+    void 无可用正文时传入空资料并保留历史() {
         var history = List.of(new ModelHistoryMessage(ModelMessageRole.USER, "上次问题"));
         var request = new AgentRequest(42L, "继续", history, List.of(8L), false);
         when(knowledge.retrieveContext(actor, 42L, "继续", List.of(8L), false)).thenReturn("");
-        var expected = new ModelRequest("继续", PromptSpec.of("system"), history);
+        var expected = new ModelRequest("继续", PromptSpec.of("system", Map.of("context", "")), history);
         when(gateway.stream(actor, expected)).thenReturn(Flux.just("回答"));
 
         assertEquals(List.of("回答"), agent.streamAnswer(actor, request).collectList().block(Duration.ofSeconds(5)));

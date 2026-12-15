@@ -139,7 +139,7 @@ class ModelGatewayObservabilityTest {
             "structured,true,job-student-match/default,0.3,8192",
             "structured,true,career-report/generate,0.3,8192",
             "stream,false,system,0.3,4096",
-            "stream,true,knowledgebase-rag-system,0.3,4096"
+            "stream,true,system,0.3,4096"
     })
     void 模型调用_按业务设置生成参数并遵守观测采集开关(String mode, boolean capture, String name,
             double temperature, int maxTokens) {

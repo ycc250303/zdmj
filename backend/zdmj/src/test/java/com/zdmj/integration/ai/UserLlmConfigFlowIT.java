@@ -339,10 +339,10 @@ class UserLlmConfigFlowIT extends IntegrationTestBase {
                 Integer.class, actor.userId())).isZero();
         assertThat(JsonPath.<Boolean>read(ApiClient.requireOk(api.get(token, "/users/llm-config")),
                 "$.data.configured")).isFalse();
-        assertThatThrownBy(() -> gateway.generate(actor, new ModelRequest("hi", PromptSpec.of("system"))))
+        assertThatThrownBy(() -> gateway.generate(actor, new ModelRequest("hi", PromptSpec.of("system", java.util.Map.of("context", "")))))
                 .isInstanceOfSatisfying(BusinessException.class,
                         failure -> assertThat(failure.getErrorCode()).isEqualTo(ErrorCode.USER_LLM_NOT_CONFIGURED));
-        assertThatThrownBy(() -> gateway.stream(actor, new ModelRequest("hi", PromptSpec.of("system"))))
+        assertThatThrownBy(() -> gateway.stream(actor, new ModelRequest("hi", PromptSpec.of("system", java.util.Map.of("context", "")))))
                 .isInstanceOfSatisfying(BusinessException.class,
                         failure -> assertThat(failure.getErrorCode()).isEqualTo(ErrorCode.USER_LLM_NOT_CONFIGURED));
     }
@@ -536,8 +536,8 @@ class UserLlmConfigFlowIT extends IntegrationTestBase {
 
     private void assertReplies(String expected) {
         realConfigChecker.requireConfig(actor);
-        assertThat(gateway.generate(actor, new ModelRequest("hi", PromptSpec.of("system")))).isEqualTo(expected);
-        assertThat(gateway.stream(actor, new ModelRequest("hi", PromptSpec.of("system")))
+        assertThat(gateway.generate(actor, new ModelRequest("hi", PromptSpec.of("system", java.util.Map.of("context", ""))))).isEqualTo(expected);
+        assertThat(gateway.stream(actor, new ModelRequest("hi", PromptSpec.of("system", java.util.Map.of("context", ""))))
                 .collectList().block(Duration.ofSeconds(10))).containsExactly(expected);
     }
 

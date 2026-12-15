@@ -17,7 +17,7 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 /**
- * 组织一轮 Agent 对话的模型输入，按会话授权范围执行普通问答或知识增强问答。
+ * 按会话授权范围准备资料，使用统一对话提示词组织一轮 Agent 回答。
  */
 @Service
 @RequiredArgsConstructor
@@ -41,7 +41,7 @@ public class AgentServiceImpl implements AgentService {
     }
 
     /**
-     * 根据会话授权范围获取资料，选择回答提示词，保留用户原问题和历史消息。
+     * 根据会话授权范围获取资料，使用统一提示词保留原问题和历史消息。
      *
      * @param actor   已认证操作者
      * @param request 本轮对话输入
@@ -59,11 +59,8 @@ public class AgentServiceImpl implements AgentService {
                 request.useSystemKnowledge())
                 : "";
 
-        // 2.仅在有可用资料时使用知识增强提示词
-        if (context.isEmpty()) {
-            return new ModelRequest(request.message(), PromptSpec.of(PromptName.SYSTEM.key()), request.history());
-        }
+        // 2.统一传入本轮资料，空字符串表示关闭检索或没有可用正文
         return new ModelRequest(request.message(),
-                PromptSpec.of(PromptName.KNOWLEDGEBASE_RAG_SYSTEM.key(), Map.of("context", context)), request.history());
+                PromptSpec.of(PromptName.SYSTEM.key(), Map.of("context", context)), request.history());
     }
 }
