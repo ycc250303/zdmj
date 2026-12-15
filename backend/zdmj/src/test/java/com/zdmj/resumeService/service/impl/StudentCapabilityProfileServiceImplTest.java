@@ -134,7 +134,7 @@ class StudentCapabilityProfileServiceImplTest {
     }
 
     @Test
-    void 公开画像读取_保留全部JSON字段并隔离集合修改() throws Exception {
+    void 带版本画像读取_保留全部JSON字段并隔离集合修改() throws Exception {
         var source = new StudentCapabilityProfileResponse();
         source.setTargetRoleType("java-backend");
         source.setProfessionalSkills("Java");
@@ -150,9 +150,28 @@ class StudentCapabilityProfileServiceImplTest {
         source.setSuggestions(new ArrayList<>(Arrays.asList(
                 new StudentCapabilitySuggestion("技能", "高", "缺少证据", "完善项目"), null)));
         source.setSummary("画像评价");
-        doReturn(source).when(service).getCurrentUserProfileOrNull(actor);
-        var snapshot = service.findCurrentProfile(actor);
         var json = new ObjectMapper();
+        var entity = new StudentCapabilityProfile();
+        entity.setId(1L);
+        entity.setRevision(2L);
+        entity.setTargetRoleType(source.getTargetRoleType());
+        entity.setProfessionalSkills(source.getProfessionalSkills());
+        entity.setHonorsAndAwards(source.getHonorsAndAwards());
+        entity.setInnovationAbility(source.getInnovationAbility());
+        entity.setLearningAbility(source.getLearningAbility());
+        entity.setPressureResistance(source.getPressureResistance());
+        entity.setCommunicationAbility(source.getCommunicationAbility());
+        entity.setPracticalAbility(source.getPracticalAbility());
+        entity.setCompetitivenessScore(source.getCompetitivenessScore());
+        entity.setScoreDetail(json.writeValueAsString(source.getScoreDetail()));
+        entity.setStrengths(source.getStrengths());
+        entity.setSuggestions(json.writeValueAsString(source.getSuggestions()));
+        entity.setSummary(source.getSummary());
+        doReturn(entity).when(studentCapabilityProfileMapper).selectOne(any());
+        var versioned = service.findVersionedProfile(actor);
+        assertEquals(1L, versioned.id());
+        assertEquals(2L, versioned.revision());
+        var snapshot = versioned.profile();
         assertThat(json.<JsonNode>valueToTree(snapshot))
                 .isEqualTo(json.<JsonNode>valueToTree(source));
         source.getStrengths().clear();
@@ -161,8 +180,8 @@ class StudentCapabilityProfileServiceImplTest {
         assertThat(snapshot.suggestions()).hasSize(2);
         assertThrows(UnsupportedOperationException.class, () -> snapshot.strengths().clear());
         assertThrows(UnsupportedOperationException.class, () -> snapshot.suggestions().clear());
-        doReturn(null).when(service).getCurrentUserProfileOrNull(actor);
-        assertNull(service.findCurrentProfile(actor));
+        doReturn(null).when(studentCapabilityProfileMapper).selectOne(any());
+        assertNull(service.findVersionedProfile(actor));
     }
 
     @Test

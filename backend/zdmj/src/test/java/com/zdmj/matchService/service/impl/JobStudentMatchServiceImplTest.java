@@ -11,7 +11,7 @@ import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.common.model.PageDTO;
 import com.zdmj.jobService.api.JobListItemResponse;
-import com.zdmj.jobService.api.JobReader;
+import com.zdmj.jobService.service.JobService;
 import com.zdmj.jobService.api.JobRole;
 import com.zdmj.jobService.api.JobRoleDetectionResult;
 import com.zdmj.jobService.api.JobRoleDetectionService;
@@ -26,7 +26,7 @@ import com.zdmj.modelService.api.ModelGateway;
 import com.zdmj.modelService.api.ModelRequest;
 import com.zdmj.modelService.api.UserLlmConfigChecker;
 import com.zdmj.resumeService.api.StudentCapabilitySuggestion;
-import com.zdmj.resumeService.api.StudentProfileReader;
+import com.zdmj.resumeService.service.StudentCapabilityProfileService;
 import com.zdmj.resumeService.api.StudentProfileSnapshot;
 import com.zdmj.resumeService.api.VersionedStudentProfile;
 import java.math.BigDecimal;
@@ -73,11 +73,11 @@ class JobStudentMatchServiceImplTest {
     private static final Long USER_ID = 1024L;
 
     @Mock
-    private JobReader jobService;
+    private JobService jobService;
     @Mock
     private JobRoleDetectionService roleDetectionService;
     @Mock
-    private StudentProfileReader studentCapabilityProfileService;
+    private StudentCapabilityProfileService studentCapabilityProfileService;
     @Mock
     private ModelGateway modelGateway;
     @Mock
@@ -116,7 +116,7 @@ class JobStudentMatchServiceImplTest {
     }
 
     @Test
-    void 公开匹配读取_保留完整JSON并复制可变维度与权重() {
+    void 报告输入读取_保留完整JSON并复制可变维度与权重() throws Exception {
         var modelResult = buildAiResult();
         var weights = new MatchWeightConfigResponse(
                 new BigDecimal("0.20"), new BigDecimal("0.45"), new BigDecimal("0.15"), new BigDecimal("0.20"));
@@ -128,7 +128,8 @@ class JobStudentMatchServiceImplTest {
         var dimension = source.dimensions().get("basic");
         dimension.setEvidence(new ArrayList<>(Arrays.asList("原始证据", null)));
         doReturn(source).when(matchService).getOrNull(actor, 12L);
-        var snapshot = matchService.getOrGenerate(actor, 12L);
+        prepareReportRecord(12L, source);
+        var snapshot = matchService.prepareReportInput(actor, 12L).match();
         var json = new ObjectMapper();
         Assertions.assertThat(json.<JsonNode>valueToTree(snapshot)).isEqualTo(json.<JsonNode>valueToTree(source));
         var savedScore = snapshot.dimensions().get("basic").score();
@@ -146,11 +147,22 @@ class JobStudentMatchServiceImplTest {
     }
 
     @Test
-    void 公开匹配读取_缺少记录_使用默认权重生成() {
-        doReturn(null).when(matchService).getOrNull(actor, 12L);
-        doReturn(buildAiResult()).when(matchService).generate(actor, 12L, null);
-        var snapshot = matchService.getOrGenerate(actor, 12L);
-        assertEquals("java-backend", snapshot.targetRoleType());
+    void 报告输入准备_缺少记录_使用默认权重生成() {
+        prepareJobAndProfiles(12L, "java-backend");
+        doReturn(buildAiResult()).when(modelGateway).generateStructured(any(), any(ModelRequest.class),
+                eq(JobStudentMatchResponse.class));
+        var saved = new java.util.concurrent.atomic.AtomicReference<JobStudentMatch>();
+        Mockito.doAnswer(call -> saved.get()).when(matchMapper).selectOne(any());
+        Mockito.doAnswer(call -> {
+            JobStudentMatch record = call.getArgument(0);
+            record.setId(10L);
+            saved.set(record);
+            return 1;
+        }).when(matchMapper).insertIfAbsent(any(JobStudentMatch.class));
+        var input = matchService.prepareReportInput(actor, 12L);
+        assertEquals("java-backend", input.match().targetRoleType());
+        assertEquals(10L, input.match().id());
+        assertEquals(1L, input.matchRevision());
         verify(matchService).generate(actor, 12L, null);
     }
 
@@ -445,6 +457,38 @@ class JobStudentMatchServiceImplTest {
                 .when(studentCapabilityProfileService).findVersionedProfile(actor);
         lenient().doReturn(new VersionedStudentProfile(1L, 1L, buildStudentProfile()))
                 .when(studentCapabilityProfileService).lockCurrentProfile(actor);
+    }
+
+    /**
+     * 准备已保存的匹配与对应输入，供公开报告入口校验来源和复制快照。
+     * @param jobId 岗位编号
+     * @param source 已保存结果的字段
+     */
+    private void prepareReportRecord(Long jobId, JobStudentMatchResponse source) throws Exception {
+        var json = new ObjectMapper();
+        var job = buildJobDetail();
+        var profile = new VersionedStudentProfile(1L, 1L, buildStudentProfile());
+        var record = new JobStudentMatch();
+        record.setId(source.id());
+        record.setJobId(source.jobId());
+        record.setRevision(1L);
+        record.setStudentCapabilityProfileId(profile.id());
+        record.setTargetRoleType(source.targetRoleType());
+        record.setOverallScore(source.overallScore());
+        record.setDimensionDetail(json.writeValueAsString(source.dimensions()));
+        record.setWeights(json.writeValueAsString(source.weights()));
+        record.setMatchedHighlights(source.matchedHighlights());
+        record.setCriticalGaps(source.criticalGaps());
+        record.setMatchedKeywords(source.matchedKeywords());
+        record.setMissingKeywords(source.missingKeywords());
+        record.setKeySkillMatchRate(source.keySkillMatchRate());
+        record.setSummary(source.summary());
+        record.setInputFingerprint(java.util.HexFormat.of().formatHex(
+                java.security.MessageDigest.getInstance("SHA-256")
+                        .digest(json.writeValueAsBytes(List.of(job, profile, source.weights())))));
+        doReturn(job).when(jobService).lockAnalysisInput(jobId);
+        doReturn(profile).when(studentCapabilityProfileService).lockCurrentProfile(actor);
+        doReturn(record).when(matchMapper).selectOne(any());
     }
 
     private void stubRole(String roleType) {

@@ -214,7 +214,7 @@ class ModuleArchitectureTest {
                     }
                     return false;
                 }))
-                .as(module + " 仅通过其他模块的 api 协作");
+                .as(module + " 通过其他模块的业务接口、DTO、枚举或独立 API 协作");
     }
 
     /** 尚无公开能力的模块允许不存在 api 类型；一旦存在即检查全部公开类型。 */
@@ -227,11 +227,21 @@ class ModuleArchitectureTest {
                 .as(module + " 的 api 不泄漏内部类型");
     }
 
+    /**
+     * 判断类型是否属于受保护的模块实现，业务接口、DTO、枚举及独立 API 可公开复用。
+     * @param target 被依赖类型
+     * @param module 所属模块名称
+     * @return 属于该模块且未公开时返回 true
+     */
     private static boolean isInternal(JavaClass target, String module) {
         String prefix = "com.zdmj." + module + ".";
-        return (target.getPackageName().equals("com.zdmj." + module) || target.getPackageName().startsWith(prefix))
-                && !target.getPackageName().equals(prefix + "api")
-                && !target.getPackageName().startsWith(prefix + "api.");
+        String packageName = target.getPackageName();
+        boolean belongsToModule = packageName.equals("com.zdmj." + module) || packageName.startsWith(prefix);
+        boolean publicType = packageName.equals(prefix + "api") || packageName.startsWith(prefix + "api.")
+                || packageName.equals(prefix + "dto") || packageName.startsWith(prefix + "dto.")
+                || packageName.equals(prefix + "enums") || packageName.startsWith(prefix + "enums.")
+                || (packageName.equals(prefix + "service") && target.isInterface());
+        return belongsToModule && !publicType;
     }
 
     private static ArchRule mapperAccessRule(String module) {

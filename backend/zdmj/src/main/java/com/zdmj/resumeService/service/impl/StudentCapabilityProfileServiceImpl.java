@@ -19,14 +19,13 @@ import com.zdmj.modelService.api.PromptSpec;
 import com.zdmj.modelService.api.UserLlmConfigChecker;
 import com.zdmj.resumeService.api.StudentCapabilityScoreDetail;
 import com.zdmj.resumeService.api.StudentCapabilitySuggestion;
-import com.zdmj.resumeService.api.StudentProfileReader;
+import com.zdmj.resumeService.service.StudentCapabilityProfileService;
 import com.zdmj.resumeService.api.StudentProfileSnapshot;
 import com.zdmj.resumeService.api.VersionedStudentProfile;
 import com.zdmj.resumeService.dto.ResumeTextRequest;
 import com.zdmj.resumeService.dto.StudentCapabilityProfileResponse;
 import com.zdmj.resumeService.entity.StudentCapabilityProfile;
 import com.zdmj.resumeService.mapper.StudentCapabilityProfileMapper;
-import com.zdmj.resumeService.service.StudentCapabilityProfileService;
 import java.io.IOException;
 import java.io.InputStream;
 import java.math.BigDecimal;
@@ -45,7 +44,7 @@ import org.springframework.web.multipart.MultipartFile;
 @Slf4j
 @Service
 @RequiredArgsConstructor
-public class StudentCapabilityProfileServiceImpl implements StudentCapabilityProfileService, StudentProfileReader {
+public class StudentCapabilityProfileServiceImpl implements StudentCapabilityProfileService {
 
     private final StudentCapabilityProfileMapper profileMapper;
 
@@ -70,12 +69,22 @@ public class StudentCapabilityProfileServiceImpl implements StudentCapabilityPro
     private final TransactionTemplate transactionTemplate;
     private final Clock clock;
 
+    /**
+     * 读取当前用户已保存的画像及版本，供匹配和报告固定输入。
+     * @param actor 已认证操作者
+     * @return 画像编号、版本和不可变内容，不存在时返回 null
+     */
     @Override
     public VersionedStudentProfile findVersionedProfile(CurrentActor actor) {
         return versioned(profileMapper.selectOne(new LambdaQueryWrapper<StudentCapabilityProfile>()
                 .eq(StudentCapabilityProfile::getUserId, actor.userId())));
     }
 
+    /**
+     * 在调用方事务中共享锁定当前用户画像，供保存前复核输入。
+     * @param actor 已认证操作者
+     * @return 画像编号、版本和不可变内容，不存在时返回 null
+     */
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public VersionedStudentProfile lockCurrentProfile(CurrentActor actor) {
@@ -83,6 +92,11 @@ public class StudentCapabilityProfileServiceImpl implements StudentCapabilityPro
                 .eq(StudentCapabilityProfile::getUserId, actor.userId()).last("FOR SHARE")));
     }
 
+    /**
+     * 将已保存画像转换为带版本的不可变输入。
+     * @param entity 已保存画像，允许不存在
+     * @return 带版本的画像快照，画像不存在时返回 null
+     */
     private VersionedStudentProfile versioned(StudentCapabilityProfile entity) {
         if (entity == null) return null;
         StudentCapabilityProfileResponse profile = toDto(entity);
@@ -90,12 +104,11 @@ public class StudentCapabilityProfileServiceImpl implements StudentCapabilityPro
         return new VersionedStudentProfile(entity.getId(), entity.getRevision(), snapshot(profile));
     }
 
-    @Override
-    public StudentProfileSnapshot findCurrentProfile(CurrentActor actor) {
-        StudentCapabilityProfileResponse profile = getCurrentUserProfileOrNull(actor);
-        return profile == null ? null : snapshot(profile);
-    }
-
+    /**
+     * 固定画像内容并复制集合，防止调用方修改分析依据。
+     * @param profile 已完成字段恢复的画像结果
+     * @return 不可变画像内容
+     */
     private StudentProfileSnapshot snapshot(StudentCapabilityProfileResponse profile) {
         return new StudentProfileSnapshot(
                 profile.getTargetRoleType(),

@@ -3,11 +3,11 @@ package com.zdmj.integration.career;
 import tools.jackson.databind.ObjectMapper;
 import com.jayway.jsonpath.JsonPath;
 import com.zdmj.common.context.CurrentActor;
-import com.zdmj.jobService.api.JobReader;
+import com.zdmj.jobService.service.JobService;
 import com.zdmj.knowledgeService.api.KnowledgeRagService;
 import com.zdmj.knowledgeService.enums.KnowledgeScopeEnum;
 import com.zdmj.knowledgeService.mapper.KnowledgeVectorMapper;
-import com.zdmj.matchService.api.JobMatchAnalysis;
+import com.zdmj.matchService.service.JobStudentMatchService;
 import com.zdmj.modelService.api.ModelGateway;
 import com.zdmj.modelService.api.ModelRequest;
 import com.zdmj.testsupport.ApiClient;
@@ -59,10 +59,10 @@ import static org.mockito.Mockito.verify;
 class CareerReportFlowIT extends IntegrationTestBase {
 
     @Autowired
-    private JobMatchAnalysis matchAnalysis;
+    private JobStudentMatchService matchAnalysis;
 
     @Autowired
-    private JobReader jobReader;
+    private JobService jobReader;
 
     @Autowired
     private ObjectMapper objectMapper;
@@ -127,7 +127,7 @@ class CareerReportFlowIT extends IntegrationTestBase {
         String jobBody = ApiClient.requireOk(api.get(token, "/jobs/" + jobId));
         assertThat(objectMapper.readTree(objectMapper.writeValueAsString(job)))
                 .isEqualTo(objectMapper.readTree(jobBody).get("data"));
-        var generated = matchAnalysis.getOrGenerate(actor, jobId);
+        var generated = matchAnalysis.prepareReportInput(actor, jobId).match();
         assertThat(generated.id()).isPositive();
         assertThat(generated.jobId()).isEqualTo(jobId);
         assertThat(generated.overallScore()).isEqualTo(ExternalAiStubConfig.FIXED_MATCH_SCORE);
@@ -136,7 +136,7 @@ class CareerReportFlowIT extends IntegrationTestBase {
         JSONAssert.assertEquals(expectedMatch.toString(),
                 objectMapper.writeValueAsString(generated), JSONCompareMode.STRICT);
         ExternalAiStubConfig.clearModelTransactionObservations();
-        var retained = matchAnalysis.getOrGenerate(actor, jobId);
+        var retained = matchAnalysis.prepareReportInput(actor, jobId).match();
         JSONAssert.assertEquals(objectMapper.writeValueAsString(generated),
                 objectMapper.writeValueAsString(retained), JSONCompareMode.STRICT);
         assertThat(ExternalAiStubConfig.modelTransactionObservations()).isEmpty();
@@ -450,7 +450,7 @@ class CareerReportFlowIT extends IntegrationTestBase {
                 INSERT INTO student_capability_profiles (user_id, professional_skills, target_role_type, prompt_name)
                 VALUES (?, 'Java', 'java-backend', 'resume-analysis/java-backend')
                 """, userId);
-        matchAnalysis.getOrGenerate(new CurrentActor(userId), jobId);
+        matchAnalysis.prepareReportInput(new CurrentActor(userId), jobId);
     }
 
     private long seedReport(Long userId, long jobId, String goal) {

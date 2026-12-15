@@ -27,8 +27,8 @@ import com.zdmj.resumeService.service.ProjectExperienceService;
 import com.zdmj.resumeService.service.ResumeSectionValidator;
 import com.zdmj.resumeService.service.ResumeService;
 import com.zdmj.resumeService.service.SkillService;
-import com.zdmj.userAuthService.api.AccountProfileUpdate;
-import com.zdmj.userAuthService.api.AccountProfileUpdater;
+import com.zdmj.userAuthService.dto.UserUpdateRequest;
+import com.zdmj.userAuthService.service.UserLoginService;
 import java.io.IOException;
 import java.io.InputStream;
 import java.time.LocalDate;
@@ -66,7 +66,7 @@ public class ResumeServiceImpl implements ResumeService {
     private final AwardService awardService;
     private final SkillService skillService;
     private final ResumeMapper resumeMapper;
-    private final AccountProfileUpdater userService;
+    private final UserLoginService userService;
     private final ModelGateway modelGateway;
     private final UserLlmConfigChecker configChecker;
     private final ResumeSectionValidator sectionValidator;
@@ -204,14 +204,19 @@ public class ResumeServiceImpl implements ResumeService {
         }
     }
 
+    /**
+     * 在简历保存事务中同步当前用户提供的账户资料，无返回值。
+     * @param actor 已认证操作者
+     * @param info 可选个人资料，未提供时保持账户资料不变
+     */
     private void syncPersonalInfo(CurrentActor actor, ResumePersonalInfo info) {
         if (info == null) {
             return;
         }
-        AccountProfileUpdate update = new AccountProfileUpdate(info.name(), info.phone(), info.homepageUrl(),
+        UserUpdateRequest update = new UserUpdateRequest(info.name(), info.phone(), info.homepageUrl(),
                 info.preferredWorkCity());
 
-        userService.synchronizeProfile(actor, update);
+        userService.updateProfile(actor, actor.userId(), update);
     }
 
     /**

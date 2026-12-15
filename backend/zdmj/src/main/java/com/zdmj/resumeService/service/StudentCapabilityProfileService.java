@@ -1,6 +1,7 @@
 package com.zdmj.resumeService.service;
 
 import com.zdmj.common.context.CurrentActor;
+import com.zdmj.resumeService.api.VersionedStudentProfile;
 import com.zdmj.resumeService.dto.ResumeTextRequest;
 import com.zdmj.resumeService.dto.StudentCapabilityProfileResponse;
 import org.springframework.web.multipart.MultipartFile;
@@ -9,6 +10,20 @@ import org.springframework.web.multipart.MultipartFile;
  * 学生就业能力画像服务接口
  */
 public interface StudentCapabilityProfileService {
+
+    /**
+     * 读取当前用户的画像内容及并发版本，供匹配与报告固定分析依据。
+     * @param actor 已认证操作者
+     * @return 画像编号、版本及不可变内容，不存在时返回 null
+     */
+    VersionedStudentProfile findVersionedProfile(CurrentActor actor);
+
+    /**
+     * 在调用方事务中共享锁定当前用户画像，锁保持至事务结束。
+     * @param actor 已认证操作者
+     * @return 画像编号、版本及不可变内容，不存在时返回 null
+     */
+    VersionedStudentProfile lockCurrentProfile(CurrentActor actor);
 
     /**
      * 根据当前用户获取画像

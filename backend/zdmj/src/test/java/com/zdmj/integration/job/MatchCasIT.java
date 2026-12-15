@@ -1,14 +1,14 @@
 package com.zdmj.integration.job;
 
 import com.zdmj.common.context.CurrentActor;
-import com.zdmj.jobService.api.JobReader;
+import com.zdmj.jobService.service.JobService;
 import com.zdmj.matchService.dto.JobStudentMatchResponse;
 import com.zdmj.matchService.entity.JobStudentMatch;
 import com.zdmj.matchService.mapper.JobStudentMatchMapper;
 import com.zdmj.matchService.service.JobStudentMatchService;
 import com.zdmj.modelService.api.ModelGateway;
 import com.zdmj.modelService.api.ModelRequest;
-import com.zdmj.resumeService.api.StudentProfileReader;
+import com.zdmj.resumeService.service.StudentCapabilityProfileService;
 import com.zdmj.testsupport.*;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -41,8 +41,8 @@ class MatchCasIT extends IntegrationTestBase {
     @MockitoSpyBean(name = "testModelGateway") private ModelGateway modelGateway;
     @MockitoSpyBean private JobStudentMatchMapper matchMapper;
     @Autowired private JobStudentMatchService matchService;
-    @Autowired private StudentProfileReader profiles;
-    @Autowired private JobReader jobs;
+    @Autowired private StudentCapabilityProfileService profiles;
+    @Autowired private JobService jobs;
     @Autowired private TransactionTemplate transactions;
     private final ApiClient api;
     private final TestUsers users;

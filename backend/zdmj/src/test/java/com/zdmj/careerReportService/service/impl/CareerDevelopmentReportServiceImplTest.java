@@ -38,7 +38,7 @@ import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.jobService.api.JobListItemResponse;
 import com.zdmj.knowledgeService.api.KnowledgeRagService;
-import com.zdmj.matchService.api.JobMatchAnalysis;
+import com.zdmj.matchService.service.JobStudentMatchService;
 import com.zdmj.matchService.api.JobMatchSnapshot;
 import com.zdmj.matchService.api.MatchReportInput;
 import com.zdmj.modelService.api.ModelGateway;
@@ -82,7 +82,7 @@ class CareerDevelopmentReportServiceImplTest {
     @Mock
     private UserLlmConfigChecker configChecker;
     @Mock
-    private JobMatchAnalysis jobStudentMatchService;
+    private JobStudentMatchService jobStudentMatchService;
     @Mock
     private KnowledgeRagService knowledgeRagService;
     @Mock

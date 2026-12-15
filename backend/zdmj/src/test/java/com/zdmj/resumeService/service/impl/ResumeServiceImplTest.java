@@ -25,8 +25,8 @@ import com.zdmj.resumeService.service.EducationService;
 import com.zdmj.resumeService.service.ProjectExperienceService;
 import com.zdmj.resumeService.service.ResumeSectionValidator;
 import com.zdmj.resumeService.service.SkillService;
-import com.zdmj.userAuthService.api.AccountProfileUpdate;
-import com.zdmj.userAuthService.api.AccountProfileUpdater;
+import com.zdmj.userAuthService.dto.UserUpdateRequest;
+import com.zdmj.userAuthService.service.UserLoginService;
 import jakarta.validation.Validator;
 import java.io.IOException;
 import java.io.InputStream;
@@ -75,7 +75,7 @@ class ResumeServiceImplTest {
     @Mock
     private SkillService skillService;
     @Mock
-    private AccountProfileUpdater userService;
+    private UserLoginService userService;
     @Mock
     private ModelGateway modelGateway;
     @Mock
@@ -462,8 +462,8 @@ class ResumeServiceImplTest {
         verify(careerService).replaceAll(actor, request.getCareers());
         verify(projectExperienceService).replaceAll(actor, request.getProjects());
         verify(awardService).replaceAll(actor, request.getAwards());
-        ArgumentCaptor<AccountProfileUpdate> update = ArgumentCaptor.forClass(AccountProfileUpdate.class);
-        verify(userService).synchronizeProfile(eq(actor), update.capture());
+        ArgumentCaptor<UserUpdateRequest> update = ArgumentCaptor.forClass(UserUpdateRequest.class);
+        verify(userService).updateProfile(eq(actor), eq(actor.userId()), update.capture());
         assertEquals("  张三  ", update.getValue().name());
         assertEquals("", update.getValue().phone());
         assertEquals(" https://example.com ", update.getValue().website());

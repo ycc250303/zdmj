@@ -3,7 +3,7 @@ package com.zdmj.integration.profile;
 import tools.jackson.databind.ObjectMapper;
 import com.jayway.jsonpath.JsonPath;
 import com.zdmj.common.context.CurrentActor;
-import com.zdmj.resumeService.api.StudentProfileReader;
+import com.zdmj.resumeService.service.StudentCapabilityProfileService;
 import com.zdmj.testsupport.ApiClient;
 import com.zdmj.testsupport.DatabaseCleaner;
 import com.zdmj.testsupport.ExternalAiStubConfig;
@@ -24,7 +24,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ProfilePromptFlowIT extends IntegrationTestBase {
 
     @Autowired
-    private StudentProfileReader profileReader;
+    private StudentCapabilityProfileService profileReader;
 
     @Autowired
     private ObjectMapper objectMapper;
@@ -76,10 +76,10 @@ class ProfilePromptFlowIT extends IntegrationTestBase {
                 .isEqualTo("resume-analysis/java-backend");
         String body = ApiClient.requireOk(api.get(token, "/capability-profile/current/query"));
         assertThat(JsonPath.<String>read(body, "$.data.professionalSkills")).isEqualTo("Java 简历能力");
-        var snapshot = profileReader.findCurrentProfile(new CurrentActor(owner.getId()));
+        var snapshot = profileReader.findVersionedProfile(new CurrentActor(owner.getId())).profile();
         assertThat(objectMapper.readTree(objectMapper.writeValueAsString(snapshot)))
                 .isEqualTo(objectMapper.readTree(body).get("data"));
         var other = users.userB();
-        assertThat(profileReader.findCurrentProfile(new CurrentActor(other.getId()))).isNull();
+        assertThat(profileReader.findVersionedProfile(new CurrentActor(other.getId()))).isNull();
     }
 }

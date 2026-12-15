@@ -9,7 +9,7 @@ import com.zdmj.common.model.PageDTO;
 import com.zdmj.common.model.PageParameters;
 import com.zdmj.common.model.PageRequests;
 import com.zdmj.jobService.api.JobListItemResponse;
-import com.zdmj.jobService.api.JobReader;
+import com.zdmj.jobService.service.JobService;
 import com.zdmj.jobService.dto.JobPageQueryDTO;
 import com.zdmj.jobService.dto.JobRequest;
 import com.zdmj.jobService.dto.JobResponse;
@@ -18,7 +18,6 @@ import com.zdmj.jobService.entity.Job;
 import com.zdmj.jobService.enums.JobEmploymentEnum;
 import com.zdmj.jobService.mapper.CompanyMapper;
 import com.zdmj.jobService.mapper.JobMapper;
-import com.zdmj.jobService.service.JobService;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -36,7 +35,7 @@ import org.springframework.util.StringUtils;
 
 @Service
 @RequiredArgsConstructor
-public class JobServiceImpl implements JobService, JobReader {
+public class JobServiceImpl implements JobService {
 
     /** 详情缓存键前缀，完整键为 {@code job:detail:{id}}。 */
     private static final String DETAIL_KEY_PREFIX = "job:detail:";

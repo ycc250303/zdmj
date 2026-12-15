@@ -8,8 +8,8 @@ import com.zdmj.testsupport.ExternalAiStubConfig;
 import com.zdmj.testsupport.IntegrationTestBase;
 import com.zdmj.testsupport.TestJwt;
 import com.zdmj.testsupport.TestUsers;
-import com.zdmj.userAuthService.api.AccountProfileUpdate;
-import com.zdmj.userAuthService.api.AccountProfileUpdater;
+import com.zdmj.userAuthService.dto.UserUpdateRequest;
+import com.zdmj.userAuthService.service.UserLoginService;
 import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import org.assertj.core.api.Assertions;
@@ -32,7 +32,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class TransactionBoundaryIT extends IntegrationTestBase {
 
     @Autowired
-    private AccountProfileUpdater accountProfiles;
+    private UserLoginService accountProfiles;
 
     @Autowired
     private TransactionTemplate transactionTemplate;
@@ -58,11 +58,11 @@ class TransactionBoundaryIT extends IntegrationTestBase {
     void 账户公开资料同步_加入调用方事务_失败时全部回滚() {
         var user = testUsers.createPair().userA();
         var actor = new CurrentActor(user.getId());
-        accountProfiles.synchronizeProfile(actor,
-                new AccountProfileUpdate(" 原姓名 ", null, null, null));
+        accountProfiles.updateProfile(actor, actor.userId(),
+                new UserUpdateRequest(" 原姓名 ", null, null, null));
         Assertions.assertThatThrownBy(() -> transactionTemplate.executeWithoutResult(status -> {
-            accountProfiles.synchronizeProfile(actor,
-                    new AccountProfileUpdate(" 新姓名 ", "123", null, null));
+            accountProfiles.updateProfile(actor, actor.userId(),
+                    new UserUpdateRequest(" 新姓名 ", "123", null, null));
             throw new IllegalStateException("模拟调用方失败");
         })).isInstanceOf(IllegalStateException.class).hasMessage("模拟调用方失败");
         assertThat(jdbcTemplate.queryForObject("SELECT name FROM users WHERE id = ?", String.class, user.getId()))

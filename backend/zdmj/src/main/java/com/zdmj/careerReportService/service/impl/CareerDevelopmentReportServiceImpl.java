@@ -21,7 +21,7 @@ import com.zdmj.jobService.api.JobListItemResponse;
 import com.zdmj.knowledgeService.api.KnowledgeHit;
 import com.zdmj.knowledgeService.api.KnowledgeRagService;
 import com.zdmj.knowledgeService.api.KnowledgeReference;
-import com.zdmj.matchService.api.JobMatchAnalysis;
+import com.zdmj.matchService.service.JobStudentMatchService;
 import com.zdmj.matchService.api.JobMatchSnapshot;
 import com.zdmj.matchService.api.MatchReportInput;
 import com.zdmj.modelService.api.ModelGateway;
@@ -73,7 +73,7 @@ public class CareerDevelopmentReportServiceImpl
     private final ObjectMapper objectMapper;
     private final ModelGateway modelGateway;
     private final UserLlmConfigChecker configChecker;
-    private final JobMatchAnalysis jobStudentMatchService;
+    private final JobStudentMatchService jobStudentMatchService;
     private final KnowledgeRagService knowledgeRagService;
     private final TransactionTemplate transactionTemplate;
     private final CareerDevelopmentReportMapper reportMapper;
