@@ -6,10 +6,10 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
-import com.zdmj.llmService.api.ModelHistoryMessage;
-import com.zdmj.llmService.api.ModelMessageRole;
-import com.zdmj.llmService.api.ModelRequest;
-import com.zdmj.llmService.api.PromptSpec;
+import com.zdmj.modelService.api.ModelHistoryMessage;
+import com.zdmj.modelService.api.ModelMessageRole;
+import com.zdmj.modelService.api.ModelRequest;
+import com.zdmj.modelService.api.PromptSpec;
 
 import static org.junit.jupiter.api.Assertions.*;
 

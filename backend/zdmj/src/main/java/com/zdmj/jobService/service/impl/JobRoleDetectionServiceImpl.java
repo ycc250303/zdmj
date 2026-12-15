@@ -6,10 +6,10 @@ import com.zdmj.jobService.api.JobRoleDetectionResult;
 import com.zdmj.jobService.api.JobRoleDetectionService;
 import com.zdmj.jobService.dto.JobRoleModelResponse;
 import com.zdmj.jobService.dto.JobRoleScore;
-import com.zdmj.llmService.api.ModelGateway;
-import com.zdmj.llmService.api.ModelRequest;
-import com.zdmj.llmService.api.PromptSpec;
-import com.zdmj.llmService.api.PromptName;
+import com.zdmj.modelService.api.ModelGateway;
+import com.zdmj.modelService.api.ModelRequest;
+import com.zdmj.modelService.api.PromptName;
+import com.zdmj.modelService.api.PromptSpec;
 
 import java.util.Locale;
 import java.util.Objects;

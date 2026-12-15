@@ -8,7 +8,7 @@ import com.zdmj.knowledgeService.service.EmbeddingService;
 import com.zdmj.knowledgeService.service.KnowledgeEmbeddingService;
 import com.zdmj.knowledgeService.service.KnowledgeFileStorageService;
 import com.zdmj.knowledgeService.service.SystemKnowledgeImportService;
-import com.zdmj.llmService.support.ModelClientFactory;
+import com.zdmj.modelService.support.ModelClientFactory;
 import com.zdmj.testsupport.*;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;

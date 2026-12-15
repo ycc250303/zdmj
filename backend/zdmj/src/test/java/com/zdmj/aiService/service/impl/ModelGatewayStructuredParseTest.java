@@ -28,14 +28,14 @@ import org.springframework.ai.converter.StructuredOutputConverter;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.openai.OpenAiChatModel.ResponseFormat;
 
-import com.zdmj.llmService.dto.PromptTemplate;
-import com.zdmj.llmService.service.PromptService;
-import com.zdmj.llmService.api.ModelRequest;
-import com.zdmj.llmService.api.PromptSpec;
-import com.zdmj.llmService.service.UserLlmConfigService;
-import com.zdmj.llmService.service.impl.ModelGatewayImpl;
-import com.zdmj.llmService.support.ModelClientFactory;
 import com.zdmj.common.context.CurrentActor;
+import com.zdmj.modelService.api.ModelRequest;
+import com.zdmj.modelService.api.PromptSpec;
+import com.zdmj.modelService.dto.PromptTemplate;
+import com.zdmj.modelService.service.PromptService;
+import com.zdmj.modelService.service.UserLlmConfigService;
+import com.zdmj.modelService.service.impl.ModelGatewayImpl;
+import com.zdmj.modelService.support.ModelClientFactory;
 
 import lombok.Data;
 

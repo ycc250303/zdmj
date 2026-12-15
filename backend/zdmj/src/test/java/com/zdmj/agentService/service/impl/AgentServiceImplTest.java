@@ -4,11 +4,12 @@ import com.zdmj.agentService.api.AgentRequest;
 import com.zdmj.agentService.api.AgentService;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.knowledgeService.api.KnowledgeRagService;
-import com.zdmj.llmService.api.ModelGateway;
-import com.zdmj.llmService.api.ModelHistoryMessage;
-import com.zdmj.llmService.api.ModelMessageRole;
-import com.zdmj.llmService.api.ModelRequest;
-import com.zdmj.llmService.api.PromptSpec;
+import com.zdmj.modelService.api.ModelGateway;
+import com.zdmj.modelService.api.ModelHistoryMessage;
+import com.zdmj.modelService.api.ModelMessageRole;
+import com.zdmj.modelService.api.ModelRequest;
+import com.zdmj.modelService.api.PromptSpec;
+
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;

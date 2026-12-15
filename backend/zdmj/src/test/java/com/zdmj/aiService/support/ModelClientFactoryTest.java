@@ -39,9 +39,9 @@ import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import com.zdmj.common.config.OpenAiClientResources;
-import com.zdmj.llmService.enums.ModelCode;
-import com.zdmj.llmService.support.ModelClient;
-import com.zdmj.llmService.support.ModelClientFactory;
+import com.zdmj.modelService.enums.ModelCode;
+import com.zdmj.modelService.support.ModelClient;
+import com.zdmj.modelService.support.ModelClientFactory;
 
 import io.netty.buffer.Unpooled;
 import reactor.core.Disposable;

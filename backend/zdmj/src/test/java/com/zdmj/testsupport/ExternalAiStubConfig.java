@@ -28,17 +28,17 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-import com.zdmj.llmService.service.PromptService;
-import com.zdmj.llmService.api.PromptName;
-import com.zdmj.llmService.dto.PromptTemplate;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.security.JwtTokenService;
 import com.zdmj.common.security.RedisJwtSessionStore;
-import com.zdmj.llmService.api.ModelGateway;
-import com.zdmj.llmService.api.UserLlmConfigChecker;
-import com.zdmj.llmService.service.UserLlmConfigService;
-import com.zdmj.llmService.service.impl.ModelGatewayImpl;
-import com.zdmj.llmService.support.ModelClientFactory;
+import com.zdmj.modelService.api.ModelGateway;
+import com.zdmj.modelService.api.PromptName;
+import com.zdmj.modelService.api.UserLlmConfigChecker;
+import com.zdmj.modelService.dto.PromptTemplate;
+import com.zdmj.modelService.service.PromptService;
+import com.zdmj.modelService.service.UserLlmConfigService;
+import com.zdmj.modelService.service.impl.ModelGatewayImpl;
+import com.zdmj.modelService.support.ModelClientFactory;
 import com.zdmj.common.config.TimeConfiguration;
 import com.zdmj.userAuthService.mapper.UserMapper;
 

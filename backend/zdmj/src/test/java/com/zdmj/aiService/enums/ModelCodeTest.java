@@ -11,7 +11,7 @@ import java.util.Locale;
 
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
-import com.zdmj.llmService.enums.ModelCode;
+import com.zdmj.modelService.enums.ModelCode;
 
 class ModelCodeTest {
 

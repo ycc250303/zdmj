@@ -2,12 +2,12 @@ package com.zdmj.integration.job;
 
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.jobService.api.JobReader;
-import com.zdmj.llmService.api.ModelGateway;
-import com.zdmj.llmService.api.ModelRequest;
 import com.zdmj.matchService.dto.JobStudentMatchResponse;
 import com.zdmj.matchService.entity.JobStudentMatch;
 import com.zdmj.matchService.mapper.JobStudentMatchMapper;
 import com.zdmj.matchService.service.JobStudentMatchService;
+import com.zdmj.modelService.api.ModelGateway;
+import com.zdmj.modelService.api.ModelRequest;
 import com.zdmj.resumeService.api.StudentProfileReader;
 import com.zdmj.testsupport.*;
 import java.nio.file.Files;

@@ -24,9 +24,9 @@ import com.zdmj.conversationService.enums.MessageGenerationStatusEnum;
 import com.zdmj.conversationService.enums.MessageRoleEnum;
 import com.zdmj.conversationService.mapper.ConversationMapper;
 import com.zdmj.conversationService.mapper.MessageMapper;
-import com.zdmj.llmService.api.ModelHistoryMessage;
-import com.zdmj.llmService.api.ModelMessageRole;
-import com.zdmj.llmService.api.UserLlmConfigChecker;
+import com.zdmj.modelService.api.ModelHistoryMessage;
+import com.zdmj.modelService.api.ModelMessageRole;
+import com.zdmj.modelService.api.UserLlmConfigChecker;
 
 import io.micrometer.observation.Observation;
 import io.micrometer.observation.ObservationHandler;

@@ -1,7 +1,8 @@
 package com.zdmj.agentService.api;
 
-import com.zdmj.llmService.api.ModelHistoryMessage;
 import java.util.List;
+
+import com.zdmj.modelService.api.ModelHistoryMessage;
 
 /**
  * 一轮对话的输入快照，保存当前问题、历史及本轮允许使用的知识范围。

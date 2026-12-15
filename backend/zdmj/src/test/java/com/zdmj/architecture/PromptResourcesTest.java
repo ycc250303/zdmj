@@ -1,7 +1,8 @@
 package com.zdmj.architecture;
 
 import com.zdmj.jobService.api.JobRole;
-import com.zdmj.llmService.api.PromptName;
+import com.zdmj.modelService.api.PromptName;
+
 import java.util.HashSet;
 import java.util.List;
 import org.junit.jupiter.api.Test;

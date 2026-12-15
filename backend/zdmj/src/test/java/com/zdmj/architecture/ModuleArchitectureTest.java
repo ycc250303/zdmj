@@ -49,7 +49,7 @@ class ModuleArchitectureTest {
             "conversationService",
             "agentService",
             "careerReportService",
-            "llmService"
+            "modelService"
     };
 
     @ArchTest
@@ -86,19 +86,19 @@ class ModuleArchitectureTest {
     @ArchTest
     static final ArchRule user_auth_does_not_depend_on_llm = noClasses()
             .that().resideInAPackage("com.zdmj.userAuthService..")
-            .should().dependOnClassesThat().resideInAPackage("com.zdmj.llmService..");
+            .should().dependOnClassesThat().resideInAPackage("com.zdmj.modelService..");
 
     @ArchTest
     static final ArchRule llm_does_not_depend_on_user_auth = noClasses()
-            .that().resideInAPackage("com.zdmj.llmService..")
+            .that().resideInAPackage("com.zdmj.modelService..")
             .should().dependOnClassesThat().resideInAPackage("com.zdmj.userAuthService..");
 
     @ArchTest
-    static final ArchRule llm_mappers_stay_inside_module = mapperAccessRule("llmService");
+    static final ArchRule llm_mappers_stay_inside_module = mapperAccessRule("modelService");
 
     @ArchTest
     static final ArchRule llm_does_not_depend_on_job_types = noClasses()
-            .that().resideInAPackage("com.zdmj.llmService..")
+            .that().resideInAPackage("com.zdmj.modelService..")
             .should().dependOnClassesThat().resideInAPackage("com.zdmj.jobService..");
 
     @ArchTest
@@ -153,7 +153,7 @@ class ModuleArchitectureTest {
     static final ArchRule knowledge_uses_gateway_only_for_query_rewriting = noClasses()
             .that().resideInAPackage("com.zdmj.knowledgeService..")
             .should().callMethodWhere(DescribedPredicate.describe("在查询改写之外调用对话模型",
-                    call -> call.getTargetOwner().getName().equals("com.zdmj.llmService.api.ModelGateway")
+                    call -> call.getTargetOwner().getName().equals("com.zdmj.modelService.api.ModelGateway")
                             && !(call.getOrigin().getName().equals("rewriteQuery")
                                     && call.getName().equals("generate"))));
 
@@ -161,14 +161,14 @@ class ModuleArchitectureTest {
     static final ArchRule messages_use_agent_for_answers = noClasses()
             .that().haveFullyQualifiedName("com.zdmj.conversationService.service.impl.MessageServiceImpl")
             .should().dependOnClassesThat().haveFullyQualifiedName("com.zdmj.knowledgeService.api.KnowledgeRagService")
-            .orShould().dependOnClassesThat().haveFullyQualifiedName("com.zdmj.llmService.api.ModelGateway")
+            .orShould().dependOnClassesThat().haveFullyQualifiedName("com.zdmj.modelService.api.ModelGateway")
             .as("消息服务通过 Agent 发起对话");
 
     @ArchTest
     static final ArchRule career_report_does_not_access_foreign_internals = foreignInternalsRule("careerReportService");
 
     @ArchTest
-    static final ArchRule llm_does_not_access_foreign_internals = foreignInternalsRule("llmService");
+    static final ArchRule llm_does_not_access_foreign_internals = foreignInternalsRule("modelService");
 
     @ArchTest
     static final ArchRule user_auth_mappers_stay_inside_module = mapperAccessRule("userAuthService");

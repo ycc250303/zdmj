@@ -10,7 +10,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
         "com.zdmj.userAuthService.mapper",
         "com.zdmj.resumeService.mapper",
         "com.zdmj.knowledgeService.mapper",
-        "com.zdmj.llmService.mapper",
+        "com.zdmj.modelService.mapper",
         "com.zdmj.jobService.mapper",
         "com.zdmj.conversationService.mapper",
         "com.zdmj.matchService.mapper",

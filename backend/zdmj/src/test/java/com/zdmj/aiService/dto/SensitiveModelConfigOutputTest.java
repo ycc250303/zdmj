@@ -5,8 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 
 import org.junit.jupiter.api.Test;
 
-import com.zdmj.llmService.dto.UserLlmConfigRequest;
-import com.zdmj.llmService.entity.UserLlmConfig;
+import com.zdmj.modelService.dto.UserLlmConfigRequest;
+import com.zdmj.modelService.entity.UserLlmConfig;
 
 import tools.jackson.databind.ObjectMapper;
 

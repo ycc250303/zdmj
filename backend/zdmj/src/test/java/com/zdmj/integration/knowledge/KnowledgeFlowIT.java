@@ -263,7 +263,7 @@ class KnowledgeFlowIT extends IntegrationTestBase {
     private EmbeddingService embedding;
 
     @MockitoSpyBean
-    private com.zdmj.llmService.api.ModelGateway modelGateway;
+    private com.zdmj.modelService.api.ModelGateway modelGateway;
 
     @MockitoSpyBean
     private KnowledgeEmbeddingService documentEmbedding;
