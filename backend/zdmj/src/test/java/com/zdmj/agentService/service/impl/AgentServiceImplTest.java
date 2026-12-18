@@ -2,6 +2,7 @@ package com.zdmj.agentService.service.impl;
 
 import com.zdmj.agentService.api.AgentRequest;
 import com.zdmj.agentService.api.AgentService;
+import com.zdmj.agentService.tools.ReadResumeTool;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.knowledgeService.api.KnowledgeRagService;
 import com.zdmj.modelService.api.ModelGateway;
@@ -9,6 +10,7 @@ import com.zdmj.modelService.api.ModelHistoryMessage;
 import com.zdmj.modelService.api.ModelMessageRole;
 import com.zdmj.modelService.api.ModelRequest;
 import com.zdmj.modelService.api.PromptSpec;
+import com.zdmj.resumeService.service.ResumeService;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -19,25 +21,30 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.mockito.ArgumentCaptor;
+import org.springframework.ai.tool.ToolCallback;
 import reactor.core.publisher.Flux;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-/** 验证 Agent 按授权范围检索资料、使用统一回答提示词并保留身份与历史快照。 */
+/** 验证 Agent 按授权范围检索资料、开放本轮工具并保留身份与历史快照。 */
 class AgentServiceImplTest {
 
     private final CurrentActor actor = new CurrentActor(7L);
     private final KnowledgeRagService knowledge = mock(KnowledgeRagService.class);
     private final ModelGateway gateway = mock(ModelGateway.class);
-    private final AgentService agent = new AgentServiceImpl(knowledge, gateway);
+    private final AgentService agent = new AgentServiceImpl(knowledge, gateway, List.of());
 
     @ParameterizedTest
     @MethodSource("knowledgeScopes")
@@ -99,6 +106,26 @@ class AgentServiceImplTest {
         assertSame(failure, assertThrows(IllegalStateException.class,
                 () -> agent.streamAnswer(actor, request).collectList().block(Duration.ofSeconds(5))));
         verifyNoInteractions(gateway);
+    }
+
+    @Test
+    void 每次订阅开放简历工具并创建独立回调() {
+        var resumeService = mock(ResumeService.class);
+        var agentWithTools = new AgentServiceImpl(knowledge, gateway, List.of(new ReadResumeTool(resumeService)));
+        var request = new AgentRequest(42L, "问题", List.of(), List.of(), false);
+        when(gateway.stream(eq(actor), any(ModelRequest.class), any(ToolCallback.class)))
+                .thenReturn(Flux.just("回答"));
+
+        Flux<String> answer = agentWithTools.streamAnswer(actor, request);
+        verifyNoInteractions(gateway);
+        assertEquals(List.of("回答"), answer.collectList().block(Duration.ofSeconds(5)));
+        assertEquals(List.of("回答"), answer.collectList().block(Duration.ofSeconds(5)));
+
+        var tools = ArgumentCaptor.forClass(ToolCallback.class);
+        verify(gateway, times(2)).stream(eq(actor), any(ModelRequest.class), tools.capture());
+        assertNotSame(tools.getAllValues().getFirst(), tools.getAllValues().getLast());
+        assertEquals("read_resume", tools.getValue().getToolDefinition().name());
+        verifyNoInteractions(knowledge, resumeService);
     }
 
     private static Stream<Arguments> knowledgeScopes() {

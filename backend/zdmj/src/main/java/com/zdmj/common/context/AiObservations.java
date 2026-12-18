@@ -21,10 +21,15 @@ import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.observation.ChatModelObservationContext;
 import org.springframework.ai.embedding.observation.EmbeddingModelObservationContext;
+import org.springframework.ai.model.tool.ToolCallingChatOptions;
+import org.springframework.ai.model.tool.internal.ToolCallReactiveContextHolder;
 import org.springframework.ai.tool.observation.ToolCallingObservationContext;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.micrometer.observation.autoconfigure.ObservationHandlerGroup;
+import org.springframework.context.annotation.Bean;
 import org.springframework.stereotype.Component;
 import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.util.Assert;
 import tools.jackson.databind.ObjectMapper;
 
@@ -33,7 +38,11 @@ import tools.jackson.databind.ObjectMapper;
  * 内容默认关闭；开启后执行基础脱敏和长度限制，不采集客户端配置及认证信息。
  */
 @Component
-public final class AiObservations implements ObservationFilter, ObservationPredicate, ObservationHandler<Context>, Ordered {
+@Order(Ordered.HIGHEST_PRECEDENCE)
+public final class AiObservations implements ObservationFilter, ObservationPredicate, ObservationHandler<Context> {
+
+    /** 工具及后续模型调用共享的本轮生成观测键，仅在服务端传递。 */
+    public static final String TOOL_PARENT = "zdmj.tool.parent";
 
     private static final String PROMPT_NAME = "langfuse.observation.prompt.name";
     private static final String PROMPT_VERSION = "langfuse.observation.prompt.version";
@@ -185,6 +194,16 @@ public final class AiObservations implements ObservationFilter, ObservationPredi
     }
 
     /**
+     * 将父级恢复处理器单独分组，使其在 Spring Boot 的追踪处理器创建调用记录前执行。
+     *
+     * @return 仅包含 AI 观测处理器的分组
+     */
+    @Bean
+    static ObservationHandlerGroup aiObservationHandlerGroup() {
+        return ObservationHandlerGroup.of(AiObservations.class);
+    }
+
+    /**
      * 在追踪处理器创建步骤前恢复被框架空操作作用域遮住的业务父级。
      *
      * @param context 即将启动的核心 AI 观测上下文
@@ -194,21 +213,27 @@ public final class AiObservations implements ObservationFilter, ObservationPredi
         if (!(context.getParentObservation() instanceof Observation parent) || !parent.isNoop()) {
             return;
         }
+        // 1.流式工具切换到工作线程后，从本轮 Reactor 上下文恢复生成观测
+        if (context instanceof ToolCallingObservationContext) {
+            var turn = ToolCallReactiveContextHolder.getContext();
+            if (turn.hasKey(TOOL_PARENT)) {
+                context.setParentObservation(turn.get(TOOL_PARENT));
+                return;
+            }
+        }
+        // 2.工具返回后的模型请求保留本轮生成观测，普通模型请求可没有工具上下文
+        if (context instanceof ChatModelObservationContext model
+                && model.getRequest().getOptions() instanceof ToolCallingChatOptions options
+                && options.getToolContext() != null
+                && options.getToolContext().get(TOOL_PARENT) instanceof Observation generation) {
+            context.setParentObservation(generation);
+            return;
+        }
         var scope = ObservationThreadLocalAccessor.getInstance().getObservationRegistry().getCurrentObservationScope();
         while (scope != null && scope.getCurrentObservation().isNoop()) {
             scope = scope.getPreviousObservationScope();
         }
         context.setParentObservation(scope == null ? null : scope.getCurrentObservation());
-    }
-
-    /**
-     * 指定父级恢复先于框架追踪处理器执行，无输入参数。
-     *
-     * @return 最高处理优先级
-     */
-    @Override
-    public int getOrder() {
-        return Ordered.HIGHEST_PRECEDENCE;
     }
 
     /**

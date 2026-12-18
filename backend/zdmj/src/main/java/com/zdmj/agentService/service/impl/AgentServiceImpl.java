@@ -2,6 +2,7 @@ package com.zdmj.agentService.service.impl;
 
 import com.zdmj.agentService.api.AgentRequest;
 import com.zdmj.agentService.api.AgentService;
+import com.zdmj.agentService.tools.AgentTool;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.knowledgeService.api.KnowledgeRagService;
 import com.zdmj.modelService.api.ModelGateway;
@@ -9,8 +10,10 @@ import com.zdmj.modelService.api.ModelRequest;
 import com.zdmj.modelService.api.PromptName;
 import com.zdmj.modelService.api.PromptSpec;
 
+import java.util.List;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
+import org.springframework.ai.tool.ToolCallback;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -25,6 +28,7 @@ public class AgentServiceImpl implements AgentService {
 
     private final KnowledgeRagService knowledgeRagService;
     private final ModelGateway modelGateway;
+    private final List<AgentTool<?>> tools;
 
     /**
      * 订阅后准备本轮输入并流式生成回答，检索失败或取消时不启动回答模型。
@@ -37,7 +41,9 @@ public class AgentServiceImpl implements AgentService {
     public Flux<String> streamAnswer(CurrentActor actor, AgentRequest request) {
         return Mono.fromCallable(() -> prepareAnswerRequest(actor, request))
                 .subscribeOn(Schedulers.boundedElastic())
-                .flatMapMany(input -> modelGateway.stream(actor, input));
+                // 1.检索完成后为每次订阅独立绑定操作者和工具额度
+                .flatMapMany(input -> modelGateway.stream(actor, input,
+                        tools.stream().map(tool -> tool.bind(actor)).toArray(ToolCallback[]::new)));
     }
 
     /**

@@ -37,6 +37,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
+import org.springframework.ai.tool.ToolCallback;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
@@ -136,7 +137,7 @@ class KnowledgeRagServiceImplTest {
         });
         var service = new KnowledgeRagServiceImpl(embeddingService, ragConfig,
                 knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway, observationRegistry, aiObservations);
-        var subscription = new AgentServiceImpl(service, modelGateway).streamAnswer(actor, agentRequest(1L, "问题"))
+        var subscription = new AgentServiceImpl(service, modelGateway, List.of()).streamAnswer(actor, agentRequest(1L, "问题"))
                 .subscribe(ignored -> { }, ignored -> { });
         try {
             assertTrue(started.await(5, TimeUnit.SECONDS));
@@ -146,7 +147,7 @@ class KnowledgeRagServiceImplTest {
                 assertThat(stopped).hasSize(1);
                 assertEquals("retrieve-knowledge", stopped.getFirst().getName());
             });
-            verify(modelGateway, never()).stream(any(), any());
+            verify(modelGateway, never()).stream(any(), any(), any(ToolCallback[].class));
             Mockito.verifyNoInteractions(knowledgeVectorMapper);
         } finally {
             subscription.dispose();
@@ -168,7 +169,7 @@ class KnowledgeRagServiceImplTest {
         assertEquals(ErrorCode.KNOWLEDGE_RETRIEVAL_FAILED.getCode(), ex.getCode());
         assertInstanceOf(RuntimeException.class, ex.getCause());
         assertEquals("embed fail", ex.getCause().getMessage());
-        verify(modelGateway, never()).stream(any(), any());
+        verify(modelGateway, never()).stream(any(), any(), any(ToolCallback[].class));
         verify(knowledgeVectorMapper, never()).searchBySimilarity(any(), any(), any(), anyInt());
     }
 
@@ -229,7 +230,7 @@ class KnowledgeRagServiceImplTest {
 
         var knowledge = new KnowledgeRagServiceImpl(embeddingService, ragConfig,
                 knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway, observationRegistry, aiObservations);
-        var agent = new AgentServiceImpl(knowledge, modelGateway);
+        var agent = new AgentServiceImpl(knowledge, modelGateway, List.of());
         List<String> chunks = agent.streamAnswer(actor, request).collectList().block(Duration.ofSeconds(5));
 
         assertEquals(List.of("rewritten-rag-answer"), chunks);
@@ -287,7 +288,7 @@ class KnowledgeRagServiceImplTest {
         assertEquals("rewrite fail", ex.getCause().getMessage());
         verify(embeddingService, never()).embed(any());
         verify(knowledgeVectorMapper, never()).searchBySimilarity(any(), any(), any(), anyInt());
-        verify(modelGateway, never()).stream(any(), any());
+        verify(modelGateway, never()).stream(any(), any(), any(ToolCallback[].class));
     }
 
     @Test
@@ -695,7 +696,7 @@ class KnowledgeRagServiceImplTest {
         var service = new KnowledgeRagServiceImpl(embeddingService, ragConfig,
                 knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway, observationRegistry, aiObservations);
 
-        assertEquals(List.of("回复"), new AgentServiceImpl(service, modelGateway)
+        assertEquals(List.of("回复"), new AgentServiceImpl(service, modelGateway, List.of())
                 .streamAnswer(actor, agentRequest(12L, "问题"))
                 .collectList().block(Duration.ofSeconds(5)));
         assertEquals("retrieve-knowledge", stopped.getFirst().getName());

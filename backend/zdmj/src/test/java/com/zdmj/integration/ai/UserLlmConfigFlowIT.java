@@ -34,6 +34,7 @@ import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.chat.prompt.ChatOptions;
+import org.springframework.ai.tool.ToolCallback;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -231,7 +232,7 @@ class UserLlmConfigFlowIT extends IntegrationTestBase {
         assertThat(response.getResponse().getContentAsString()).doesNotContain("configured-secret", "damaged-ciphertext");
         assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM messages WHERE conversation_id=?", Integer.class, id)).isZero();
         assertThat(jdbcTemplate.queryForMap("SELECT * FROM conversations WHERE id=?", id)).isEqualTo(before);
-        verify(testModelGateway, never()).stream(any(), any());
+        verify(testModelGateway, never()).stream(any(), any(), any(ToolCallback[].class));
     }
 
     @Test
@@ -243,7 +244,7 @@ class UserLlmConfigFlowIT extends IntegrationTestBase {
         ApiClient.assertProblem(sendMessage(token, otherId), 403, ErrorCode.NO_PERMISSION.getCode());
         verify(configChecker, times(1)).requireConfig(actor);
         assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM messages", Integer.class)).isZero();
-        verify(testModelGateway, never()).stream(any(), any());
+        verify(testModelGateway, never()).stream(any(), any(), any(ToolCallback[].class));
     }
 
     @Test
@@ -253,13 +254,13 @@ class UserLlmConfigFlowIT extends IntegrationTestBase {
         ApiClient.assertProblem(sendMessage(token, otherId), 403, ErrorCode.NO_PERMISSION.getCode());
         verify(configChecker, never()).requireConfig(any());
         assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM messages", Integer.class)).isZero();
-        verify(testModelGateway, never()).stream(any(), any());
+        verify(testModelGateway, never()).stream(any(), any(), any(ToolCallback[].class));
     }
 
     @Test
     void 配置通过后会话成功_删除配置后下一轮拒绝_保留原问答() throws Exception {
         putConfig("deepseek-flash", "configured-secret");
-        when(testModelGateway.stream(any(), any())).thenReturn(Flux.just("固定回复"));
+        when(testModelGateway.stream(any(), any(), any(ToolCallback[].class))).thenReturn(Flux.just("固定回复"));
         long id = createConversation(token);
         var response = sendMessage(token, id);
         assertThat(response.getResponse().getStatus()).isEqualTo(200);
@@ -268,7 +269,7 @@ class UserLlmConfigFlowIT extends IntegrationTestBase {
         ApiClient.requireOk(api.delete(token, "/users/llm-config"));
         ApiClient.assertProblem(sendMessage(token, id), 428, 2010);
         assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM messages WHERE conversation_id=?", Integer.class, id)).isEqualTo(2);
-        verify(testModelGateway, times(1)).stream(any(), any());
+        verify(testModelGateway, times(1)).stream(any(), any(), any(ToolCallback[].class));
         verify(clients, never()).buildUserModel(any(), any());
     }
 

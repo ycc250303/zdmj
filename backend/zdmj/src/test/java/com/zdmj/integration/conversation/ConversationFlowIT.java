@@ -14,6 +14,8 @@ import com.zdmj.conversationService.mapper.MessageMapper;
 import com.zdmj.conversationService.service.ConversationService;
 import com.zdmj.conversationService.service.MessageService;
 import com.zdmj.conversationService.service.impl.MessageServiceImpl;
+import com.zdmj.resumeService.dto.ResumeSkill;
+import com.zdmj.resumeService.service.ResumeService;
 import com.zdmj.testsupport.ApiClient;
 import com.zdmj.testsupport.DatabaseCleaner;
 import com.zdmj.testsupport.ExternalAiStubConfig;
@@ -42,6 +44,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
@@ -50,6 +53,7 @@ import org.mockito.Mockito;
 import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.MessageType;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
@@ -57,6 +61,8 @@ import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -134,6 +140,69 @@ class ConversationFlowIT extends IntegrationTestBase {
                 FROM messages WHERE conversation_id=? AND sequence=2
                 """, conversationId)).hasMessageContaining("uk_messages_reply_to");
     }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void 简历提问只读取本人技能并保存回答_后续普通问题不重复调用(
+            @Autowired ResumeService resumes, CapturedOutput output) throws Exception {
+        var pair = testUsers.createPair();
+        var actor = new CurrentActor(pair.userA().getId());
+        resumes.saveSkills(actor, List.of(new ResumeSkill(null, "Java", "后端开发")));
+        resumes.saveSkills(new CurrentActor(pair.userB().getId()), List.of(new ResumeSkill(null, "Python", "数据分析")));
+        String token = testJwt.authorize(pair.userA());
+        long id = createConversation(token);
+
+        // 1.模拟模型请求简历和收到结果后的回答，下一轮恢复普通对话
+        String reply = "你的简历中有 Java 技能";
+        Mockito.doReturn(resumeCall("call-1"))
+                .doReturn(Flux.just(new ChatResponse(List.of(new Generation(new AssistantMessage(reply))))))
+                .doCallRealMethod().when(model).stream(ArgumentMatchers.any(Prompt.class));
+
+        // 2.核对模型收到的真实工具结果、流式回答和持久化内容
+        assertThat(send(token, id, "请读取我的简历并说明我的技能")).contains("event:delta", reply);
+        String messages = ApiClient.requireOk(api.get(token, "/messages?conversationId=" + id + "&page=1&limit=20"));
+        assertThat(JsonPath.<String>read(messages, "$.data.list[1].content")).isEqualTo(reply);
+        // 3.核对实际 Spring Boot 装配后工具与会话共享追踪编号
+        var traceIds = output.getAll().lines()
+                .filter(line -> line.contains("会话消息准备完成") || line.contains("Agent工具调用 tool=read_resume"))
+                .map(line -> line.split("traceId=")[1].split(" ")[0]).toList();
+        assertThat(traceIds).hasSize(2).doesNotContain("").containsOnly(traceIds.getFirst());
+        assertThat(send(token, id, "你好")).contains("固定回复");
+        var prompts = ArgumentCaptor.forClass(Prompt.class);
+        Mockito.verify(model, Mockito.times(3)).stream(prompts.capture());
+        var result = (ToolResponseMessage) prompts.getAllValues().get(1).getInstructions().getLast();
+        assertThat(result.getResponses()).singleElement().satisfies(response -> {
+            assertThat(response.name()).isEqualTo("read_resume");
+            assertThat(response.responseData()).contains("Java").doesNotContain("Python");
+        });
+    }
+
+    @Test
+    void 同轮重复请求简历时停止生成并保存失败状态() throws Exception {
+        var user = testUsers.createPair().userA();
+        long id = createConversation(testJwt.authorize(user));
+        Mockito.doReturn(resumeCall("call-1"), resumeCall("call-2"))
+                .when(model).stream(ArgumentMatchers.any(Prompt.class));
+        var flow = messageService.createStream(new CurrentActor(user.getId()), chatRequest(id, "我的简历"));
+        Assertions.assertThatThrownBy(() -> flow.blockLast(Duration.ofSeconds(5)))
+                .hasRootCauseMessage("工具本轮调用次数已达上限：read_resume");
+        Mockito.verify(model, Mockito.times(2)).stream(ArgumentMatchers.any(Prompt.class));
+        assertThat(jdbc.queryForObject("SELECT generation_status FROM messages WHERE conversation_id=? AND role=2",
+                Integer.class, id)).isEqualTo(3);
+    }
+
+    /**
+     * 模拟模型发出一次无参数的简历读取请求。
+     *
+     * @param id 本次工具调用编号
+     * @return 仅包含该工具调用的模型响应
+     */
+    private Flux<ChatResponse> resumeCall(String id) {
+        var call = new AssistantMessage.ToolCall(id, "function", "read_resume", "{}");
+        var request = AssistantMessage.builder().content("").toolCalls(List.of(call)).build();
+        return Flux.just(new ChatResponse(List.of(new Generation(request))));
+    }
+
     @MockitoSpyBean(name = "testChatModel")
     private ChatModel model;
 

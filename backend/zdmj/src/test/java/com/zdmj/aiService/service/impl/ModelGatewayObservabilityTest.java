@@ -46,6 +46,8 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.openai.OpenAiChatModel;
+import org.springframework.ai.tool.execution.ToolExecutionException;
+import org.springframework.ai.tool.function.FunctionToolCallback;
 import org.springframework.test.util.ReflectionTestUtils;
 import reactor.core.publisher.Hooks;
 import tools.jackson.databind.ObjectMapper;
@@ -127,6 +129,43 @@ class ModelGatewayObservabilityTest {
         provider.close();
         Hooks.disableAutomaticContextPropagation();
         ObservationThreadLocalAccessor.getInstance().setObservationRegistry(originalRegistry);
+    }
+
+    @Test
+    void 流式工具回传结果并导出同一轮的工具观测() {
+        var helper = new AiObservations(objectMapper, true, "test", 20000);
+        registry.observationConfig().observationPredicate(helper).observationFilter(helper);
+        var tool = FunctionToolCallback.builder("lookup", () -> "Java").description("查询技能").build();
+        var request = new ModelRequest("我的技能", PromptSpec.of("system"));
+        assertThat(gateway(helper).stream(actor, request, tool).collectList().block(Duration.ofSeconds(5)))
+                .containsExactly(content);
+        assertThat(requests.get()).isEqualTo(2);
+        assertThat(modelBody.at("/tools/0/function/name").asString()).isEqualTo("lookup");
+        assertThat(modelBody.at("/messages/3/role").asString()).isEqualTo("tool");
+        assertThat(modelBody.at("/messages/3/tool_call_id").asString()).isEqualTo("call-1");
+        assertThat(modelBody.at("/messages/3/content").asString()).contains("Java");
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertThat(exported)
+                .filteredOn(span -> "generate-stream".equals(span.getName())).hasSize(1));
+        var generation = exported.stream().filter(span -> "generate-stream".equals(span.getName())).findFirst().orElseThrow();
+        assertThat(generations()).hasSize(2).allSatisfy(span ->
+                assertThat(span.getParentSpanId()).isEqualTo(generation.getSpanId()));
+        assertThat(exported).filteredOn(span -> "tool".equals(attribute(span, "langfuse.observation.type")))
+                .singleElement().satisfies(span -> {
+                    assertThat(span.getParentSpanId()).isEqualTo(generation.getSpanId());
+                    assertThat(span.getTraceId()).isEqualTo(generation.getTraceId());
+                    assertThat(attribute(span, "langfuse.observation.output")).contains("Java");
+                });
+    }
+
+    @Test
+    void 工具异常传播且不再次请求模型() {
+        var failure = new IllegalStateException("查询失败");
+        var tool = FunctionToolCallback.builder("lookup", () -> { throw failure; }).description("查询技能").build();
+        var gateway = gateway(new AiObservations(objectMapper, false, "test", 20000));
+        var request = new ModelRequest("我的技能", PromptSpec.of("system"));
+        assertThatThrownBy(() -> gateway.stream(actor, request, tool).blockLast(Duration.ofSeconds(5)))
+                .isInstanceOf(ToolExecutionException.class).hasCause(failure);
+        assertThat(requests.get()).isEqualTo(1);
     }
 
     @ParameterizedTest
@@ -337,6 +376,17 @@ class ModelGatewayObservabilityTest {
      * @return 完整 SSE 测试响应
      */
     private String streamResponse() {
+        // 1.带工具的请求首次返回工具调用，后续返回普通文本
+        if (modelBody.has("tools") && requests.get() == 1) {
+            return """
+                    data: {"id":"test","object":"chat.completion.chunk","created":1,"model":"test-model","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call-1","type":"function","function":{"name":"lookup","arguments":"{}"}}]}}]}
+
+                    data: {"id":"test","object":"chat.completion.chunk","created":1,"model":"test-model","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
+
+                    data: [DONE]
+
+                    """;
+        }
         return "data: " + objectMapper.writeValueAsString(Map.of(
                 "id", "test", "object", "chat.completion.chunk", "created", 1, "model", "test-model",
                 "choices", List.of(Map.of("index", 0, "delta", Map.of("role", "assistant", "content", content)))))

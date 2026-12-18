@@ -1,13 +1,16 @@
 package com.zdmj.modelService.service.impl;
 
 import org.springframework.ai.template.NoOpTemplateRenderer;
+import java.util.Map;
 import java.util.Objects;
 import java.util.function.BiFunction;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.client.advisor.ToolCallingAdvisor;
 import org.springframework.ai.chat.client.ChatClient.ChatClientRequestSpec;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.model.tool.DefaultToolCallingManager;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.openai.OpenAiChatModel.ResponseFormat;
 import org.springframework.stereotype.Service;
@@ -16,6 +19,8 @@ import org.springframework.ai.converter.CompositeResponseTextCleaner;
 import org.springframework.ai.converter.WhitespaceCleaner;
 import org.springframework.ai.converter.ThinkingTagCleaner;
 import org.springframework.ai.converter.MarkdownCodeBlockCleaner;
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.execution.DefaultToolExecutionExceptionProcessor;
 import org.springframework.util.Assert;
 
 import com.zdmj.common.context.CurrentActor;
@@ -54,6 +59,7 @@ public class ModelGatewayImpl implements ModelGateway {
     private final ModelClientFactory clients;
     private final ObservationRegistry observationRegistry;
     private final AiObservations aiObservations;
+    private final ToolCallingAdvisor toolCallingAdvisor;
 
     /**
      * 装配模型调用、提示词和业务观测所需组件。
@@ -75,6 +81,12 @@ public class ModelGatewayImpl implements ModelGateway {
         this.clients = clients;
         this.observationRegistry = observationRegistry;
         this.aiObservations = aiObservations;
+        // 1.复用无请求状态的工具循环，工具异常直接终止回答
+        var manager = DefaultToolCallingManager.builder()
+                .observationRegistry(observationRegistry)
+                .toolExecutionExceptionProcessor(DefaultToolExecutionExceptionProcessor.builder().alwaysThrow(true).build())
+                .build();
+        this.toolCallingAdvisor = ToolCallingAdvisor.builder().toolCallingManager(manager).build();
     }
 
     /**
@@ -124,15 +136,32 @@ public class ModelGatewayImpl implements ModelGateway {
     }
 
     /**
-     * 通过项目级 Agent 执行当前用户的流式对话。
+     * 按用户配置流式生成回答，模型可在本轮按需调用指定工具。
      *
      * @param actor   当前操作者
      * @param request 当前问题、提示词变量和历史消息
+     * @param tools   本轮可使用的工具回调，无工具时省略
      * @return 支持下游取消的增量文本流
      */
     @Override
-    public Flux<String> stream(CurrentActor actor, ModelRequest request) {
-        return prepare(actor, request, false, (spec, template) -> Flux.deferContextual(context -> {
+    public Flux<String> stream(CurrentActor actor, ModelRequest request, ToolCallback... tools) {
+        return prepare(actor, request, false, (spec, template) ->
+                streamPreparedResponse(spec, actor, request, template, tools));
+    }
+
+    /**
+     * 按订阅关联本轮工具和模型观测，并在取消或结束时记录已生成的内容。
+     *
+     * @param spec 当前模型请求
+     * @param actor 当前操作者
+     * @param request 当前模型输入
+     * @param template 本次实际使用的提示词
+     * @param tools 本轮可使用的工具回调
+     * @return 支持下游取消的增量文本流
+     */
+    private Flux<String> streamPreparedResponse(ChatClientRequestSpec spec, CurrentActor actor,
+            ModelRequest request, PromptTemplate template, ToolCallback[] tools) {
+        return Flux.deferContextual(context -> {
             // 1.每次订阅独立关联当前会话和本次准备的提示词版本
             Observation parent = context.getOrDefault(
                     ObservationThreadLocalAccessor.KEY,
@@ -141,10 +170,17 @@ public class ModelGatewayImpl implements ModelGateway {
                     .parentObservation(parent);
             observation.start();
 
-            // 2.订阅后调用模型，独立累计本次实际发出的回复。
             StringBuilder output = new StringBuilder();
 
-            return Flux.defer(() -> spec.stream().content())
+            return Flux.defer(() -> {
+                        if (tools.length == 0) {
+                            return spec.stream().content();
+                        }
+                        // 2.仅给本次订阅的工具循环绑定生成观测，避免修改共享请求
+                        return spec.mutate().defaultTools((Object[]) tools).defaultAdvisors(toolCallingAdvisor)
+                                .defaultToolContext(Map.of(AiObservations.TOOL_PARENT, observation))
+                                .build().prompt().stream().content();
+                    })
                     .doOnNext(output::append)
                     .doOnError(observation::error)
                     .doFinally(signal -> {
@@ -162,8 +198,9 @@ public class ModelGatewayImpl implements ModelGateway {
                             observation.stop();
                         }
                     })
-                    .contextWrite(current -> current.put(ObservationThreadLocalAccessor.KEY, observation));
-        }));
+                    .contextWrite(current -> current.put(ObservationThreadLocalAccessor.KEY, observation)
+                            .put(AiObservations.TOOL_PARENT, observation));
+        });
     }
 
     /**

@@ -17,6 +17,7 @@ import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.embedding.Embedding;
 import org.springframework.ai.embedding.EmbeddingModel;
@@ -262,6 +263,11 @@ public class ExternalAiStubConfig {
         public Flux<ChatResponse> stream(Prompt prompt) {
             markTransaction();
             return Flux.just(response("测试"), response("模型"), response("固定回复"));
+        }
+
+        @Override
+        public OpenAiChatOptions getOptions() {
+            return OpenAiChatOptions.builder().build();
         }
 
         private static void markTransaction() {
