@@ -4,7 +4,7 @@ import java.util.regex.Pattern;
 
 /** 统一约定生产提示词的名称和类型，岗位方向由调用方传入。 */
 public enum PromptName {
-    /** 统一对话，context 为本轮检索内容，无资料时传入空字符串。 */
+    /** Agent 系统指令，检索资料通过工具返回。 */
     SYSTEM("system"),
     /** 检索问题改写。 */
     KNOWLEDGEBASE_QUERY_REWRITE("knowledgebase-query-rewrite"),

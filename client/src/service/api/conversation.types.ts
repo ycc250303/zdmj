@@ -25,12 +25,14 @@ export interface MessageDTO {
   message: string;
 }
 
+export const toolCallStatuses = ['RUNNING', 'SUCCESS', 'FAILED', 'TIMEOUT', 'LIMIT_EXCEEDED', 'CANCELLED'] as const;
+
 /** 同一轮回复中一次工具调用的最新记录。 */
 export interface ToolCallRecord {
   id: number;
   name: string;
   params: Record<string, unknown>;
-  status: 'RUNNING' | 'SUCCESS' | 'FAILED' | 'TIMEOUT' | 'LIMIT_EXCEEDED' | 'CANCELLED';
+  status: (typeof toolCallStatuses)[number];
   durationMs: number | null;
 }
 

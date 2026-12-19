@@ -8,6 +8,7 @@ import io.micrometer.observation.Observation;
 import io.micrometer.observation.ObservationRegistry;
 import io.micrometer.observation.contextpropagation.ObservationThreadLocalAccessor;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.MediaType;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -65,18 +66,21 @@ public class MessageController {
     }
 
     /**
-     * 创建流式消息
+     * 发送工具进度和回答正文，首个事件前的错误交由全局异常处理器返回。
      *
      * @param actor 已认证操作者，包含用户编号
      * @param request 流式对话请求
      * @param httpRequest 已经过请求追踪过滤器的 HTTP 请求
-     * @return 流式消息
+     * @param httpResponse 用于关闭本次流式响应的代理缓冲
+     * @return 工具和正文事件流，流内失败以 error 事件结束
      */
     @RateLimit(dimension = RateLimitDimension.USER, count = 30, interval = 1, timeUnit = TimeUnit.MINUTES)
     @PostMapping(value = "/chat", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Flux<ServerSentEvent<String>> chatStream(@Parameter(hidden = true) CurrentActor actor,
-            @Valid @RequestBody ChatStreamRequest request, HttpServletRequest httpRequest) {
+            @Valid @RequestBody ChatStreamRequest request, HttpServletRequest httpRequest,
+            HttpServletResponse httpResponse) {
         String requestId = RequestTraceFilter.requireTraceId(httpRequest);
+        httpResponse.setHeader("X-Accel-Buffering", "no");
         Observation httpObservation = observationRegistry.getCurrentObservation();
         Flux<ServerSentEvent<String>> result = messageService.createStream(actor, request)
                 .contextWrite(context -> context.put(TraceIdAccessor.KEY, requestId));
@@ -88,4 +92,5 @@ public class MessageController {
         return result.contextWrite(context -> context.put(
                 ObservationThreadLocalAccessor.KEY, httpObservation));
     }
+
 }

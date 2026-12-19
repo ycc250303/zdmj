@@ -15,6 +15,7 @@ import com.zdmj.agentService.enums.ToolCallStatus;
 import com.zdmj.agentService.api.AgentService;
 import com.zdmj.common.context.AiObservations;
 import com.zdmj.common.context.CurrentActor;
+import com.zdmj.common.context.TraceIdAccessor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.common.model.PageDTO;
@@ -70,6 +71,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
+import org.springframework.http.ProblemDetail;
+import org.springframework.http.converter.json.ProblemDetailJacksonMixin;
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -129,7 +133,8 @@ class MessageServiceImplTest {
                 conversationService,
                 conversationMapper,
                 agentService,
-                transactionTemplate, Clock.system(ZoneId.of("Asia/Shanghai")), observationRegistry, aiObservations, configChecker);
+                transactionTemplate, Clock.system(ZoneId.of("Asia/Shanghai")), observationRegistry, aiObservations, configChecker,
+                JsonMapper.builder().addMixIn(ProblemDetail.class, ProblemDetailJacksonMixin.class).build());
         lenient().doReturn(2).when(conversationMapper).incrementMessageCountAndGet(anyLong(), anyLong(), anyInt(), any(LocalDateTime.class));
         lenient().doReturn(1).when(conversationMapper).updateTitleByIdAndUserId(anyLong(), anyLong(), anyString(), any(LocalDateTime.class));
     }
@@ -256,6 +261,7 @@ class MessageServiceImplTest {
         var transactions = new AtomicInteger();
         var sourceFailure = new IllegalStateException("模型异常");
         var receivedFailure = new AtomicReference<Throwable>();
+        var lastEvent = new AtomicReference<ServerSentEvent<String>>();
         Mockito.doAnswer(invocation -> {
             TransactionCallback<?> callback = invocation.getArgument(0);
             Object result = callback.doInTransaction(new SimpleTransactionStatus());
@@ -274,7 +280,10 @@ class MessageServiceImplTest {
         doReturn(Flux.just("部分内容").map(AgentEvent::delta).concatWith(tail)).when(agentService)
                 .streamAnswer(actor, expectedAgentRequest(request));
         var subscription = messageService.createStream(actor, request)
-                .subscribe(event -> firstDelta.countDown(), receivedFailure::set);
+                .subscribe(event -> {
+                    lastEvent.set(event);
+                    firstDelta.countDown();
+                }, receivedFailure::set);
         try {
             assertTrue(firstDelta.await(5, TimeUnit.SECONDS));
             if (state == MessageGenerationStatusEnum.CANCELLED) subscription.dispose();
@@ -288,7 +297,8 @@ class MessageServiceImplTest {
             Assertions.assertThat(context.getParentObservation()).isNull();
             if (state == MessageGenerationStatusEnum.FAILED) {
                 Assertions.assertThat(context.getError()).isSameAs(sourceFailure);
-                Assertions.assertThat(receivedFailure.get()).isSameAs(sourceFailure);
+                await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertEquals("error", lastEvent.get().event()));
+                Assertions.assertThat(receivedFailure.get()).isNull();
             } else {
                 Assertions.assertThat(context.getError()).isNull();
             }
@@ -361,6 +371,7 @@ class MessageServiceImplTest {
                 .streamAnswer(actor, expectedAgentRequest(request));
         var subscription = messageService.createStream(actor, request)
                 .contextWrite(context -> context.put(ObservationThreadLocalAccessor.KEY, http))
+                .filter(event -> "delta".equals(event.event()))
                 .subscribe(event -> firstDelta.countDown());
         try {
             assertTrue(firstDelta.await(5, TimeUnit.SECONDS));
@@ -381,6 +392,46 @@ class MessageServiceImplTest {
     }
 
     @Test
+    void 工具状态与正文交替发送_事件连续编号且每次调用只保存最新状态() {
+        var request = prepareStream(510L);
+        var params = Map.<String, Object>of("query", "Java 岗位");
+        var running = new ToolCallRecord(1, "search_knowledge", params, ToolCallStatus.RUNNING, null);
+        var success = new ToolCallRecord(1, "search_knowledge", params, ToolCallStatus.SUCCESS, 1250L);
+        doReturn(Flux.just(AgentEvent.delta("开始"), new AgentEvent(null, running),
+                new AgentEvent(null, success), AgentEvent.delta("完成"))).when(agentService)
+                .streamAnswer(actor, expectedAgentRequest(request));
+
+        var events = messageService.createStream(actor, request).collectList().block(Duration.ofSeconds(5));
+        Assertions.assertThat(events).extracting(ServerSentEvent::event)
+                .containsExactly("delta", "tool_start", "tool_end", "delta");
+        Assertions.assertThat(events).extracting(ServerSentEvent::id).containsExactly("1", "2", "3", "4");
+        var json = new ObjectMapper();
+        assertEquals(running, json.readValue(events.get(1).data(), ToolCallRecord.class));
+        assertEquals(success, json.readValue(events.get(2).data(), ToolCallRecord.class));
+        assertEquals("完成", json.readTree(events.getLast().data()).at("/choices/0/delta/content").asString());
+        verify(messageMapper).finishAssistant(anyLong(), eq(1L), eq(510L), eq("开始完成"), eq(2),
+                eq(json.writeValueAsString(List.of(success))));
+    }
+
+    @Test
+    void 工具事件后业务失败_保存失败终态后发送原业务码和请求编号() {
+        var request = prepareStream(511L);
+        var call = new ToolCallRecord(1, "read_resume", Map.of(), ToolCallStatus.FAILED, 20L);
+        doReturn(Flux.just(new AgentEvent(null, call)).concatWith(
+                Flux.error(new BusinessException(ErrorCode.NO_PERMISSION)))).when(agentService)
+                .streamAnswer(actor, expectedAgentRequest(request));
+        var events = messageService.createStream(actor, request)
+                .contextWrite(context -> context.put(TraceIdAccessor.KEY, "sse-business-failure"))
+                .collectList().block(Duration.ofSeconds(5));
+        Assertions.assertThat(events).extracting(ServerSentEvent::event).containsExactly("tool_end", "error");
+        var error = new ObjectMapper().readTree(events.getLast().data());
+        assertEquals(ErrorCode.NO_PERMISSION.getCode().intValue(), error.path("code").asInt());
+        assertEquals("sse-business-failure", error.path("traceId").asString());
+        verify(messageMapper).finishAssistant(anyLong(), eq(1L), eq(511L), eq(""), eq(3),
+                eq(new ObjectMapper().writeValueAsString(List.of(call))));
+    }
+
+    @Test
     void createStream_saveFailure_shouldCloseObservationAndPreserveFailure() {
         var request = prepareStream(508L);
         var stopped = recordObservations();
@@ -389,10 +440,9 @@ class MessageServiceImplTest {
                 .streamAnswer(actor, expectedAgentRequest(request));
         doThrow(failure).when(messageMapper).finishAssistant(anyLong(), eq(1L), eq(508L), eq("回复"), eq(2), eq("[]"));
 
-        var actual = assertThrows(IllegalStateException.class, () -> messageService.createStream(actor, request)
-                .collectList().block(Duration.ofSeconds(5)));
+        var events = messageService.createStream(actor, request).collectList().block(Duration.ofSeconds(5));
 
-        Assertions.assertThat(actual).isSameAs(failure);
+        Assertions.assertThat(events).extracting(ServerSentEvent::event).containsExactly("delta", "error");
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> Assertions.assertThat(stopped).hasSize(1));
         Assertions.assertThat(stopped.getFirst().getError()).isSameAs(failure);
         assertEquals("PERSISTENCE_FAILED", stopped.getFirst().getHighCardinalityKeyValue("langfuse.observation.metadata.status").getValue());
@@ -662,9 +712,9 @@ class MessageServiceImplTest {
                 assertTrue(firstDelta.await(5, TimeUnit.SECONDS));
                 subscription.dispose();
             } else {
-                var error = assertThrows(IllegalStateException.class,
-                        () -> stream.collectList().block(Duration.ofSeconds(5)));
-                assertEquals(expectedMessage, error.getMessage());
+                var events = stream.collectList().block(Duration.ofSeconds(5));
+                Assertions.assertThat(events).extracting(ServerSentEvent::event).containsExactly("delta", "error");
+                Assertions.assertThat(events.getLast().data()).contains(ErrorCode.SYSTEM_EXCEPTION.getMessage());
             }
             await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
                     assertTrue(appender.list.stream().anyMatch(event -> event.getFormattedMessage()
@@ -712,7 +762,7 @@ class MessageServiceImplTest {
             assertTrue(firstDelta.await(5, TimeUnit.SECONDS));
             subscription.dispose();
         } else if (state == MessageGenerationStatusEnum.FAILED) {
-            assertThrows(IllegalStateException.class, () -> stream.collectList().block(Duration.ofSeconds(5)));
+            assertEquals("error", stream.blockLast(Duration.ofSeconds(5)).event());
         } else {
             stream.collectList().block(Duration.ofSeconds(5));
         }

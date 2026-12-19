@@ -103,7 +103,7 @@ class ConversationFlowIT extends IntegrationTestBase {
 
         ExternalAiStubConfig.clearModelTransactionObservations();
         String stream = send(token, conversationId, "你好");
-        assertThat(stream).contains("event:delta");
+        assertThat(stream).contains("event:delta").doesNotContain("event:tool_", "event:error");
         assertThat(stream).contains("测试");
         assertThat(stream).contains("模型");
         assertThat(stream).contains("固定回复");
@@ -145,10 +145,12 @@ class ConversationFlowIT extends IntegrationTestBase {
                 """, conversationId)).hasMessageContaining("uk_messages_reply_to");
     }
 
+    @MockitoSpyBean
+    private ResumeService resumes;
+
     @Test
     @ExtendWith(OutputCaptureExtension.class)
-    void 简历提问只读取本人技能并保存回答_后续普通问题不重复调用(
-            @Autowired ResumeService resumes, CapturedOutput output) throws Exception {
+    void 简历提问只读取本人技能并保存回答_后续普通问题不重复调用(CapturedOutput output) throws Exception {
         var pair = testUsers.createPair();
         var actor = new CurrentActor(pair.userA().getId());
         resumes.saveSkills(actor, List.of(new ResumeSkill(null, "Java", "后端开发")));
@@ -163,7 +165,11 @@ class ConversationFlowIT extends IntegrationTestBase {
                 .doCallRealMethod().when(model).stream(ArgumentMatchers.any(Prompt.class));
 
         // 2.核对模型收到的真实工具结果、流式回答和持久化内容
-        assertThat(send(token, id, "请读取我的简历并说明我的技能")).contains("event:delta", reply);
+        String stream = send(token, id, "请读取我的简历并说明我的技能");
+        assertThat(stream.lines().filter(line -> line.startsWith("event:")))
+                .containsExactly("event:tool_start", "event:tool_end", "event:delta");
+        assertThat(stream).containsSubsequence("read_resume", "RUNNING", "read_resume", "SUCCESS", reply)
+                .doesNotContain("后端开发", "Python");
         String messages = ApiClient.requireOk(api.get(token, "/messages?conversationId=" + id + "&page=1&limit=20"));
         assertThat(JsonPath.<String>read(messages, "$.data.list[1].content")).isEqualTo(reply);
         assertThat(JsonPath.<List<Map<String, Object>>>read(messages, "$.data.list[1].toolCalls"))
@@ -191,14 +197,47 @@ class ConversationFlowIT extends IntegrationTestBase {
     }
 
     @Test
+    void 简历读取完成前收到开始事件_再次调用超限时发送结束事件和错误() throws Exception {
+        String token = testJwt.authorize(testUsers.createPair().userA());
+        long id = createConversation(token);
+        var release = new CountDownLatch(1);
+        Mockito.doAnswer(invocation -> {
+            if (!release.await(4, TimeUnit.SECONDS)) throw new IllegalStateException("读取简历前未收到工具事件");
+            return invocation.callRealMethod();
+        }).when(resumes).getMyResumeContent(ArgumentMatchers.any());
+        Mockito.doReturn(resumeCall("call-1"), resumeCall("call-2"))
+                .when(model).stream(ArgumentMatchers.any(Prompt.class));
+
+        try (var client = HttpClient.newHttpClient()) {
+            var response = client.send(streamRequest(token, id, "我的简历"), HttpResponse.BodyHandlers.ofLines());
+            try (var lines = response.body()) {
+                var events = lines.filter(line -> line.startsWith("event:") || line.startsWith("data:")).iterator();
+                assertThat(events.next()).isEqualTo("event:tool_start");
+                assertThat(events.next()).contains("read_resume", "RUNNING");
+                release.countDown();
+                assertThat(events.next()).isEqualTo("event:tool_end");
+                assertThat(events.next()).contains("SUCCESS", "\"id\":1");
+                assertThat(events.next()).isEqualTo("event:tool_end");
+                assertThat(events.next()).contains("LIMIT_EXCEEDED", "\"id\":2");
+                assertThat(events.next()).isEqualTo("event:error");
+                assertThat(events.next()).contains(ErrorCode.SYSTEM_EXCEPTION.getMessage());
+                assertThat(events.hasNext()).isFalse();
+            }
+        } finally {
+            release.countDown();
+        }
+        assertThat(jdbc.queryForObject("SELECT generation_status FROM messages WHERE conversation_id=? AND role=2",
+                Integer.class, id)).isEqualTo(3);
+    }
+
+    @Test
     void 同轮重复请求简历时停止生成并保存失败状态() throws Exception {
         var user = testUsers.createPair().userA();
         long id = createConversation(testJwt.authorize(user));
         Mockito.doReturn(resumeCall("call-1"), resumeCall("call-2"))
                 .when(model).stream(ArgumentMatchers.any(Prompt.class));
         var flow = messageService.createStream(new CurrentActor(user.getId()), chatRequest(id, "我的简历"));
-        Assertions.assertThatThrownBy(() -> flow.blockLast(Duration.ofSeconds(5)))
-                .hasMessage("工具本轮调用次数已达上限：read_resume");
+        assertThat(flow.blockLast(Duration.ofSeconds(5)).event()).isEqualTo("error");
         Mockito.verify(model, Mockito.times(2)).stream(ArgumentMatchers.any(Prompt.class));
         assertThat(jdbc.queryForObject("SELECT generation_status FROM messages WHERE conversation_id=? AND role=2",
                 Integer.class, id)).isEqualTo(3);
@@ -354,11 +393,10 @@ class ConversationFlowIT extends IntegrationTestBase {
                 .when(model).stream(ArgumentMatchers.any(Prompt.class));
         var flow = messageService.createStream(new CurrentActor(user.getId()), chatRequest(id, "原始任务"));
         if (failed) {
-            Assertions.assertThatThrownBy(() -> flow.collectList().block())
-                    .hasMessageContaining("模拟模型中断");
+            assertThat(flow.blockLast(Duration.ofSeconds(5)).event()).isEqualTo("error");
         } else {
             var firstDelta = new CountDownLatch(1);
-            var subscription = flow.subscribe(event -> firstDelta.countDown());
+            var subscription = flow.filter(event -> "delta".equals(event.event())).subscribe(event -> firstDelta.countDown());
             assertThat(firstDelta.await(5, TimeUnit.SECONDS)).isTrue();
             subscription.dispose();
         }
@@ -670,8 +708,7 @@ class ConversationFlowIT extends IntegrationTestBase {
                 ArgumentMatchers.anyLong(), ArgumentMatchers.anyString(), ArgumentMatchers.anyInt(), ArgumentMatchers.anyString());
 
         var flow = messageService.createStream(new CurrentActor(user.getId()), chatRequest(id, "问题"));
-        Assertions.assertThatThrownBy(() -> flow.collectList().block(Duration.ofSeconds(5)))
-                .isSameAs(failure);
+        assertThat(flow.blockLast(Duration.ofSeconds(5)).event()).isEqualTo("error");
         assertThat(jdbc.queryForMap("SELECT content,generation_status FROM messages WHERE conversation_id=? AND role=2", id))
                 .containsEntry("content", "").containsEntry("generation_status", 1);
         var inserted = ArgumentCaptor.forClass(Message.class);
@@ -801,8 +838,15 @@ class ConversationFlowIT extends IntegrationTestBase {
     @LocalServerPort
     private int port;
 
-    private String send(String token, long id, String question) throws Exception {
-        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + ApiClient.PREFIX + "/messages/chat"))
+    /**
+     * 构建携带登录凭据的流式消息请求。
+     * @param token 登录令牌
+     * @param id 会话编号
+     * @param question 用户问题
+     * @return 发送至本机测试服务的请求
+     */
+    private HttpRequest streamRequest(String token, long id, String question) {
+        return HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + ApiClient.PREFIX + "/messages/chat"))
                 .timeout(Duration.ofSeconds(10))
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                 .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
@@ -810,8 +854,11 @@ class ConversationFlowIT extends IntegrationTestBase {
                 .POST(HttpRequest.BodyPublishers.ofString(
                         "{\"conversationId\":" + id + ",\"message\":\"" + question + "\"}"))
                 .build();
+    }
+
+    private String send(String token, long id, String question) throws Exception {
         try (var client = HttpClient.newHttpClient()) {
-            var response = client.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            var response = client.send(streamRequest(token, id, question), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
             return response.body();
         }

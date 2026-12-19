@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue';
+import { computed, nextTick, onMounted, reactive, ref } from 'vue';
 import { useDialog, useMessage } from 'naive-ui';
 import { fetchChatStream, fetchDeleteConversation, fetchGetMessages } from '@/service/api/conversation';
 import type { ConversationApi } from '@/service/api/conversation';
 import { useLlmConfigGuard } from '@/composables/useLlmConfigGuard';
+import ChatToolCalls from './chat-tool-calls.vue';
 import { useChatCatalog } from './use-chat-catalog';
 import { renderMessageMarkdown } from './markdown';
 import 'highlight.js/styles/github-dark.css';
@@ -45,7 +46,9 @@ const {
   toggleSystemKnowledge,
   isDocumentEnabled
 } = useChatCatalog(text => message.error(text));
-const messageList = ref<(ConversationApi.Message & { thinking?: boolean })[]>([]);
+type ChatMessage = ConversationApi.Message & { streaming?: boolean; error?: string };
+
+const messageList = ref<ChatMessage[]>([]);
 const inputText = ref('');
 const loading = ref(false);
 const sending = ref(false);
@@ -187,7 +190,7 @@ async function handleSelectConversation(id: number) {
       return;
     }
     messagesReady.value = true;
-    messageList.value = data.list.map(msg => ({ ...msg, thinking: false }));
+    messageList.value = data.list;
     scrollToBottom();
   } finally {
     if (request === messageRequest) loading.value = false;
@@ -250,7 +253,7 @@ const handleSend = async () => {
   inputText.value = '';
 
   // 添加用户消息到列表
-  const tempUserMsg: ConversationApi.Message & { thinking?: boolean } = {
+  const tempUserMsg: ConversationApi.Message = {
     id: Date.now(),
     conversationId: currentConversationId.value!,
     userId: 0,
@@ -265,60 +268,62 @@ const handleSend = async () => {
 
   sending.value = true;
 
-  // 准备接收AI消息
-  const tempAiMsg: ConversationApi.Message & { thinking?: boolean } = {
-    id: Date.now() + 1,
-    conversationId: currentConversationId.value!,
+  // 事件始终更新发起本次请求的助手消息，切换会话后不会写入其他回复。
+  const reply = reactive<ChatMessage>({
+    id: tempUserMsg.id + 1,
+    conversationId: tempUserMsg.conversationId,
     userId: 0,
-    role: 2, // 1=user, 2=assistant
+    role: 2,
     sequence: 0,
     content: '',
     toolCalls: [],
-    thinking: true, // 初始状态为思考中
+    streaming: true,
     createdAt: new Date().toISOString()
-  };
-  messageList.value.push(tempAiMsg);
-
-  const requestData: ConversationApi.MessageDTO = {
-    conversationId: currentConversationId.value!,
-    message: userText
-  };
-
-  let hasReceivedContent = false;
-
-  await fetchChatStream(requestData, {
-    onMessage(text) {
-      const lastMsg = messageList.value.find(
-        item => item.id === tempAiMsg.id && item.conversationId === requestData.conversationId
-      );
-      if (lastMsg && lastMsg.role === 2) {
-        if (!hasReceivedContent && lastMsg.thinking) {
-          lastMsg.thinking = false;
-          hasReceivedContent = true;
-        }
-        lastMsg.content += text;
-      }
-      scrollToBottom();
-    },
-    onError(error) {
-      if (handleLlmConfigError(error)) {
-        inputText.value = userText;
-        messageList.value = messageList.value.filter(item => item.id !== tempAiMsg.id && item.id !== tempUserMsg.id);
-        sending.value = false;
-        return;
-      }
-      const detail = error instanceof Error ? error.message : '未知错误';
-      console.error('发送消息详细错误:', error);
-      message.error(`发送消息失败: ${detail}`);
-      sending.value = false;
-      messageList.value = messageList.value.filter(item => item.id !== tempAiMsg.id);
-    },
-    async onComplete() {
-      sending.value = false;
-      if (currentConversationId.value === requestData.conversationId) await refreshCurrentConversation();
-      await loadConversations();
-    }
   });
+  messageList.value.push(reply);
+
+  try {
+    await fetchChatStream(
+      { conversationId: reply.conversationId, message: userText },
+      {
+        onMessage(text) {
+          reply.content += text;
+          if (currentConversationId.value === reply.conversationId) scrollToBottom();
+        },
+        onToolCall(call) {
+          // 超限时可能直接收到结束事件，调用序号只在本条回复内有效。
+          const index = reply.toolCalls.findIndex(item => item.id === call.id);
+          if (index < 0) reply.toolCalls.push(call);
+          else reply.toolCalls[index] = call;
+          if (currentConversationId.value === reply.conversationId) scrollToBottom();
+        }
+      }
+    );
+  } catch (error) {
+    const hasProgress = reply.content || reply.toolCalls.length;
+    if (!hasProgress && handleLlmConfigError(error)) {
+      if (currentConversationId.value === reply.conversationId) inputText.value = userText;
+      messageList.value = messageList.value.filter(item => item.id !== reply.id && item.id !== tempUserMsg.id);
+      return;
+    }
+    const detail = error instanceof Error && !(error instanceof SyntaxError) ? error.message : '对话响应格式错误';
+    if (hasProgress) {
+      reply.error = detail;
+    } else {
+      messageList.value = messageList.value.filter(item => item.id !== reply.id);
+      message.error(detail);
+      return;
+    }
+  } finally {
+    reply.streaming = false;
+    sending.value = false;
+  }
+
+  if (currentConversationId.value === reply.conversationId) {
+    await refreshCurrentConversation();
+    scrollToBottom();
+  }
+  await loadConversations();
 };
 
 const handleKeyDown = (e: KeyboardEvent) => {
@@ -632,9 +637,15 @@ onMounted(() => {
                     class="max-w-[calc(100%-120px)] overflow-hidden rounded-2xl px-4 py-2.5"
                     :class="msg.role === 1 ? 'bg-blue-500 text-white' : 'bg-gray-100 dark:bg-dark-400'"
                   >
+                    <ChatToolCalls
+                      v-if="msg.role === 2 && msg.toolCalls.length"
+                      :calls="msg.toolCalls"
+                      :streaming="Boolean(msg.streaming)"
+                      :class="{ 'mb-2': msg.content || msg.error }"
+                    />
                     <!-- AI正在思考 -->
                     <div
-                      v-if="msg.role === 2 && msg.thinking"
+                      v-if="msg.streaming && !msg.content && !msg.toolCalls.some(call => call.status === 'RUNNING')"
                       class="flex items-center gap-1 text-gray-500 dark:text-gray-400"
                     >
                       <span class="thinking-dot"></span>
@@ -643,10 +654,13 @@ onMounted(() => {
                     </div>
                     <!-- 显示消息内容 -->
                     <div
-                      v-else-if="msg.content"
+                      v-if="msg.content"
                       class="ai-message-content text-sm leading-relaxed"
                       v-html="renderMessageMarkdown(msg.content)"
                     ></div>
+                    <p v-if="msg.error" role="alert" class="my-1 text-sm text-red-600 dark:text-red-400">
+                      {{ msg.error }}
+                    </p>
                   </div>
                 </div>
               </div>

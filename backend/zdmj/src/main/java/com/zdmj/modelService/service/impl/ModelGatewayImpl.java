@@ -15,13 +15,11 @@ import org.springframework.ai.converter.WhitespaceCleaner;
 import org.springframework.ai.converter.ThinkingTagCleaner;
 import org.springframework.ai.converter.MarkdownCodeBlockCleaner;
 import org.springframework.util.Assert;
-import org.springframework.util.StringUtils;
 
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.modelService.api.ModelGateway;
-import com.zdmj.modelService.api.ModelHistoryMessage;
 import com.zdmj.modelService.api.ModelRequest;
 import com.zdmj.modelService.api.PromptName;
 import com.zdmj.modelService.dto.PromptTemplate;
@@ -32,13 +30,10 @@ import com.zdmj.modelService.support.ModelClientFactory;
 import com.zdmj.common.context.AiObservations;
 import io.micrometer.observation.Observation;
 import io.micrometer.observation.ObservationRegistry;
-import io.micrometer.observation.contextpropagation.ObservationThreadLocalAccessor;
 import lombok.RequiredArgsConstructor;
-import reactor.core.publisher.Flux;
-import reactor.core.publisher.SignalType;
 
 /**
- * 按次读取用户模型配置，完成提示词渲染、结构化输出和流式调用。
+ * 按次读取用户模型配置，完成提示词渲染、文本和结构化生成。
  */
 @Service
 @RequiredArgsConstructor
@@ -61,7 +56,7 @@ public class ModelGatewayImpl implements ModelGateway {
      * 使用当前用户配置生成完整文本。
      *
      * @param actor   当前操作者
-     * @param request 包含当前问题、提示词变量和历史消息的模型请求
+     * @param request 业务输入和提示词变量
      * @return 模型返回的完整文本
      * @throws BusinessException 身份缺失或用户模型配置不可用时抛出
      */
@@ -101,36 +96,6 @@ public class ModelGatewayImpl implements ModelGateway {
                 return result;
             });
         });
-    }
-
-    /**
-     * 按用户配置流式生成文本，每次订阅独立记录模型观测。
-     *
-     * @param actor 当前操作者
-     * @param request 当前问题、提示词变量和历史消息
-     * @return 支持下游取消的增量文本流
-     */
-    @Override
-    public Flux<String> stream(CurrentActor actor, ModelRequest request) {
-        return prepare(actor, request, false, (spec, template) -> Flux.deferContextual(context -> {
-            // 1.每次订阅独立关联当前会话和本次准备的提示词版本
-            Observation parent = context.getOrDefault(
-                    ObservationThreadLocalAccessor.KEY, observationRegistry.getCurrentObservation());
-            Observation observation = generation("generate-stream", actor, request, template)
-                    .parentObservation(parent).start();
-            var output = aiObservations.isCaptureContentEnabled() ? new StringBuilder() : null;
-            return Flux.defer(() -> spec.stream().content())
-                    .doOnNext(chunk -> {
-                        if (output != null) {
-                            output.append(chunk);
-                        }
-                    })
-                    .doOnError(observation::error)
-                    // 2.失败或取消时仅记录实际生成的部分回复
-                    .doFinally(signal -> aiObservations.stopStream(observation, signal,
-                            signal == SignalType.ON_COMPLETE || StringUtils.hasLength(output) ? output : null))
-                    .contextWrite(current -> current.put(ObservationThreadLocalAccessor.KEY, observation));
-        }));
     }
 
     /**
@@ -180,7 +145,7 @@ public class ModelGatewayImpl implements ModelGateway {
      * @param structured 是否要求结构化输出
      * @param action 使用已装配请求与提示词的生成操作
      * @param <T> 调用结果类型
-     * @return 完整文本、结构化对象或待订阅的文本流
+     * @return 完整文本或结构化对象
      */
     private <T> T prepare(CurrentActor actor, ModelRequest request, boolean structured,
             BiFunction<ChatClientRequestSpec, PromptTemplate, T> action) {
@@ -192,15 +157,12 @@ public class ModelGatewayImpl implements ModelGateway {
         // 2.将模板作为已渲染正文传入，避免再次解析 JSON 或用户输入中的大括号
         spec.templateRenderer(new NoOpTemplateRenderer());
         spec.system(template.system());
-        // 3.历史按原顺序传入，Chat 模板已包含本轮输入
-        spec.messages(request.history().stream().map(ModelHistoryMessage::toMessage).toList());
-        spec.user(template.userMessage() == null ? request.message() : template.userMessage());
+        spec.user(template.userMessage());
 
-        // 4.对话和短文本任务单独设置上限，其余业务使用常规生成参数
+        // 3.短文本任务单独设置上限，其余业务使用常规生成参数
         var options = structured ? JSON_OBJECT_OPTIONS.clone() : OpenAiChatOptions.builder();
         spec.options(switch (PromptName.fromKey(template.name())) {
             case JOB_DETECT, KNOWLEDGEBASE_QUERY_REWRITE -> options.temperature(0.0).maxTokens(1024);
-            case SYSTEM -> options.temperature(0.3).maxTokens(4096);
             default -> options.temperature(0.3).maxTokens(8192);
         });
         return action.apply(spec, template);

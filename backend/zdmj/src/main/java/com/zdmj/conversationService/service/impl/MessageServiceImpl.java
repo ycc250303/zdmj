@@ -1,16 +1,18 @@
 package com.zdmj.conversationService.service.impl;
 
-import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
 
+import com.zdmj.agentService.api.AgentEvent;
 import com.zdmj.agentService.api.AgentRequest;
 import com.zdmj.agentService.api.AgentService;
 import com.zdmj.agentService.api.ToolCallRecord;
+import com.zdmj.agentService.enums.ToolCallStatus;
 import com.zdmj.common.context.AiObservations;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.context.TraceIdAccessor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
+import com.zdmj.common.exception.ProblemDetailSupport;
 import com.zdmj.common.model.PageDTO;
 import com.zdmj.common.model.PageParameters;
 import com.zdmj.common.model.PageRequests;
@@ -39,6 +41,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -70,14 +73,14 @@ public class MessageServiceImpl implements MessageService {
     private final AiObservations aiObservations;
     private final UserLlmConfigChecker configChecker;
     private final ConcurrentMap<Long, ConversationGeneration> generations = new ConcurrentHashMap<>();
-    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
+    private final ObjectMapper objectMapper;
 
     /**
      * 创建本轮会话回复，在完成、失败或取消后的结束保存完成时关闭观测。
      *
      * @param actor   已认证操作者
      * @param request 会话编号和当前问题，当前问题仅由 Agent 追加一次
-     * @return 保持现有格式的 SSE 增量事件
+     * @return 工具状态和正文增量，已发送事件后的异常在结束保存后转换为 error 事件
      * @throws BusinessException 会话不存在、无权访问、模型配置不可用、正在生成或写入失败
      */
     @Override
@@ -96,6 +99,7 @@ public class MessageServiceImpl implements MessageService {
             // 2.创建会话生成实例
             ConversationGeneration generation = new ConversationGeneration(actor, request.conversationId(),
                     context.getOrDefault(TraceIdAccessor.KEY, null));
+            AtomicBoolean emitted = new AtomicBoolean();
             log.info("会话生成开始 conversationId={}", generation.getConversationId());
             // 3.返回流式消息
             return Flux.usingWhen(
@@ -125,10 +129,32 @@ public class MessageServiceImpl implements MessageService {
                             && failure.getCause() == generation.getPersistenceFailure()
                                     ? generation.getPersistenceFailure()
                                     : failure)
+                    .doOnNext(event -> emitted.set(true))
+                    // 4.结束保存已完成或已报错，首个事件前保留原 HTTP 异常契约
+                    .onErrorResume(failure -> emitted.get()
+                            ? Mono.just(streamError(failure, generation.getTraceId()))
+                            : Mono.error(failure))
                     .contextWrite(current -> current.put(
                             ObservationThreadLocalAccessor.KEY,
                             observation));
         }).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    /**
+     * 为已经开始的事件流生成终止错误，内部异常使用统一错误描述。
+     *
+     * @param failure 执行或结束保存产生的异常
+     * @param requestId 原请求日志编号，非 HTTP 调用可为空
+     * @return 携带 Problem Details 的错误事件
+     */
+    private ServerSentEvent<String> streamError(Throwable failure, String requestId) {
+        var problem = failure instanceof BusinessException business
+                ? ProblemDetailSupport.of(business.getErrorCode(), business.getMessage())
+                : ProblemDetailSupport.of(ErrorCode.SYSTEM_EXCEPTION);
+        if (requestId != null) {
+            problem.setProperty("traceId", requestId);
+        }
+        return ServerSentEvent.<String>builder().event("error").data(objectMapper.writeValueAsString(problem)).build();
     }
 
     /**
@@ -137,7 +163,7 @@ public class MessageServiceImpl implements MessageService {
      * @param generation      本轮生成状态
      * @param request         会话编号和当前问题
      * @param observation     本轮业务观测
-     * @return 保持现有格式的 SSE 增量事件
+     * @return 按本轮发送顺序编号的工具状态和正文增量
      */
     private Flux<ServerSentEvent<String>> prepareAnswer(
             ConversationGeneration generation,
@@ -175,8 +201,8 @@ public class MessageServiceImpl implements MessageService {
         // 8.提交后解析检索范围，配置非法时仍能将助手回复标记为失败
         return Flux.defer(() -> agentService.streamAnswer(generation.getActor(), buildAgentRequest.get()))
                 .takeUntilOther(Mono.fromFuture(generation.getDeletion(), true))
-                .<String>handle((event, sink) -> {
-                    // 9.按序号更新工具快照，只有回答正文参与 SSE 编号和发送
+                .<AgentEvent>handle((event, sink) -> {
+                    // 9.同一调用只保留最新快照，开始和结束事件都实时发送
                     synchronized (generation) {
                         if (generation.isCancelled() || generation.getDeletion().isDone()) {
                             return;
@@ -184,18 +210,15 @@ public class MessageServiceImpl implements MessageService {
                         ToolCallRecord call = event.toolCall();
                         if (call != null) {
                             generation.getToolCalls().put(call.id(), call);
-                        } else if (!event.text().isEmpty()) {
+                        } else if (event.text().isEmpty()) {
+                            return;
+                        } else {
                             generation.getFull().append(event.text());
-                            sink.next(event.text());
                         }
+                        sink.next(event);
                     }
                 })
-                .index()
-                .map(tp -> ServerSentEvent.<String>builder()
-                        .event("delta")
-                        .id(String.valueOf(tp.getT1() + 1))
-                        .data(toOpenAiDeltaJson(tp.getT2()))
-                        .build());
+                .index(this::toStreamEvent);
     }
 
     /**
@@ -327,7 +350,7 @@ public class MessageServiceImpl implements MessageService {
                 }
                 // 2.执行原有短事务，提交成功后更新内存状态。
                 try {
-                    String toolCalls = OBJECT_MAPPER.writeValueAsString(generation.getToolCalls().values());
+                    String toolCalls = objectMapper.writeValueAsString(generation.getToolCalls().values());
                     Boolean saved = transactionTemplate.execute(status -> {
                         if (conversationMapper.selectOwnedForUpdate(
                                 answer.getConversationId(),
@@ -438,21 +461,21 @@ public class MessageServiceImpl implements MessageService {
     }
 
     /**
-     * 生成 OpenAI 兼容的 delta JSON 片段，便于前端合并。
-     * 格式示例：{"choices":[{"delta":{"content":"你"}}]}
+     * 将工具快照或回答正文转换为 SSE，正文沿用 OpenAI 增量格式。
+     *
+     * @param index 本轮事件下标，从零开始，与工具调用序号独立
+     * @param event 已计入本轮回复的 Agent 事件
+     * @return 从一开始编号的 SSE 事件
      */
-    private String toOpenAiDeltaJson(String content) {
-        try {
-            return OBJECT_MAPPER.writeValueAsString(
-                    Map.of(
-                            "choices",
-                            List.of(
-                                    Map.of(
-                                            "delta",
-                                            Map.of("content", content)))));
-        } catch (JacksonException e) {
-            throw new IllegalStateException("流式增量无法序列化", e);
+    private ServerSentEvent<String> toStreamEvent(long index, AgentEvent event) {
+        var builder = ServerSentEvent.<String>builder().id(String.valueOf(index + 1));
+        ToolCallRecord call = event.toolCall();
+        if (call != null) {
+            String type = call.status() == ToolCallStatus.RUNNING ? "tool_start" : "tool_end";
+            return builder.event(type).data(objectMapper.writeValueAsString(call)).build();
         }
+        var delta = Map.of("choices", List.of(Map.of("delta", Map.of("content", event.text()))));
+        return builder.event("delta").data(objectMapper.writeValueAsString(delta)).build();
     }
 
     /**
@@ -462,7 +485,7 @@ public class MessageServiceImpl implements MessageService {
      */
     private MessageResponse convertToResponse(Message message) {
         List<ToolCallRecord> toolCalls = message.getToolCalls() == null ? List.of()
-                : OBJECT_MAPPER.readerForListOf(ToolCallRecord.class).readValue(message.getToolCalls());
+                : objectMapper.readerForListOf(ToolCallRecord.class).readValue(message.getToolCalls());
         return new MessageResponse(message.getId(), message.getConversationId(),
                 message.getUserId(), message.getRole(), message.getContent(), toolCalls, message.getSequence(),
                 message.getCreatedAt());

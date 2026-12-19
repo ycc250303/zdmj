@@ -74,7 +74,8 @@ class MessageControllerTest {
 
     @Test
     void chatStream_missingRequestId_shouldFailBeforeCallingService() {
-        assertThatThrownBy(() -> controller.chatStream(actor, request, new MockHttpServletRequest()))
+        assertThatThrownBy(() -> controller.chatStream(actor, request, new MockHttpServletRequest(),
+                new MockHttpServletResponse()))
                 .isInstanceOf(IllegalStateException.class).hasMessage("HTTP 请求缺少日志关联编号");
         verifyNoInteractions(messageService, observationRegistry);
     }
@@ -98,7 +99,7 @@ class MessageControllerTest {
         var result = new AtomicReference<Flux<ServerSentEvent<String>>>();
         new RequestTraceFilter().doFilter(new MockHttpServletRequest("POST", "/messages/chat"), response,
                 (httpRequest, httpResponse) -> result.set(controller.chatStream(actor, request,
-                        (HttpServletRequest) httpRequest)));
+                        (HttpServletRequest) httpRequest, response)));
         return result.get();
     }
 }

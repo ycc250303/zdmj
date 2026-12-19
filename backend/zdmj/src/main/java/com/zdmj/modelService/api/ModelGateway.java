@@ -5,10 +5,9 @@ import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
 
 import org.springframework.ai.chat.model.ChatModel;
-import reactor.core.publisher.Flux;
 
 /**
- * 按当前用户配置提供对话模型，并负责文本、结构化和流式调用的请求组织与结果转换。
+ * 按当前用户配置提供对话模型，并负责文本及结构化调用的请求组织与结果转换。
  */
 public interface ModelGateway {
 
@@ -44,14 +43,4 @@ public interface ModelGateway {
      * @throws IllegalArgumentException 结构化结果类型为空
      */
     <T> T generateStructured(CurrentActor actor, ModelRequest request, Class<T> outputType);
-
-    /**
-     * 按用户配置流式生成，历史消息由调用方显式提供，网关不持久化历史。
-     *
-     * @param actor   已认证操作者
-     * @param request 包含当前问题、历史快照与系统提示词的输入
-     * @return 增量文本流
-     * @throws BusinessException 用户未登录或模型配置不可用
-     */
-    Flux<String> stream(CurrentActor actor, ModelRequest request);
 }
