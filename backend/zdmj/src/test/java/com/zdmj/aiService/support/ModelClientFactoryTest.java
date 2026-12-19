@@ -100,8 +100,9 @@ class ModelClientFactoryTest {
         }
     }
 
-    @Test
-    void stream_whenCompleted_shouldReturnContentAndAllowNextRequest() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void stream_whenCompletedOrCancelled_shouldAllowNextRequest(boolean cancelFirstStream) throws Exception {
         var requests = new AtomicInteger();
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/v1/chat/completions", exchange -> {
@@ -118,8 +119,12 @@ class ModelClientFactoryTest {
         try {
             var client = localClient(server.getAddress().getPort(), 1000);
             for (int index = 0; index < 2; index++) {
-                assertEquals(List.of("hello"), client.stream(new Prompt("hi"))
-                        .map(response -> response.getResult().getOutput().getText())
+                var response = client.stream(new Prompt("hi"));
+                if (index == 0 && cancelFirstStream) {
+                    response = response.take(1);
+                }
+                assertEquals(List.of("hello"), response
+                        .map(chunk -> chunk.getResult().getOutput().getText())
                         .collectList().block(Duration.ofSeconds(5)));
             }
             assertEquals(2, requests.get());
@@ -231,6 +236,9 @@ class ModelClientFactoryTest {
     /** 仅改为隔离 HTTP 地址，保留生产模型的参数、鉴权、超时和重试设置。 */
     private static void redirect(ChatModel clientModel, int port) {
         OpenAiChatModel model = sdkModel(clientModel);
+        var options = (ClientOptions) ReflectionTestUtils.getField(clientModel, "clientOptions");
+        ReflectionTestUtils.setField(clientModel, "clientOptions",
+                options.toBuilder().baseUrl("http://127.0.0.1:" + port + "/v1").build());
         var client = (OpenAIClient) ReflectionTestUtils.getField(model, "openAiClient");
         var async = (OpenAIClientAsync) ReflectionTestUtils.getField(model, "openAiClientAsync");
         ReflectionTestUtils.setField(model, "openAiClient",

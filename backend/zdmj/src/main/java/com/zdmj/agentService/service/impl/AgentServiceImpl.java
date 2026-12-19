@@ -101,7 +101,6 @@ public class AgentServiceImpl implements AgentService {
                 .tools(round.callbacks())
                 .toolContext(Map.of("actor", actor, "request", request))
                 .interceptors(round)
-                .toolCallLimits(-1, -1)
                 .parallelToolExecution(false)
                 .toolExecutionExceptionProcessor(new DefaultToolExecutionExceptionProcessor(true))
                 .build();

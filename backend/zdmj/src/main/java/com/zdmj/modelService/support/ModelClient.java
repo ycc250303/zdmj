@@ -14,15 +14,18 @@ import org.springframework.ai.openai.OpenAiChatOptions;
 import reactor.core.publisher.Flux;
 
 /**
- * 提供当前业务调用的同步和流式模型访问，并在流式调用取消时终止等待响应头的网络请求。
+ * 提供当前业务调用的模型访问，按流式订阅隔离取消状态并终止等待响应头的网络请求。
  */
 public final class ModelClient implements ChatModel {
 
-    private final ModelHttpClient transport;
+    private final HttpClient transport;
+    private final ClientOptions clientOptions;
+    private final OpenAiChatOptions modelOptions;
+    private final ObservationRegistry observationRegistry;
     private final OpenAiChatModel chatModel;
 
     /**
-     * 创建当前业务调用专用的模型客户端。
+     * 创建复用共享传输资源、支持同步和流式访问的业务模型客户端。
      *
      * @param transport 工厂管理的共享 HTTP 传输客户端
      * @param options 当前调用的地址、凭据、超时和重试等客户端配置
@@ -31,13 +34,12 @@ public final class ModelClient implements ChatModel {
      */
     public ModelClient(HttpClient transport, ClientOptions options, OpenAiChatOptions modelOptions,
             ObservationRegistry observationRegistry) {
-        // 1.隔离当前调用的待响应请求，防止取消影响其他用户的模型连接。
-        this.transport = new ModelHttpClient(transport);
-        ClientOptions scopedOptions = options.toBuilder().httpClient(this.transport).build();
-        // 2.同步和流式模型复用本次配置及应用观测注册表。
-        this.chatModel = OpenAiChatModel.builder().openAiClient(new OpenAIClientImpl(scopedOptions))
-                .openAiClientAsync(new OpenAIClientAsyncImpl(scopedOptions))
-                .options(modelOptions).observationRegistry(observationRegistry).build();
+        // 1.保存本轮配置并复用共享网络资源，流式调用独立管理取消状态。
+        this.transport = transport;
+        this.clientOptions = options;
+        this.modelOptions = modelOptions;
+        this.observationRegistry = observationRegistry;
+        this.chatModel = createChatModel(transport);
     }
 
     /**
@@ -52,15 +54,31 @@ public final class ModelClient implements ChatModel {
     }
 
     /**
-     * 流式调用模型并返回响应片段，支持下游取消当前调用。
+     * 流式调用模型并返回响应片段，取消当前订阅后仍允许同一 Agent 发起后续模型调用。
      *
      * @param prompt 本次调用的消息列表及请求级模型选项
      * @return 模型响应片段流，调用失败通过流的错误信号传播
      */
     @Override
     public Flux<ChatResponse> stream(Prompt prompt) {
-        // 1.下游取消时中断等待响应头的请求，响应正文的关闭继续由模型客户端处理。
-        return chatModel.stream(prompt).doOnCancel(transport::close);
+        return Flux.defer(() -> {
+            // 1.每次订阅隔离取消状态，避免框架结束单次模型流时影响后续工具循环。
+            var streamTransport = new ModelHttpClient(transport);
+            return createChatModel(streamTransport).stream(prompt).doOnCancel(streamTransport::close);
+        });
+    }
+
+    /**
+     * 根据本轮固定配置创建模型，绑定当前调用使用的传输资源。
+     *
+     * @param currentTransport 同步调用的共享传输或流式订阅独立的取消管理器
+     * @return 使用本轮地址、凭据、模型选项和观测注册表的对话模型
+     */
+    private OpenAiChatModel createChatModel(HttpClient currentTransport) {
+        ClientOptions scopedOptions = clientOptions.toBuilder().httpClient(currentTransport).build();
+        return OpenAiChatModel.builder().openAiClient(new OpenAIClientImpl(scopedOptions))
+                .openAiClientAsync(new OpenAIClientAsyncImpl(scopedOptions))
+                .options(modelOptions).observationRegistry(observationRegistry).build();
     }
 
     /**

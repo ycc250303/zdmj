@@ -332,7 +332,7 @@ class ModelGatewayObservabilityTest {
                 new ModelRequest("问题", PromptSpec.of("resume-import-parse")), Map.class)).isInstanceOf(RuntimeException.class);
         assertThat(generations()).hasSize(1);
         assertThat(generations().getFirst().getStatus().getStatusCode())
-                .isEqualTo(io.opentelemetry.api.trace.StatusCode.OK);
+                .isEqualTo(io.opentelemetry.api.trace.StatusCode.UNSET);
         assertThat(exported).filteredOn(span -> "generate-structured".equals(span.getName()))
                 .singleElement().satisfies(span -> {
                     assertThat(span.getStatus().getStatusCode()).isEqualTo(io.opentelemetry.api.trace.StatusCode.ERROR);
@@ -417,6 +417,8 @@ class ModelGatewayObservabilityTest {
         var sync = (OpenAIClient) ReflectionTestUtils.getField(model, "openAiClient");
         var async = (OpenAIClientAsync) ReflectionTestUtils.getField(model, "openAiClientAsync");
         String address = "http://127.0.0.1:" + server.getAddress().getPort() + "/v1";
+        var options = (com.openai.core.ClientOptions) ReflectionTestUtils.getField(client, "clientOptions");
+        ReflectionTestUtils.setField(client, "clientOptions", options.toBuilder().baseUrl(address).build());
         ReflectionTestUtils.setField(model, "openAiClient", sync.withOptions(builder -> builder.baseUrl(address)));
         ReflectionTestUtils.setField(model, "openAiClientAsync", async.withOptions(builder -> builder.baseUrl(address)));
         return client;

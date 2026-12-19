@@ -341,11 +341,12 @@ public final class AiObservations implements ObservationFilter, ObservationPredi
                 continue;
             }
 
-            // 2.仅采集消息白名单字段，正文允许在工具调用消息中为空。
+            // 2.仅采集消息白名单字段，工具调用没有正文时保持原有 JSON 空值。
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("role", message.getMessageType()
                     .name().toLowerCase(Locale.ROOT));
-            item.put("content", message.getText());
+            item.put("content", message instanceof AssistantMessage assistant
+                    && assistant.hasToolCalls() && "".equals(message.getText()) ? null : message.getText());
             if (message instanceof AssistantMessage assistant
                     && !assistant.getToolCalls().isEmpty()) {
                 item.put("tool_calls", assistant.getToolCalls().stream()
