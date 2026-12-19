@@ -56,8 +56,12 @@ class ModelGatewayStructuredParseTest {
 
     @BeforeEach
     void setUp() {
-        PromptService promptService = request -> new PromptTemplate(request.prompt().name(), 1, "处理输入",
-                "resume-import-parse".equals(request.prompt().name()) ? "请输出 JSON：" + request.message() : null);
+        var promptService = mock(PromptService.class);
+        when(promptService.render(any())).thenAnswer(invocation -> {
+            ModelRequest input = invocation.getArgument(0);
+            return new PromptTemplate(input.prompt().name(), 1, "处理输入",
+                    "resume-import-parse".equals(input.prompt().name()) ? "请输出 JSON：" + input.message() : input.message());
+        });
         gateway = new FixedClientGateway(promptService, chatClient);
         lenient().when(chatClient.prompt()).thenReturn(spec);
         lenient().when(spec.options(any(OpenAiChatOptions.Builder.class))).thenReturn(spec);
@@ -122,7 +126,7 @@ class ModelGatewayStructuredParseTest {
     void generate_shouldNotSetJsonObjectOptions() {
         when(callSpec.content()).thenReturn("ok");
 
-        String text = gateway.generate(new CurrentActor(1L), new ModelRequest("hi", PromptSpec.of("system")));
+        String text = gateway.generate(new CurrentActor(1L), new ModelRequest("hi", PromptSpec.of("knowledgebase-query-rewrite")));
 
         assertEquals("ok", text);
         var options = ArgumentCaptor.forClass(OpenAiChatOptions.Builder.class);

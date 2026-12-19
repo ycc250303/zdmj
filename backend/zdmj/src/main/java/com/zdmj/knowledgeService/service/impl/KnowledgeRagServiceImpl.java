@@ -215,7 +215,10 @@ public class KnowledgeRagServiceImpl implements KnowledgeRagService {
         boolean dualPath = !query.equals(rewritten);
 
         List<String> queries = dualPath ? List.of(query, rewritten) : List.of(query);
-        List<float[]> vectors = embedQueries(queries);
+        List<float[]> vectors;
+        try (var scope = aiObservations.openEmbeddingScope(observationRegistry)) {
+            vectors = embedQueries(queries);
+        }
 
         // 4.保留每个问题在各资料库中的候选，再按片段去重排序
         List<KnowledgeRetrivalDTO> combined = new ArrayList<>();

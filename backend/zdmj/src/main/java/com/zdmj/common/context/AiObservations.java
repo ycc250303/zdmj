@@ -28,7 +28,6 @@ import org.springframework.stereotype.Component;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.util.Assert;
-import reactor.core.publisher.SignalType;
 import tools.jackson.databind.ObjectMapper;
 
 /**
@@ -44,7 +43,7 @@ public final class AiObservations implements ObservationFilter, ObservationPredi
 
     private static final Set<String> BUSINESS_OPERATIONS = Set.of(
             "answer-conversation", "retrieve-knowledge", "retrieve-report-knowledge",
-            "generate-text", "generate-structured", "generate-stream", "test-model-connection");
+            "generate-text", "generate-structured", "career-agent", "test-model-connection");
 
     // 共享的键值对
     private static final Set<String> SHARED_KEYS = Set.of(
@@ -153,13 +152,13 @@ public final class AiObservations implements ObservationFilter, ObservationPredi
     /**
      * 记录流式生成的结束状态和已生成正文，并关闭本次观测，无返回值。
      * @param observation 本次订阅的生成观测
-     * @param signal 流的完成、失败或取消信号
+     * @param status Agent 结束状态
      * @param response 已累计的正文，无需记录输出时为空
      */
-    public void stopStream(Observation observation, SignalType signal, CharSequence response) {
+    public void stopStream(Observation observation, String status, CharSequence response) {
         try {
-            observation.highCardinalityKeyValue("langfuse.observation.metadata.status", signal.name());
-            if (response != null) {
+            observation.highCardinalityKeyValue("langfuse.observation.metadata.status", status);
+            if (response != null && !response.isEmpty()) {
                 output(observation.getContext(), response.toString());
             }
         } finally {
@@ -252,6 +251,21 @@ public final class AiObservations implements ObservationFilter, ObservationPredi
     }
 
     /**
+     * 工具内的查询向量化与检索共享工具父级，独立检索保留当前观测层级。
+     *
+     * @param registry 当前检索使用的观测注册器
+     * @return 向量化期间使用的作用域，关闭后恢复检索上下文
+     */
+    public Observation.Scope openEmbeddingScope(ObservationRegistry registry) {
+        var retrieval = registry.getCurrentObservation();
+        if (retrieval != null && retrieval.getContext().getParentObservation() instanceof Observation tool
+                && tool.getContext() instanceof ToolCallingObservationContext) {
+            return tool.openScope();
+        }
+        return Observation.Scope.NOOP;
+    }
+
+    /**
      * 在观测结束前补充公共属性及 Spring AI 的模型输入输出。
      *
      * @param context 即将结束的观测上下文
@@ -289,6 +303,13 @@ public final class AiObservations implements ObservationFilter, ObservationPredi
             return context;
         }
         context.addHighCardinalityKeyValue(KeyValue.of("langfuse.observation.type", type));
+        if (context instanceof ChatModelObservationContext model) {
+            // 1.供应商缺失用量时框架可能返回全零，不能将它当作已确认的消耗
+            var usage = model.getResponse() == null ? null : model.getResponse().getMetadata().getUsage();
+            boolean available = usage != null && usage.getTotalTokens() != null && usage.getTotalTokens() > 0;
+            context.addHighCardinalityKeyValue(KeyValue.of(
+                    "langfuse.observation.metadata.usageAvailable", Boolean.toString(available)));
+        }
         if (!captureContent) {
             return context;
         }

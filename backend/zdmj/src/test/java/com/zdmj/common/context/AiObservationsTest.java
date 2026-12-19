@@ -242,7 +242,7 @@ class AiObservationsTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"answer-conversation", "retrieve-knowledge", "retrieve-report-knowledge",
-            "generate-text", "generate-structured", "generate-stream", "test-model-connection"})
+            "generate-text", "generate-structured", "career-agent", "test-model-connection"})
     void 核心业务步骤_创建观测(String name) {
         assertThat(observations.test(name, new Observation.Context())).isTrue();
     }

@@ -162,7 +162,7 @@ class KnowledgeRagServiceImplTest {
                         .findFirst().orElseThrow();
                 assertEquals("CANCELLED", tool.getHighCardinalityKeyValue("langfuse.observation.metadata.status").getValue());
             });
-            verify(modelGateway, never()).stream(any(), any());
+            Mockito.verifyNoInteractions(modelGateway);
             Mockito.verifyNoInteractions(knowledgeVectorMapper);
         } finally {
             subscription.dispose();
@@ -184,7 +184,7 @@ class KnowledgeRagServiceImplTest {
         assertEquals(ErrorCode.KNOWLEDGE_RETRIEVAL_FAILED.getCode(), ex.getCode());
         assertInstanceOf(RuntimeException.class, ex.getCause());
         assertEquals("embed fail", ex.getCause().getMessage());
-        verify(modelGateway, never()).stream(any(), any());
+        Mockito.verifyNoInteractions(modelGateway);
         verify(knowledgeVectorMapper, never()).searchBySimilarity(any(), any(), any(), anyInt());
     }
 
@@ -294,7 +294,6 @@ class KnowledgeRagServiceImplTest {
         assertEquals("rewrite fail", ex.getCause().getMessage());
         verify(embeddingService, never()).embed(any());
         verify(knowledgeVectorMapper, never()).searchBySimilarity(any(), any(), any(), anyInt());
-        verify(modelGateway, never()).stream(any(), any());
     }
 
     @Test

@@ -342,10 +342,10 @@ class UserLlmConfigFlowIT extends IntegrationTestBase {
                 Integer.class, actor.userId())).isZero();
         assertThat(JsonPath.<Boolean>read(ApiClient.requireOk(api.get(token, "/users/llm-config")),
                 "$.data.configured")).isFalse();
-        assertThatThrownBy(() -> gateway.generate(actor, new ModelRequest("hi", PromptSpec.of("system", java.util.Map.of("context", "")))))
+        assertThatThrownBy(() -> gateway.generate(actor, new ModelRequest("hi", PromptSpec.of("knowledgebase-query-rewrite"))))
                 .isInstanceOfSatisfying(BusinessException.class,
                         failure -> assertThat(failure.getErrorCode()).isEqualTo(ErrorCode.USER_LLM_NOT_CONFIGURED));
-        assertThatThrownBy(() -> gateway.stream(actor, new ModelRequest("hi", PromptSpec.of("system", java.util.Map.of("context", "")))))
+        assertThatThrownBy(() -> gateway.getChatModel(actor))
                 .isInstanceOfSatisfying(BusinessException.class,
                         failure -> assertThat(failure.getErrorCode()).isEqualTo(ErrorCode.USER_LLM_NOT_CONFIGURED));
     }
@@ -539,9 +539,9 @@ class UserLlmConfigFlowIT extends IntegrationTestBase {
 
     private void assertReplies(String expected) {
         realConfigChecker.requireConfig(actor);
-        assertThat(gateway.generate(actor, new ModelRequest("hi", PromptSpec.of("system", java.util.Map.of("context", ""))))).isEqualTo(expected);
-        assertThat(gateway.stream(actor, new ModelRequest("hi", PromptSpec.of("system", java.util.Map.of("context", ""))))
-                .collectList().block(Duration.ofSeconds(10))).containsExactly(expected);
+        assertThat(gateway.generate(actor, new ModelRequest("hi", PromptSpec.of("knowledgebase-query-rewrite")))).isEqualTo(expected);
+        assertThat(gateway.getChatModel(actor).stream(new Prompt("hi"))
+                .map(reply -> reply.getResult().getOutput().getText()).collectList().block(Duration.ofSeconds(10))).containsExactly(expected);
     }
 
     private static ChatModel modelReplying(String reply) {

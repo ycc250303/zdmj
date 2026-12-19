@@ -10,7 +10,6 @@ import java.util.List;
 
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
-import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.model.ChatModel;
@@ -33,7 +32,7 @@ import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.security.JwtTokenService;
 import com.zdmj.common.security.RedisJwtSessionStore;
 import com.zdmj.modelService.api.ModelGateway;
-import com.zdmj.modelService.api.PromptName;
+import com.zdmj.modelService.api.ModelRequest;
 import com.zdmj.modelService.api.UserLlmConfigChecker;
 import com.zdmj.modelService.dto.PromptTemplate;
 import com.zdmj.modelService.api.PromptService;
@@ -143,25 +142,22 @@ public class ExternalAiStubConfig {
     @Bean
     @Primary
     PromptService testPromptService() {
-        return request -> {
+        var prompts = org.mockito.Mockito.mock(PromptService.class);
+        org.mockito.Mockito.when(prompts.getAgentSystemPrompt()).thenReturn(new PromptTemplate("system", 1, "求职助手", null));
+        org.mockito.Mockito.when(prompts.render(org.mockito.Mockito.any())).thenAnswer(invocation -> {
+            ModelRequest request = invocation.getArgument(0);
             String name = request.prompt().name();
             String system = switch (name) {
                 case "job-detect" -> "你是岗位分类器";
                 case "career-report/generate" -> "请生成结构化职业发展报告";
                 case "career-report/polish" -> "请对以下职业发展报告进行润色";
                 case "career-report/integrity-check" -> "请检查这份职业发展报告是否完整且可执行";
-                case "system" -> {
-                    Object context = request.prompt().variables().get("context");
-                    if (!(context instanceof String)) {
-                        throw new IllegalStateException("统一对话请求缺少 context");
-                    }
-                    yield "测试资料：" + context;
-                }
                 default -> name.startsWith("resume-analysis/") ? "专项评估"
                         : name.startsWith("job-student-match/") ? "请输出 JSON" : name;
             };
-            return new PromptTemplate(name, 1, system, PromptName.fromKey(name).isText() ? null : request.message());
-        };
+            return new PromptTemplate(name, 1, system, request.message());
+        });
+        return prompts;
     }
 
     /**
@@ -310,24 +306,17 @@ public class ExternalAiStubConfig {
 
     static final class StubModelGateway extends ModelGatewayImpl {
 
-        private final ChatClient plain;
         private final ChatModel model;
 
         StubModelGateway(PromptService promptService, UserLlmConfigService configurationReader,
                 ModelClientFactory clients, ChatModel chatModel, ObservationRegistry registry, AiObservations observations) {
             super(promptService, configurationReader, clients, registry, observations);
             this.model = chatModel;
-            this.plain = ChatClient.builder(chatModel, registry, null, null).build();
         }
 
         @Override
         public ChatModel getChatModel(CurrentActor actor) {
             return model;
-        }
-
-        @Override
-        protected ChatClient userChatClient(CurrentActor actor) {
-            return plain;
         }
     }
 }

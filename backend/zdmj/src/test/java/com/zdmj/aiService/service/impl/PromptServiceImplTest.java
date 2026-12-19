@@ -62,50 +62,38 @@ class PromptServiceImplTest {
     }
 
     @Test
-    void 新旧系统模板按标签独立加载和缓存() {
-        response = text(4, "资料 {{context}}");
-        var request = new ModelRequest("问", PromptSpec.of("system", Map.of("context", "资料正文")));
-        assertThat(service.render(request).system()).isEqualTo("资料 资料正文");
+    void Agent模板使用专属标签且禁止未填充变量() {
         response = text(5, "按需调用工具");
         assertThat(service.getAgentSystemPrompt().system()).isEqualTo("按需调用工具");
         assertThat(path).isEqualTo("/api/public/v2/prompts/system?label=agent");
-        assertThat(service.render(request).version()).isEqualTo(4);
+        assertThat(auth).isEqualTo("Basic cGs6c2s=");
         assertThat(service.getAgentSystemPrompt().version()).isEqualTo(5);
-        assertThat(reads.get()).isEqualTo(2);
+        assertThat(reads.get()).isOne();
         clock.setInstant(Instant.EPOCH.plusSeconds(60));
         response = text(6, "{{context}}");
         assertThatThrownBy(service::getAgentSystemPrompt).hasMessageContaining("待填充变量");
     }
 
     @Test
-    void 无配置的模板支持更新和回滚且不缓存渲染后的数据() throws Exception {
-        String name = "system";
-        response = text(1, "资料 {{context}}");
-        String privateData = "$1\\文档 {{message}}";
-        var result = service.render(new ModelRequest("问题", PromptSpec.of(name, Map.of("context", privateData))));
-        assertThat(result.system()).isEqualTo("资料 " + privateData);
-        assertThat(result.userMessage()).isNull();
-        assertThat(result.version()).isOne();
-        assertThat(auth).isEqualTo("Basic cGs6c2s=");
-        assertThat(path).isEqualTo("/api/public/v2/prompts/system?label=production");
-        response = text(2, "新资料 {{context}}");
+    void 缓存到期时合并并发加载并允许回滚版本() throws Exception {
+        response = text(1, "初始指令");
+        assertThat(service.getAgentSystemPrompt().version()).isOne();
+        response = text(2, "新指令");
         clock.setInstant(Instant.EPOCH.plusSeconds(59));
-        var next = new ModelRequest("问题", PromptSpec.of(name, Map.of("context", "乙")));
-        assertThat(service.render(next).system()).isEqualTo("资料 乙");
-        assertThat(reads.get()).isOne();
+        assertThat(service.getAgentSystemPrompt().system()).isEqualTo("初始指令");
         clock.setInstant(Instant.EPOCH.plusSeconds(60));
         try (var pool = Executors.newFixedThreadPool(8)) {
-            var calls = IntStream.range(0, 16).mapToObj(i -> pool.submit(() -> service.render(next))).toList();
+            var calls = IntStream.range(0, 16).mapToObj(i -> pool.submit(service::getAgentSystemPrompt)).toList();
             for (var call : calls) {
                 var fresh = call.get(5, TimeUnit.SECONDS);
                 assertThat(fresh.version()).isEqualTo(2);
-                assertThat(fresh.system()).isEqualTo("新资料 乙");
+                assertThat(fresh.system()).isEqualTo("新指令");
             }
         }
         assertThat(reads.get()).isEqualTo(2);
         clock.setInstant(Instant.EPOCH.plusSeconds(120));
-        response = text(1, "资料 {{context}}");
-        assertThat(service.render(next).version()).isOne();
+        response = text(1, "初始指令");
+        assertThat(service.getAgentSystemPrompt().version()).isOne();
     }
 
     @Test
@@ -143,44 +131,26 @@ class PromptServiceImplTest {
 
     @Test
     void 到期加载失败立即报错且不返回旧版本() {
-        var request = new ModelRequest("问", PromptSpec.of("system", Map.of("context", "内容")));
-        response = text(1, "{{context}}");
-        service.render(request);
+        response = text(1, "指令");
+        service.getAgentSystemPrompt();
         clock.setInstant(Instant.EPOCH.plusSeconds(60));
         status = 503;
-        assertThatThrownBy(() -> service.render(request)).isInstanceOf(RestClientResponseException.class);
+        assertThatThrownBy(service::getAgentSystemPrompt).isInstanceOf(RestClientResponseException.class);
         status = 200;
-        response = text(2, "{{context}}");
-        assertThat(service.render(request).version()).isEqualTo(2);
+        response = text(2, "指令");
+        assertThat(service.getAgentSystemPrompt().version()).isEqualTo(2);
         assertThat(reads.get()).isEqualTo(3);
     }
 
     @Test
     void 拒绝无效版本错误类型和无效正文() {
-        var request = new ModelRequest("问", PromptSpec.of("system", Map.of("context", "资料")));
-        response = text(0, "{{context}}");
-        assertThatThrownBy(() -> service.render(request)).isInstanceOf(IllegalStateException.class).hasMessageContaining("版本");
-        response = text(1, "遗漏知识变量");
-        assertThatThrownBy(() -> service.render(request)).isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("context");
+        response = text(0, "指令");
+        assertThatThrownBy(service::getAgentSystemPrompt).isInstanceOf(IllegalStateException.class).hasMessageContaining("版本");
         response = text(1, "");
-        assertThatThrownBy(() -> service.render(request)).isInstanceOf(IllegalStateException.class);
-        response = Map.of("name", request.prompt().name(), "version", 1, "type", "chat",
+        assertThatThrownBy(service::getAgentSystemPrompt).isInstanceOf(IllegalStateException.class);
+        response = Map.of("name", "system", "version", 1, "type", "chat",
                 "prompt", List.of());
-        assertThatThrownBy(() -> service.render(request)).isInstanceOf(IllegalStateException.class);
-    }
-
-    @Test
-    void 统一模板接受空资料且拒绝缺少资料变量的请求() {
-        response = text(1, "知识库内容 <context>{{context}}</context>");
-        var empty = new ModelRequest("问", PromptSpec.of("system", Map.of("context", "")));
-        assertThat(service.render(empty).system()).isEqualTo("知识库内容 <context></context>");
-        assertThatThrownBy(() -> service.render(new ModelRequest("问", PromptSpec.of("system"))))
-                .isInstanceOf(IllegalStateException.class).hasMessageContaining("缺少变量 context");
-        var withData = new ModelRequest("问", PromptSpec.of("system", Map.of("context", "项目资料")));
-        assertThat(service.render(withData).system()).contains("项目资料");
-        assertThat(service.render(empty).system()).doesNotContain("项目资料");
-        assertThat(reads.get()).isOne();
+        assertThatThrownBy(service::getAgentSystemPrompt).isInstanceOf(IllegalStateException.class);
     }
 
     private Map<String, Object> text(int version, String prompt) {

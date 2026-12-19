@@ -293,7 +293,7 @@ class ConversationFlowIT extends IntegrationTestBase {
                     .findFirst().orElseThrow();
             assertThat(turn.getParentObservation()).isNull();
             assertThat(stopped).allSatisfy(context -> assertThat(context.getName()).isIn(
-                    "answer-conversation", "retrieve-knowledge", "generate-text", "generate-stream"));
+                    "answer-conversation", "retrieve-knowledge", "generate-text", "career-agent"));
             assertThat(turn.getHighCardinalityKeyValue("langfuse.session.id").getValue())
                     .isEqualTo("conversation:" + id);
             assertThat(turn.getHighCardinalityKeyValue("langfuse.user.id").getValue())
@@ -303,7 +303,7 @@ class ConversationFlowIT extends IntegrationTestBase {
             assertThat(turn.getHighCardinalityKeyValue("langfuse.observation.input")).isNull();
             assertThat(turn.getHighCardinalityKeyValue("langfuse.observation.output")).isNull();
             assertThat(stopped).noneMatch(context -> "retrieve-knowledge".equals(context.getName()));
-            var generation = stopped.stream().filter(context -> "generate-stream".equals(context.getName()))
+            var generation = stopped.stream().filter(context -> "career-agent".equals(context.getName()))
                     .findFirst().orElseThrow();
             assertThat(generation.getParentObservation().getContextView()).isSameAs(turn);
             assertThat(generation.getHighCardinalityKeyValue("langfuse.observation.type").getValue())
@@ -373,7 +373,7 @@ class ConversationFlowIT extends IntegrationTestBase {
                 .map(message -> message.getText()).toList();
         assertThat(text).hasSize(40).startsWith("问题2", "回复2").endsWith("问题21", "继续未完成的任务");
         assertThat(text).doesNotContain("问题1", "回复1", "其他会话的隐私", "其他用户的隐私", "");
-        assertThat(prompt.getSystemMessage().getText()).isEqualTo("测试资料：");
+        assertThat(prompt.getSystemMessage().getText()).isEqualTo("求职助手");
         assertThat(jdbc.queryForObject("SELECT to_regclass('spring_ai_chat_memory')", String.class)).isNull();
     }
 

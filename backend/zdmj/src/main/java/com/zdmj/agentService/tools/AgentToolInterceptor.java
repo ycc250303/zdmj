@@ -4,13 +4,14 @@ import com.alibaba.cloud.ai.graph.agent.interceptor.ToolCallHandler;
 import com.alibaba.cloud.ai.graph.agent.interceptor.ToolCallRequest;
 import com.alibaba.cloud.ai.graph.agent.interceptor.ToolCallResponse;
 import com.alibaba.cloud.ai.graph.agent.interceptor.ToolInterceptor;
-import com.zdmj.agentService.api.ToolCallRecord;
 import com.zdmj.agentService.api.AgentRequest;
+import com.zdmj.agentService.api.ToolCallRecord;
 import com.zdmj.agentService.enums.ToolCallStatus;
 import com.zdmj.common.context.CurrentActor;
+import io.micrometer.common.KeyValue;
 import io.micrometer.context.ContextSnapshotFactory;
-import io.micrometer.observation.ObservationRegistry;
 import io.micrometer.observation.Observation;
+import io.micrometer.observation.ObservationRegistry;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -20,6 +21,7 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.tool.ToolCallback;
@@ -107,7 +109,7 @@ public final class AgentToolInterceptor extends ToolInterceptor {
                 .observation(null, new DefaultToolCallingObservationConvention(), () -> context, registry)
                 .parentObservation(parent)
                 .observe(() -> {
-                    var response = execute(tool, request, handler);
+                    var response = execute(tool, request, handler, context);
                     context.setToolCallResult(response.getResult());
                     return response;
                 });
@@ -119,17 +121,23 @@ public final class AgentToolInterceptor extends ToolInterceptor {
      * @param tool 工具定义
      * @param request 模型发出的单次工具请求
      * @param handler 框架工具处理器
+     * @param context 当前工具调用观测，记录调用序号及是否实际执行
      * @return 执行结果
      */
-    private synchronized ToolCallResponse execute(AgentTool tool, ToolCallRequest request, ToolCallHandler handler) {
+    private synchronized ToolCallResponse execute(AgentTool tool, ToolCallRequest request, ToolCallHandler handler,
+            ToolCallingObservationContext context) {
         int id = ++total;
         int attempt = attempts.merge(tool.name(), 1, Integer::sum);
+        var executed = new AtomicBoolean();
         long started = System.nanoTime();
         ToolCallStatus status = ToolCallStatus.FAILED;
         Map<String, Object> params = Map.of();
         try {
             // 1.先登记任务再检查取消信号，避免错过并发取消
-            var task = new FutureTask<>(SNAPSHOTS.captureAll().wrap(() -> handler.call(request)));
+            var task = new FutureTask<>(SNAPSHOTS.captureAll().wrap(() -> {
+                executed.set(true);
+                return handler.call(request);
+            }));
             active = task;
             if (cancelled) {
                 throw new CancellationException("本轮工具执行已取消");
@@ -162,12 +170,13 @@ public final class AgentToolInterceptor extends ToolInterceptor {
         } finally {
             active = null;
             long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
-            var observation = registry.getCurrentObservation();
-            if (observation != null) {
-                observation.highCardinalityKeyValue("langfuse.observation.metadata.status", status.name());
-            }
-            log.info("Agent工具调用 tool={} userId={} attempt={} status={} elapsedMs={} conversationId={} id={}",
-                    tool.name(), userId, attempt, status, elapsed, conversationId, id);
+            String prefix = "langfuse.observation.metadata.";
+            context.addHighCardinalityKeyValue(KeyValue.of(prefix + "status", status.name()));
+            context.addHighCardinalityKeyValue(KeyValue.of(prefix + "sequence", Integer.toString(id)));
+            context.addHighCardinalityKeyValue(KeyValue.of(prefix + "attempt", Integer.toString(attempt)));
+            context.addHighCardinalityKeyValue(KeyValue.of(prefix + "executed", executed.toString()));
+            log.info("Agent工具调用 tool={} userId={} attempt={} status={} elapsedMs={} conversationId={} id={} toolCallId={} executed={}",
+                    tool.name(), userId, attempt, status, elapsed, conversationId, id, request.getToolCallId(), executed.get());
             events.accept(new ToolCallRecord(id, tool.name(), params, status, elapsed));
         }
     }
