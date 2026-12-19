@@ -8,6 +8,7 @@ import reactor.core.publisher.BaseSubscriber;
 import reactor.core.scheduler.Schedulers;
 
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.zdmj.agentService.api.AgentEvent;
 import com.zdmj.agentService.api.AgentRequest;
 import com.zdmj.agentService.api.AgentService;
 import com.zdmj.common.context.AiObservations;
@@ -218,7 +219,7 @@ class MessageServiceImplTest {
             Observation current = context.get(ObservationThreadLocalAccessor.KEY);
             active.set(current);
             Assertions.assertThat(current.getContextView().getParentObservation()).isNull();
-            return Flux.just("回复").delayElements(Duration.ofMillis(10));
+            return Flux.just("回复").map(AgentEvent::delta).delayElements(Duration.ofMillis(10));
         })).when(agentService).streamAnswer(actor, expectedAgentRequest(request));
         try {
             var events = messageService.createStream(actor, request)
@@ -262,13 +263,13 @@ class MessageServiceImplTest {
             }
             return result;
         }).when(transactionTemplate).execute(any());
-        Flux<String> tail = switch (state) {
+        Flux<AgentEvent> tail = switch (state) {
             case COMPLETED -> Flux.empty();
             case FAILED -> Flux.error(sourceFailure);
             case CANCELLED -> Flux.never();
             default -> throw new IllegalArgumentException("不支持的终态");
         };
-        doReturn(Flux.just("部分内容").concatWith(tail)).when(agentService)
+        doReturn(Flux.just("部分内容").map(AgentEvent::delta).concatWith(tail)).when(agentService)
                 .streamAnswer(actor, expectedAgentRequest(request));
         var subscription = messageService.createStream(actor, request)
                 .subscribe(event -> firstDelta.countDown(), receivedFailure::set);
@@ -340,7 +341,7 @@ class MessageServiceImplTest {
         Mockito.verifyNoInteractions(agentService);
         verify(messageMapper, never()).finishAssistant(anyLong(), anyLong(), anyLong(), anyString(), anyInt());
 
-        doReturn(Flux.just("重试成功")).when(agentService).streamAnswer(actor, expectedAgentRequest(request));
+        doReturn(Flux.just("重试成功").map(AgentEvent::delta)).when(agentService).streamAnswer(actor, expectedAgentRequest(request));
         messageService.createStream(actor, request).collectList().block(Duration.ofSeconds(5));
         verify(messageMapper).finishAssistant(4L, actor.userId(), request.conversationId(), "重试成功",
                 MessageGenerationStatusEnum.COMPLETED.getCode());
@@ -352,7 +353,7 @@ class MessageServiceImplTest {
         var stopped = recordObservations();
         var http = Observation.start("http.server.requests", observationRegistry);
         var firstDelta = new CountDownLatch(1);
-        doReturn(Flux.just("部分回复").concatWith(Flux.never())).when(agentService)
+        doReturn(Flux.just("部分回复").map(AgentEvent::delta).concatWith(Flux.never())).when(agentService)
                 .streamAnswer(actor, expectedAgentRequest(request));
         var subscription = messageService.createStream(actor, request)
                 .contextWrite(context -> context.put(ObservationThreadLocalAccessor.KEY, http))
@@ -379,7 +380,7 @@ class MessageServiceImplTest {
         var request = prepareStream(508L);
         var stopped = recordObservations();
         var failure = new IllegalStateException("保存失败");
-        doReturn(Flux.just("回复")).when(agentService)
+        doReturn(Flux.just("回复").map(AgentEvent::delta)).when(agentService)
                 .streamAnswer(actor, expectedAgentRequest(request));
         doThrow(failure).when(messageMapper).finishAssistant(anyLong(), eq(1L), eq(508L), eq("回复"), eq(2));
 
@@ -399,7 +400,7 @@ class MessageServiceImplTest {
         var requested = new AtomicLong();
         var started = new CountDownLatch(1);
         var received = new CountDownLatch(1);
-        doReturn(Flux.range(1, 3).map(Object::toString).doOnNext(value -> produced.incrementAndGet())
+        doReturn(Flux.range(1, 3).map(Object::toString).map(AgentEvent::delta).doOnNext(value -> produced.incrementAndGet())
                 .doOnSubscribe(ignored -> started.countDown()).doOnRequest(requested::addAndGet))
                 .when(agentService).streamAnswer(actor, expectedAgentRequest(request));
         var subscriber = new BaseSubscriber<ServerSentEvent<String>>() {
@@ -436,7 +437,7 @@ class MessageServiceImplTest {
         Thread caller = Thread.currentThread();
         doReturn(Flux.defer(() -> {
             assertFalse(Thread.currentThread() == caller);
-            return Flux.just("he", "llo");
+            return Flux.just("he", "llo").map(AgentEvent::delta);
         }).subscribeOn(Schedulers.boundedElastic())).when(agentService)
                 .streamAnswer(same(actor), eq(expectedAgentRequest(dto)));
         AtomicInteger insertTimes = new AtomicInteger(0);
@@ -533,7 +534,7 @@ class MessageServiceImplTest {
                 new ModelHistoryMessage(ModelMessageRole.USER, "介绍项目"),
                 new ModelHistoryMessage(ModelMessageRole.ASSISTANT, "项目使用了")),
                 List.of(9L), true);
-        doReturn(Flux.just("ok")).when(agentService).streamAnswer(actor, expected);
+        doReturn(Flux.just("ok").map(AgentEvent::delta)).when(agentService).streamAnswer(actor, expected);
 
         messageService.createStream(actor, dto).collectList().block(Duration.ofSeconds(5));
 
@@ -555,7 +556,7 @@ class MessageServiceImplTest {
         }).when(messageMapper).insert(any(Message.class));
         doReturn(1).when(messageMapper).finishAssistant(anyLong(), anyLong(), anyLong(), anyString(), anyInt());
         AtomicBoolean upstreamCancelled = new AtomicBoolean(false);
-        doReturn(Flux.concat(Flux.just("部分"), Flux.never()).doOnCancel(() -> upstreamCancelled.set(true)))
+        doReturn(Flux.concat(Flux.just("部分").map(AgentEvent::delta), Flux.never()).doOnCancel(() -> upstreamCancelled.set(true)))
                 .when(agentService)
                 .streamAnswer(actor, expectedAgentRequest(dto));
 
@@ -635,13 +636,13 @@ class MessageServiceImplTest {
             if (failureStage.equals("commit")) throw failure;
             return result;
         }).when(transactionTemplate).execute(any());
-        Flux<String> tail = switch (state) {
+        Flux<AgentEvent> tail = switch (state) {
             case COMPLETED -> Flux.empty();
             case FAILED -> Flux.error(new IllegalArgumentException("模型异常"));
             case CANCELLED -> Flux.never();
             default -> throw new IllegalArgumentException("不支持的终态");
         };
-        doReturn(Flux.just("部分内容").concatWith(tail)).when(agentService)
+        doReturn(Flux.just("部分内容").map(AgentEvent::delta).concatWith(tail)).when(agentService)
                 .streamAnswer(actor, expectedAgentRequest(request));
         var logger = (Logger) LoggerFactory.getLogger(MessageServiceImpl.class);
         var appender = new ListAppender<ILoggingEvent>();
@@ -695,9 +696,9 @@ class MessageServiceImplTest {
             assertEquals(1, answer.get().getGenerationStatus());
             return result;
         }).when(transactionTemplate).execute(any());
-        Flux<String> tail = state == MessageGenerationStatusEnum.COMPLETED ? Flux.empty()
+        Flux<AgentEvent> tail = state == MessageGenerationStatusEnum.COMPLETED ? Flux.empty()
                 : state == MessageGenerationStatusEnum.FAILED ? Flux.error(new IllegalStateException("模型异常")) : Flux.never();
-        doReturn(Flux.just("部分内容").concatWith(tail)).when(agentService)
+        doReturn(Flux.just("部分内容").map(AgentEvent::delta).concatWith(tail)).when(agentService)
                 .streamAnswer(actor, expectedAgentRequest(request));
         var firstDelta = new CountDownLatch(1);
         var stream = messageService.createStream(actor, request).doOnNext(event -> firstDelta.countDown());
@@ -739,9 +740,9 @@ class MessageServiceImplTest {
             }
             return result;
         }).when(transactionTemplate).execute(any());
-        Flux<String> tail = state == MessageGenerationStatusEnum.COMPLETED ? Flux.empty()
+        Flux<AgentEvent> tail = state == MessageGenerationStatusEnum.COMPLETED ? Flux.empty()
                 : Flux.error(new IllegalArgumentException("模型异常"));
-        doReturn(Flux.just("部分内容").concatWith(tail)).when(agentService)
+        doReturn(Flux.just("部分内容").map(AgentEvent::delta).concatWith(tail)).when(agentService)
                 .streamAnswer(actor, expectedAgentRequest(request));
         var subscription = messageService.createStream(actor, request).subscribe(ignored -> { }, ignored -> { });
         try {
@@ -765,7 +766,7 @@ class MessageServiceImplTest {
                 .when(conversationService).requireOwned(otherActor, 502L);
         var received = new CountDownLatch(1);
         var cancelled = new AtomicBoolean();
-        doReturn(Flux.just("内容").concatWith(Flux.never()).doOnCancel(() -> cancelled.set(true)))
+        doReturn(Flux.just("内容").map(AgentEvent::delta).concatWith(Flux.never()).doOnCancel(() -> cancelled.set(true)))
                 .when(agentService).streamAnswer(actor, expectedAgentRequest(request));
         var completed = messageService.createStream(actor, request).doOnNext(event -> received.countDown())
                 .collectList().toFuture();
@@ -805,7 +806,7 @@ class MessageServiceImplTest {
             }
             return result;
         }).when(transactionTemplate).execute(any());
-        doReturn(Flux.just("第一轮"), Flux.just("第二轮").concatWith(Flux.never()))
+        doReturn(Flux.just("第一轮").map(AgentEvent::delta), Flux.just("第二轮").map(AgentEvent::delta).concatWith(Flux.never()))
                 .when(agentService).streamAnswer(actor, expectedAgentRequest(request));
         var first = messageService.createStream(actor, request).collectList().toFuture();
         Disposable second = null;
@@ -833,7 +834,7 @@ class MessageServiceImplTest {
         var conversation = new Conversation();
         conversation.setId(504L);
         doReturn(conversation, (Object) null).when(conversationMapper).selectOwnedForUpdate(504L, 1L);
-        doReturn(Flux.just("回复")).when(agentService)
+        doReturn(Flux.just("回复").map(AgentEvent::delta)).when(agentService)
                 .streamAnswer(actor, expectedAgentRequest(request));
         var logger = (Logger) LoggerFactory.getLogger(MessageServiceImpl.class);
         var appender = new ListAppender<ILoggingEvent>();

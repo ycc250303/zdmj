@@ -9,11 +9,11 @@ import reactor.core.publisher.Flux;
 public interface AgentService {
 
     /**
-     * 执行一轮对话，按生成顺序返回回复正文。
+     * 执行一轮对话，按发生顺序返回工具状态和回复正文。
      *
      * @param actor 服务端已认证的操作者
      * @param request 已完成会话归属校验的本轮输入
-     * @return 可取消的文本增量流，检索和模型异常沿流传递
+     * @return 可取消的事件流，执行异常沿流传递
      */
-    Flux<String> streamAnswer(CurrentActor actor, AgentRequest request);
+    Flux<AgentEvent> streamAnswer(CurrentActor actor, AgentRequest request);
 }

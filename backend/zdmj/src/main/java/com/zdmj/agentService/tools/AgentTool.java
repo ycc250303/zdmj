@@ -1,115 +1,116 @@
 package com.zdmj.agentService.tools;
 
-import com.zdmj.common.context.CurrentActor;
+import com.networknt.schema.InputFormat;
+import com.networknt.schema.Schema;
+import com.networknt.schema.SchemaRegistry;
+import com.networknt.schema.SpecificationVersion;
+import com.zdmj.agentService.api.AgentRequest;
 import java.time.Duration;
-import java.util.Objects;
+import java.util.Collections;
+import java.util.Map;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import java.util.concurrent.atomic.AtomicInteger;
-import lombok.extern.slf4j.Slf4j;
+import org.springframework.ai.support.ToolCallbacks;
 import org.springframework.ai.tool.ToolCallback;
-import org.springframework.ai.tool.function.FunctionToolCallback;
 import org.springframework.util.Assert;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
-/**
- * 统一管理 Agent 工具的调用限制、身份绑定和执行日志，子类只负责执行具体业务。
- *
- * @param <T> 返回给模型的业务结果类型
- */
-@Slf4j
-public abstract class AgentTool<T> {
+/** 保存工具通用执行限制和参数校验规则，子类通过单个 @Tool 方法提供业务能力。 */
+public abstract class AgentTool {
 
-    // 工具名称
-    private final String name;
-    // 工具描述
-    private final String description;
-    // 每次对话允许的最大调用次数
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private final ToolCallback callback;
+    private final Schema schema;
     private final int maxCallsPerRound;
-    // 最大允许等待时间
     private final Duration maxWaitTime;
 
     /**
-     * 创建可在多轮回答间复用的工具定义。
-     *
-     * @param name 模型调用的工具名称
-     * @param description 用途和调用条件
+     * 创建工具定义，子类通过 ToolContext 获取身份。
      * @param maxCallsPerRound 每轮最大调用次数，必须为正数
      * @param maxWaitTime 单次最长等待时间，必须为正值
      */
-    protected AgentTool(String name, String description, int maxCallsPerRound, Duration maxWaitTime) {
-        Assert.hasText(name, "工具名称不能为空");
-        Assert.hasText(description, "工具用途说明不能为空");
+    protected AgentTool(int maxCallsPerRound, Duration maxWaitTime) {
         Assert.isTrue(maxCallsPerRound > 0, "每轮最大调用次数必须为正数");
         Assert.isTrue(maxWaitTime.isPositive(), "最长等待时间必须为正值");
-        this.name = name;
-        this.description = description;
+        var callbacks = ToolCallbacks.from(this);
+        Assert.isTrue(callbacks.length == 1, "每个工具必须声明一个 @Tool 方法");
+        this.callback = callbacks[0];
+        this.schema = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12)
+                .getSchema(callback.getToolDefinition().inputSchema(), InputFormat.JSON);
         this.maxCallsPerRound = maxCallsPerRound;
         this.maxWaitTime = maxWaitTime;
     }
 
     /**
-     * 为本轮回答创建独立计数的无参工具，身份仅由服务端提供。
-     *
-     * @param actor 当前已认证操作者
-     * @return 本轮模型可用的工具回调
+     * 判断本轮是否允许开放工具，子类按自身业务所需的范围覆盖。
+     * @param request 本轮会话输入
+     * @return 默认开放，受范围约束的工具按会话配置判断
      */
-    public final ToolCallback bind(CurrentActor actor) {
-        Objects.requireNonNull(actor, "当前操作者不能为空");
-        AtomicInteger calls = new AtomicInteger();
-        return FunctionToolCallback.builder(name, () -> execute(actor, calls.incrementAndGet()))
-                .description(description).build();
+    public boolean isAvailable(AgentRequest request) {
+        return true;
     }
 
     /**
-     * 按当前用户的权限执行业务操作。
-     *
-     * @param actor 本轮绑定的操作者
-     * @return 工具业务结果
+     * 获取从子类注解生成的工具回调，由 ReactAgent 注入服务端上下文，无参数。
+     * @return 缓存的工具回调
      */
-    protected abstract T invoke(CurrentActor actor);
+    final ToolCallback callback() {
+        return callback;
+    }
 
     /**
-     * 在本轮额度和单次等待时间内调用工具，记录结果并向调用方传播失败。
-     *
-     * @param actor 本轮绑定的操作者
-     * @param attempt 本轮第几次请求该工具，从 1 开始
-     * @return 成功执行的业务结果
+     * 获取工具名称，无参数。
+     * @return 注解声明的工具注册名称
      */
-    private T execute(CurrentActor actor, int attempt) {
-        long start = System.nanoTime();
-        String status = "FAILED";
-        FutureTask<T> task = new FutureTask<>(() -> invoke(actor));
+    final String name() {
+        return callback.getToolDefinition().name();
+    }
+
+    /**
+     * 判断本次调用是否在单工具额度内。
+     * @param attempt 本轮调用序号
+     * @return 是否允许执行
+     */
+    final boolean allows(int attempt) {
+        return attempt <= maxCallsPerRound;
+    }
+
+    /**
+     * 校验外部参数并生成展示快照，拒绝身份等未声明字段。
+     * @param input 模型提供的参数
+     * @return 不含服务端上下文的参数映射，无参工具返回空映射
+     */
+    final Map<String, Object> params(JsonNode input) {
+        Assert.isTrue(input != null && schema.validate(input).isEmpty(), "工具参数不符合声明：" + name());
+        Map<String, Object> params = JSON.convertValue(input,
+                JSON.getTypeFactory().constructMapType(Map.class, String.class, Object.class));
+        return Collections.unmodifiableMap(params);
+    }
+
+    /**
+     * 在单次时限内等待任务，超时或中断时取消并传播原因。
+     * @param task 当前执行任务
+     * @param <R> 任务结果类型
+     * @return 业务或框架调用结果
+     * @throws TimeoutException 超过最长等待时间
+     * @throws InterruptedException 等待线程被中断
+     */
+    final <R> R run(FutureTask<R> task) throws TimeoutException, InterruptedException {
+        Thread.startVirtualThread(task);
         try {
-            // 1.失败和超时同样消耗本轮额度
-            if (attempt > maxCallsPerRound) {
-                status = "LIMIT_EXCEEDED";
-                throw new IllegalStateException("工具本轮调用次数已达上限：" + name);
-            }
-            // 2.限制等待时间，超时或中断时通知业务线程停止
-            Thread.startVirtualThread(task);
-            T result = task.get(maxWaitTime.toNanos(), TimeUnit.NANOSECONDS);
-            status = "SUCCESS";
-            return result;
-        } catch (TimeoutException exception) {
-            status = "TIMEOUT";
+            return task.get(maxWaitTime.toNanos(), TimeUnit.NANOSECONDS);
+        } catch (TimeoutException | InterruptedException failure) {
             task.cancel(true);
-            throw new IllegalStateException("工具调用超过最长等待时间：" + name, exception);
-        } catch (InterruptedException exception) {
-            status = "INTERRUPTED";
-            task.cancel(true);
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("工具调用被中断：" + name, exception);
-        } catch (ExecutionException exception) {
-            throw switch (exception.getCause()) {
-                case RuntimeException failure -> failure;
+            throw failure;
+        } catch (ExecutionException failure) {
+            throw switch (failure.getCause()) {
+                case RuntimeException cause -> cause;
                 case Error error -> throw error;
-                default -> new IllegalStateException("工具执行失败：" + name, exception.getCause());
+                default -> new IllegalStateException("工具执行失败：" + name(), failure.getCause());
             };
-        } finally {
-            log.info("Agent工具调用 tool={} userId={} attempt={} status={} elapsedMs={}",
-                    name, actor.userId(), attempt, status, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start));
         }
     }
 }

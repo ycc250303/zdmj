@@ -83,7 +83,7 @@ class ConversationTraceIT extends IntegrationTestBase {
     }
 
     @Test
-    void 完整HTTP回复_检索模型回调及提交日志关联响应编号(CapturedOutput output) throws Exception {
+    void 完整HTTP回复_模型回调及提交日志关联响应编号(CapturedOutput output) throws Exception {
         String token = jwt.authorize(users.createPair().userA());
         long id = createConversation(token);
         stubModel(false);
@@ -100,7 +100,6 @@ class ConversationTraceIT extends IntegrationTestBase {
                     Integer.class, id)).isEqualTo(2);
             assertGenerationLog(output, traceId, id, "会话生成保存完成", "status=COMPLETED");
             assertThat(output.getAll().lines().filter(line -> line.contains("[requestId=" + traceId + "]")))
-                    .anyMatch(line -> line.contains("RAG 检索完成"))
                     .anyMatch(line -> line.contains("HTTP 请求进入异步处理"))
                     .noneMatch(line -> line.contains("operationId="));
         }

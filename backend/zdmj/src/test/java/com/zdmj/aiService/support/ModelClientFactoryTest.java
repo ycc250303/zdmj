@@ -156,7 +156,7 @@ class ModelClientFactoryTest {
     }
 
     @Test
-    void stream_whenCancelled_shouldCloseProviderConnection() throws Exception {
+    void agentStream_whenCancelled_shouldCloseProviderConnection() throws Exception {
         CountDownLatch received = new CountDownLatch(1);
         CountDownLatch closed = new CountDownLatch(1);
         DisposableServer server = create()
@@ -171,7 +171,17 @@ class ModelClientFactoryTest {
         try {
             var client = factory.buildUserModel(ModelCode.DEEPSEEK_FLASH, "sk-test");
             redirect(client, server.port());
-            subscription = client.stream(new Prompt("hi"))
+            var gateway = org.mockito.Mockito.mock(com.zdmj.modelService.api.ModelGateway.class);
+            var prompts = org.mockito.Mockito.mock(com.zdmj.modelService.api.PromptService.class);
+            var actor = new com.zdmj.common.context.CurrentActor(7L);
+            org.mockito.Mockito.when(gateway.getChatModel(actor)).thenReturn(client);
+            org.mockito.Mockito.when(prompts.getAgentSystemPrompt()).thenReturn(
+                    new com.zdmj.modelService.dto.PromptTemplate("system", 5, "回答用户问题", null));
+            var agent = new com.zdmj.agentService.service.impl.AgentServiceImpl(gateway, prompts, List.of(),
+                    ObservationRegistry.NOOP,
+                    new com.zdmj.common.context.AiObservations(new tools.jackson.databind.ObjectMapper(), false, "test", 1000));
+            subscription = agent.streamAnswer(actor,
+                    new com.zdmj.agentService.api.AgentRequest(42L, "hi", List.of(), List.of(), false))
                     .subscribe(response -> received.countDown());
             assertTrue(received.await(5, TimeUnit.SECONDS));
             subscription.dispose();

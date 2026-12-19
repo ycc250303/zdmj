@@ -93,6 +93,27 @@ class AiObservationsTest {
     }
 
     @Test
+    void 业务观测保留自有类型与正文且原生模型属性不被覆盖() {
+        var business = new Observation.Context();
+        business.addHighCardinalityKeyValue(KeyValue.of("langfuse.observation.type", "agent"));
+        observations.input(business, "用户目标");
+        observations.output(business, "任务结果");
+        observations.map(business);
+        assertThat(value(business, "langfuse.observation.type")).isEqualTo("agent");
+        assertThat(value(business, "langfuse.observation.input")).isEqualTo("\"用户目标\"");
+        assertThat(value(business, "langfuse.observation.output")).isEqualTo("\"任务结果\"");
+        var model = ChatModelObservationContext.builder().provider("openai").prompt(new Prompt("问题")).build();
+        model.addHighCardinalityKeyValue(KeyValue.of("gen_ai.request.model", "actual-model"));
+        model.addHighCardinalityKeyValue(KeyValue.of("gen_ai.usage.output_tokens", "5"));
+        observations.map(model);
+        assertThat(value(model, "langfuse.observation.type")).isEqualTo("generation");
+        assertThat(value(model, "gen_ai.request.model")).isEqualTo("actual-model");
+        assertThat(value(model, "gen_ai.usage.output_tokens")).isEqualTo("5");
+        assertThat(observations.isCaptureContentEnabled()).isTrue();
+        assertThat(new AiObservations(objectMapper, false, "test", 20).isCaptureContentEnabled()).isFalse();
+    }
+
+    @Test
     void 开启采集_正文中的邮箱手机号和密钥被隐藏_输出为合法JSON() {
         var context = new Observation.Context();
         observations.output(context, Map.of("content", "a@example.com 13812345678 sk-test_secret123 pk-test_public123"));

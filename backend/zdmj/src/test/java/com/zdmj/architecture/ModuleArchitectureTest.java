@@ -19,6 +19,12 @@ import static com.tngtech.archunit.library.dependencies.SlicesRuleDefinition.sli
 class ModuleArchitectureTest {
 
     @ArchTest
+    static final ArchRule agent_orchestration_uses_public_contracts_and_local_tools = noClasses()
+            .that().haveFullyQualifiedName("com.zdmj.agentService.service.impl.AgentServiceImpl")
+            .should().dependOnClassesThat().resideInAnyPackage(
+                    "com.zdmj.modelService.service..", "com.zdmj.knowledgeService..", "com.zdmj.resumeService..");
+
+    @ArchTest
     static final ArchRule application_clock_has_no_static_state = noFields()
             .that().haveRawType(Clock.class).should().beStatic();
 

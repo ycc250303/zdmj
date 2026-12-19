@@ -4,13 +4,23 @@ import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
 
+import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.tool.ToolCallback;
 import reactor.core.publisher.Flux;
 
 /**
- * 按用户模型配置提供文本、结构化和流式调用，负责模型请求组织与结果转换。
+ * 按当前用户配置提供对话模型，并负责文本、结构化和流式调用的请求组织与结果转换。
  */
 public interface ModelGateway {
+
+    /**
+     * 获取本轮专用的对话模型，供 Agent 自行组织消息和工具调用。
+     *
+     * @param actor 当前操作者，配置仅从本人账户读取
+     * @return 使用当前用户配置、支持流式取消的模型
+     * @throws BusinessException 用户未登录或模型配置不可用
+     */
+    ChatModel getChatModel(CurrentActor actor);
 
     /**
      * 按用户配置完成一次文本生成。

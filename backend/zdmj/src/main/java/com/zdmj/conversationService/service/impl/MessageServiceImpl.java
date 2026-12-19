@@ -75,7 +75,7 @@ public class MessageServiceImpl implements MessageService {
      * 创建本轮会话回复，在完成、失败或取消后的结束保存完成时关闭观测。
      *
      * @param actor   已认证操作者
-     * @param request 会话编号和当前问题，当前问题仅由模型网关追加一次
+     * @param request 会话编号和当前问题，当前问题仅由 Agent 追加一次
      * @return 保持现有格式的 SSE 增量事件
      * @throws BusinessException 会话不存在、无权访问、模型配置不可用、正在生成或写入失败
      */
@@ -174,7 +174,12 @@ public class MessageServiceImpl implements MessageService {
         // 8.提交后解析检索范围，配置非法时仍能将助手回复标记为失败
         return Flux.defer(() -> agentService.streamAnswer(generation.getActor(), buildAgentRequest.get()))
                 .takeUntilOther(Mono.fromFuture(generation.getDeletion(), true))
-                .<String>handle((chunk, sink) -> {
+                .<String>handle((event, sink) -> {
+                    // 9.仅把回答正文写入已有的增量事件和助手消息
+                    String chunk = event.text();
+                    if (chunk == null) {
+                        return;
+                    }
                     synchronized (generation) {
                         if (!generation.isCancelled() && !generation.getDeletion().isDone() && !chunk.isEmpty()) {
                             generation.getFull().append(chunk);

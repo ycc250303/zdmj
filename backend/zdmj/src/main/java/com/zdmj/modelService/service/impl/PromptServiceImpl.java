@@ -19,7 +19,7 @@ import org.springframework.web.client.RestClient;
 import com.zdmj.modelService.api.ModelRequest;
 import com.zdmj.modelService.api.PromptName;
 import com.zdmj.modelService.dto.PromptTemplate;
-import com.zdmj.modelService.service.PromptService;
+import com.zdmj.modelService.api.PromptService;
 
 import tools.jackson.databind.JsonNode;
 
@@ -66,14 +66,14 @@ public class PromptServiceImpl implements PromptService {
     @Override
     public PromptTemplate render(ModelRequest request) {
         String name = request.prompt().name();
-        // 1.只缓存 production 标签的原始模板，成功加载后开始计时
-        PromptTemplate template = cache.compute(name, (key, cached) -> {
-            if (cached != null && clock.instant().isBefore(cached.getKey())) {
-                return cached;
-            }
-            PromptTemplate loaded = load(key);
-            return Map.entry(clock.instant().plus(TTL), loaded);
-        }).getValue();
+        PromptTemplate template = cached(name, "production");
+
+        // 1.旧对话传入检索正文时，模板必须包含资料占位符，避免丢失检索结果
+        if (PromptName.SYSTEM.key().equals(name)
+                && request.prompt().variables().get("context") instanceof String context && !context.isEmpty()) {
+            Assert.state(VARIABLE.matcher(template.system()).results().anyMatch(match -> "context".equals(match.group(1))),
+                    "统一对话模板缺少 context 变量");
+        }
 
         // 2.分别渲染角色消息，用户变量不会写回缓存
         return new PromptTemplate(name, template.version(), renderText(template.system(), request),
@@ -81,13 +81,39 @@ public class PromptServiceImpl implements PromptService {
     }
 
     /**
+     * 读取独立发布的 Agent 系统模板，无参数。
+     * @return 无需注入检索正文的系统提示词及实际版本
+     */
+    @Override
+    public PromptTemplate getAgentSystemPrompt() {
+        return cached(PromptName.SYSTEM.key(), "agent");
+    }
+
+    /**
+     * 按名称和发布标签隔离模板缓存，同一版本到期时合并并发加载。
+     * @param name 模板名称
+     * @param label Langfuse 发布标签
+     * @return 标签对应的原始模板
+     */
+    private PromptTemplate cached(String name, String label) {
+        return cache.compute(label + ":" + name, (key, cached) -> {
+            if (cached != null && clock.instant().isBefore(cached.getKey())) {
+                return cached;
+            }
+            PromptTemplate loaded = load(name, label);
+            return Map.entry(clock.instant().plus(TTL), loaded);
+        }).getValue();
+    }
+
+    /**
      * 校验线上版本。Chat 业务模板使用一条系统消息和一条用户消息。
      * @param name 模板名称，包含目录时作为单个路径参数编码
+     * @param label Langfuse 发布标签
      * @return 未填入业务数据的模板
      */
-    private PromptTemplate load(String name) {
+    private PromptTemplate load(String name, String label) {
         PromptName business = PromptName.fromKey(name);
-        JsonNode response = client.get().uri("/api/public/v2/prompts/{name}?label=production", name)
+        JsonNode response = client.get().uri("/api/public/v2/prompts/{name}?label={label}", name, label)
                 .retrieve().body(JsonNode.class);
         Assert.state(response != null && name.equals(response.path("name").asString())
                 && response.path("version").isIntegralNumber() && response.path("version").canConvertToInt()
@@ -98,8 +124,7 @@ public class PromptServiceImpl implements PromptService {
         if (business.isText()) {
             Assert.state("text".equals(response.path("type").asString()), "对话需要 Text 模板");
             system = content(prompt);
-            Assert.state(VARIABLE.matcher(system).results().anyMatch(match -> "context".equals(match.group(1))),
-                    "统一对话模板缺少 context 变量");
+            Assert.state(!"agent".equals(label) || !VARIABLE.matcher(system).find(), "Agent 系统提示词不能包含待填充变量");
         } else {
             Assert.state("chat".equals(response.path("type").asString()) && prompt.isArray() && prompt.size() == 2
                     && "system".equals(prompt.get(0).path("role").asString())

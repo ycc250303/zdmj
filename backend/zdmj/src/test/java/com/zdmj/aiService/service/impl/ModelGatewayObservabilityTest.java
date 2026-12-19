@@ -5,6 +5,12 @@ import com.openai.client.OpenAIClientAsync;
 import com.sun.net.httpserver.HttpServer;
 import com.zdmj.common.config.OpenAiClientResources;
 import com.zdmj.common.context.AiObservations;
+import com.zdmj.agentService.api.AgentRequest;
+import com.zdmj.agentService.service.impl.AgentServiceImpl;
+import com.zdmj.agentService.tools.ReadResumeTool;
+import com.zdmj.resumeService.service.ResumeService;
+import com.zdmj.resumeService.dto.ResumeContentResponse;
+import com.zdmj.resumeService.dto.ResumePersonalInfo;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.modelService.api.ModelRequest;
 import com.zdmj.modelService.api.PromptName;
@@ -12,7 +18,7 @@ import com.zdmj.modelService.api.PromptSpec;
 import com.zdmj.modelService.dto.PromptTemplate;
 import com.zdmj.modelService.dto.ResolvedModelConfig;
 import com.zdmj.modelService.enums.ModelCode;
-import com.zdmj.modelService.service.PromptService;
+import com.zdmj.modelService.api.PromptService;
 import com.zdmj.modelService.service.UserLlmConfigService;
 import com.zdmj.modelService.service.impl.ModelGatewayImpl;
 import com.zdmj.modelService.support.ModelClientFactory;
@@ -155,6 +161,52 @@ class ModelGatewayObservabilityTest {
                     assertThat(span.getTraceId()).isEqualTo(generation.getTraceId());
                     assertThat(attribute(span, "langfuse.observation.output")).contains("Java");
                 });
+    }
+
+    @Test
+    void Agent与工具模型观测共享父级并保留原生用量和提示词版本() {
+        var helper = new AiObservations(objectMapper, true, "test", 20000);
+        registry.observationConfig().observationPredicate(helper).observationFilter(helper);
+        var resumes = mock(ResumeService.class);
+        when(resumes.getMyResumeContent(actor)).thenReturn(new ResumeContentResponse(List.of(), List.of(),
+                List.of(), List.of(), List.of(), new ResumePersonalInfo("测试用户", "13812345678", "", "")));
+        PromptService prompts = input -> new PromptTemplate("system", 7, "读取简历后回答", null);
+        var service = new AgentServiceImpl(gateway(helper), prompts, List.of(new ReadResumeTool(resumes)), registry, helper);
+        var root = helper.create(registry, "answer-conversation", "chain", actor, "读取我的简历")
+                .highCardinalityKeyValue("langfuse.session.id", "conversation:42").start();
+        try {
+            assertThat(service.streamAnswer(actor, new AgentRequest(42L, "读取我的简历", List.of(), List.of(), false))
+                    .contextWrite(context -> context.put(ObservationThreadLocalAccessor.KEY, root))
+                    .collectList().block(Duration.ofSeconds(5)))
+                    .filteredOn(event -> event.text() != null).extracting(event -> event.text()).containsExactly(content);
+        } finally {
+            root.stop();
+        }
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertThat(exported).hasSize(5));
+        var agent = exported.stream().filter(span -> "agent".equals(attribute(span, "langfuse.observation.type")))
+                .findFirst().orElseThrow();
+        var turn = exported.stream().filter(span -> "answer-conversation".equals(span.getName()))
+                .findFirst().orElseThrow();
+        assertThat(agent.getParentSpanId()).isEqualTo(turn.getSpanId());
+        assertThat(generations()).hasSize(2).allSatisfy(span -> {
+            assertThat(span.getParentSpanId()).isEqualTo(agent.getSpanId());
+            assertThat(attribute(span, "langfuse.observation.prompt.name")).isEqualTo("system");
+            assertThat(attribute(span, "langfuse.observation.prompt.version")).isEqualTo("7");
+        });
+        assertThat(generations()).anySatisfy(span ->
+                assertThat(attribute(span, "gen_ai.usage.output_tokens")).isEqualTo("5"));
+        assertThat(exported).filteredOn(span -> "tool".equals(attribute(span, "langfuse.observation.type")))
+                .singleElement().satisfies(span -> {
+                    assertThat(span.getParentSpanId()).isEqualTo(agent.getSpanId());
+                    assertThat(attribute(span, "langfuse.observation.output")).contains("[手机号已隐藏]");
+                });
+        assertThat(exported).allSatisfy(span -> {
+            assertThat(span.getTraceId()).isEqualTo(turn.getTraceId());
+            assertThat(attribute(span, "langfuse.user.id")).isEqualTo(actor.userId().toString());
+            assertThat(attribute(span, "langfuse.session.id")).isEqualTo("conversation:42");
+            assertThat(span.getAttributes().toString()).doesNotContain("13812345678", "a@example.com");
+        });
+        assertThat(requests.get()).isEqualTo(2);
     }
 
     @Test
@@ -379,13 +431,13 @@ class ModelGatewayObservabilityTest {
         // 1.带工具的请求首次返回工具调用，后续返回普通文本
         if (modelBody.has("tools") && requests.get() == 1) {
             return """
-                    data: {"id":"test","object":"chat.completion.chunk","created":1,"model":"test-model","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call-1","type":"function","function":{"name":"lookup","arguments":"{}"}}]}}]}
+                    data: {"id":"test","object":"chat.completion.chunk","created":1,"model":"test-model","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call-1","type":"function","function":{"name":"%s","arguments":"{}"}}]}}]}
 
                     data: {"id":"test","object":"chat.completion.chunk","created":1,"model":"test-model","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
 
                     data: [DONE]
 
-                    """;
+                    """.formatted(modelBody.at("/tools/0/function/name").asString());
         }
         return "data: " + objectMapper.writeValueAsString(Map.of(
                 "id", "test", "object", "chat.completion.chunk", "created", 1, "model", "test-model",

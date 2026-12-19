@@ -7,7 +7,11 @@ import ch.qos.logback.core.read.ListAppender;
 
 import tools.jackson.databind.ObjectMapper;
 import com.zdmj.agentService.api.AgentRequest;
-import com.zdmj.agentService.service.impl.AgentServiceImpl;
+import com.zdmj.agentService.tools.SearchKnowledgeTool;
+import com.zdmj.agentService.tools.AgentToolInterceptor;
+import com.alibaba.cloud.ai.graph.agent.interceptor.ToolCallRequest;
+import com.alibaba.cloud.ai.graph.agent.interceptor.ToolCallResponse;
+import org.springframework.ai.chat.model.ToolContext;
 import com.zdmj.knowledgeService.service.EmbeddingService;
 import com.zdmj.modelService.api.ModelGateway;
 import com.zdmj.modelService.api.ModelHistoryMessage;
@@ -44,7 +48,8 @@ import org.mockito.Mockito;
 import ch.qos.logback.classic.Logger;
 import static org.slf4j.Logger.ROOT_LOGGER_NAME;
 import org.slf4j.LoggerFactory;
-import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -117,7 +122,7 @@ class KnowledgeRagServiceImplTest {
     }
 
     @Test
-    void streamAnswer_cancelDuringRetrieval_shouldNotStartAnswer() throws Exception {
+    void 取消检索工具时中断向量化并结束观测() throws Exception {
         List<Observation.Context> stopped = recordObservations(aiObservations);
         ragConfig.getRewrite().setEnabled(false);
         var started = new CountDownLatch(1);
@@ -137,15 +142,26 @@ class KnowledgeRagServiceImplTest {
         });
         var service = new KnowledgeRagServiceImpl(embeddingService, ragConfig,
                 knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway, observationRegistry, aiObservations);
-        var subscription = new AgentServiceImpl(service, modelGateway, List.of()).streamAnswer(actor, agentRequest(1L, "问题"))
+        var request = agentRequest(1L, "问题");
+        var round = new AgentToolInterceptor(actor, request, List.of(new SearchKnowledgeTool(service)),
+                record -> { }, observationRegistry, null);
+        var callback = round.callbacks().getFirst();
+        var call = new ToolCallRequest("search_knowledge", "{\"query\":\"问题\"}", "id", Map.of());
+        var subscription = Mono.fromCallable(() -> round.interceptToolCall(call, input ->
+                ToolCallResponse.success(input.getToolCallId(), input.getToolName(),
+                        callback.call(input.getArguments(), new ToolContext(Map.of("actor", actor, "request", request))))))
+                .subscribeOn(Schedulers.boundedElastic())
                 .subscribe(ignored -> { }, ignored -> { });
         try {
             assertTrue(started.await(5, TimeUnit.SECONDS));
             subscription.dispose();
             assertTrue(interrupted.await(5, TimeUnit.SECONDS));
             org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> {
-                assertThat(stopped).hasSize(1);
-                assertEquals("retrieve-knowledge", stopped.getFirst().getName());
+                assertThat(stopped).extracting(Observation.Context::getName)
+                        .containsExactlyInAnyOrder("retrieve-knowledge", "spring.ai.tool");
+                var tool = stopped.stream().filter(context -> "spring.ai.tool".equals(context.getName()))
+                        .findFirst().orElseThrow();
+                assertEquals("CANCELLED", tool.getHighCardinalityKeyValue("langfuse.observation.metadata.status").getValue());
             });
             verify(modelGateway, never()).stream(any(), any(), any(ToolCallback[].class));
             Mockito.verifyNoInteractions(knowledgeVectorMapper);
@@ -210,7 +226,7 @@ class KnowledgeRagServiceImplTest {
 
     @Test
     @SuppressWarnings("null")
-    void 查询改写用于检索且Agent使用原问题和检索正文生成回答() {
+    void 普通检索保留查询改写并返回命中正文() {
         actor = new CurrentActor(403L);
         ragConfig.getRewrite().setEnabled(true);
         when(modelGateway.generate(same(actor), eq(new ModelRequest("raw question", PromptSpec.of("knowledgebase-query-rewrite")))))
@@ -223,18 +239,9 @@ class KnowledgeRagServiceImplTest {
 
         when(knowledgeVectorMapper.searchBySimilarity(eq(403L), eq(KnowledgeScopeEnum.USER.getCode()), eq("[0.3,0.4]"), anyInt()))
                 .thenReturn(List.of(hit));
-        AgentRequest request = agentRequest(15L, "raw question");
-        ModelRequest answer = new ModelRequest(request.message(),
-                PromptSpec.of("system", Map.of("context", "命中内容")), request.history());
-        when(modelGateway.stream(same(actor), eq(answer))).thenReturn(Flux.just("rewritten-rag-answer"));
-
         var knowledge = new KnowledgeRagServiceImpl(embeddingService, ragConfig,
                 knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway, observationRegistry, aiObservations);
-        var agent = new AgentServiceImpl(knowledge, modelGateway, List.of());
-        List<String> chunks = agent.streamAnswer(actor, request).collectList().block(Duration.ofSeconds(5));
-
-        assertEquals(List.of("rewritten-rag-answer"), chunks);
-        verify(modelGateway).stream(same(actor), eq(answer));
+        assertEquals("命中内容", knowledge.retrieveContext(actor, 15L, "raw question", null, false));
         verify(embeddingService).embed(eq(List.of("raw question", "rewritten question")));
         verify(knowledgeVectorMapper).searchBySimilarity(eq(403L), eq(KnowledgeScopeEnum.USER.getCode()), eq("[0.3,0.4]"), anyInt());
         verify(knowledgeVectorMapper).searchBySimilarity(eq(403L), eq(KnowledgeScopeEnum.USER.getCode()), eq("[0.6,0.7]"), anyInt());
@@ -680,7 +687,7 @@ class KnowledgeRagServiceImplTest {
     }
 
     @Test
-    void 流式问答经过检索观测且回答在检索结束后启动() {
+    void Agent直接检索保留观测且不调用模型改写() {
         List<Observation.Context> stopped = recordObservations(aiObservations);
         ragConfig.getRewrite().setEnabled(false);
         when(embeddingService.embed(any())).thenAnswer(invocation -> {
@@ -688,17 +695,12 @@ class KnowledgeRagServiceImplTest {
             return List.of(new float[] {0.1f});
         });
         when(knowledgeVectorMapper.searchBySimilarity(any(), any(), any(), anyInt())).thenReturn(List.of());
-        when(modelGateway.stream(any(), any())).thenAnswer(invocation -> {
-            assertThat(observationRegistry.getCurrentObservation()).isNull();
-            assertEquals(1, stopped.size());
-            return Flux.just("回复");
-        });
         var service = new KnowledgeRagServiceImpl(embeddingService, ragConfig,
                 knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway, observationRegistry, aiObservations);
-
-        assertEquals(List.of("回复"), new AgentServiceImpl(service, modelGateway, List.of())
-                .streamAnswer(actor, agentRequest(12L, "问题"))
-                .collectList().block(Duration.ofSeconds(5)));
+        ragConfig.getRewrite().setEnabled(true);
+        assertEquals("", service.retrieveAgentContext(actor, 12L, "问题", null, false));
+        Mockito.verifyNoInteractions(modelGateway);
+        assertThat(stopped).hasSize(1);
         assertEquals("retrieve-knowledge", stopped.getFirst().getName());
         assertThat(stopped.getFirst().getHighCardinalityKeyValue("langfuse.observation.input")).isNull();
         assertThat(stopped.getFirst().getHighCardinalityKeyValue("langfuse.observation.output")).isNull();

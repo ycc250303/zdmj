@@ -34,14 +34,14 @@ import org.springframework.util.Assert;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * 筛选核心 AI 业务、模型及工具观测，并映射输入输出和公共关联属性。
- * 内容默认关闭；开启后执行基础脱敏和长度限制，不采集客户端配置及认证信息。
+ * 保留 Spring AI 原生模型与工具观测，补充业务关联、提示词版本及 Langfuse 内容映射。
+ * 模型参数和用量由 Spring AI 提供；正文默认关闭，开启后统一脱敏和截断。
  */
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE)
 public final class AiObservations implements ObservationFilter, ObservationPredicate, ObservationHandler<Context> {
 
-    /** 工具及后续模型调用共享的本轮生成观测键，仅在服务端传递。 */
+    /** 旧模型网关工具循环共享的本轮生成观测键，仅在服务端传递。 */
     public static final String TOOL_PARENT = "zdmj.tool.parent";
 
     private static final String PROMPT_NAME = "langfuse.observation.prompt.name";
@@ -148,6 +148,14 @@ public final class AiObservations implements ObservationFilter, ObservationPredi
     }
 
     /**
+     * 判断是否允许采集正文，流式调用方据此决定是否累计观测输出，无参数。
+     * @return 开启受控正文采集时返回真
+     */
+    public boolean isCaptureContentEnabled() {
+        return captureContent;
+    }
+
+    /**
      * 按内容采集配置记录业务输入。
      *
      * @param context 当前观测上下文
@@ -176,10 +184,21 @@ public final class AiObservations implements ObservationFilter, ObservationPredi
      */
     @Override
     public boolean test(String name, Context context) {
-        return context instanceof ChatModelObservationContext
-                || context instanceof EmbeddingModelObservationContext
-                || context instanceof ToolCallingObservationContext
-                || (name != null && BUSINESS_OPERATIONS.contains(name));
+        return nativeType(context) != null || (name != null && BUSINESS_OPERATIONS.contains(name));
+    }
+
+    /**
+     * 将 Spring AI 观测类型映射为 Langfuse 类型，业务观测使用创建时指定的类型。
+     * @param context 当前观测上下文
+     * @return 框架观测的类型，业务或其他观测返回空值
+     */
+    private String nativeType(Context context) {
+        return switch (context) {
+            case ChatModelObservationContext ignored -> "generation";
+            case EmbeddingModelObservationContext ignored -> "embedding";
+            case ToolCallingObservationContext ignored -> "tool";
+            default -> null;
+        };
     }
 
     /**
@@ -268,33 +287,32 @@ public final class AiObservations implements ObservationFilter, ObservationPredi
         context.addHighCardinalityKeyValue(
                 KeyValue.of("langfuse.environment", environment));
 
-        // 3.保留 Spring AI 原生模型、参数及用量，补充类型和消息正文。
+        // 3.业务观测保持创建时的类型和正文，框架观测只补充 Langfuse 映射。
+        String type = nativeType(context);
+        if (type == null) {
+            return context;
+        }
+        context.addHighCardinalityKeyValue(KeyValue.of("langfuse.observation.type", type));
+        if (!captureContent) {
+            return context;
+        }
+        // 4.仅映射框架已产生的输入输出，模型参数和用量保留原生属性。
         if (context instanceof ChatModelObservationContext model) {
-            context.addHighCardinalityKeyValue(
-                    KeyValue.of("langfuse.observation.type", "generation"));
-            if (captureContent) {
-                input(context, messages(model.getRequest().getInstructions()));
-                // 失败或取消时，框架允许没有最终响应。
-                if (model.getResponse() != null) {
-                    output(context, messages(model.getResponse().getResults()
-                            .stream()
-                            .map(result -> result.getOutput())
-                            .toList()));
-                }
+            input(context, messages(model.getRequest().getInstructions()));
+            // 失败或取消时，框架允许没有最终响应。
+            if (model.getResponse() != null) {
+                output(context, messages(model.getResponse().getResults()
+                        .stream().map(result -> result.getOutput()).toList()));
             }
         } else if (context instanceof EmbeddingModelObservationContext embedding) {
-            context.addHighCardinalityKeyValue(
-                    KeyValue.of("langfuse.observation.type", "embedding"));
             input(context, embedding.getRequest().getInstructions());
-            if (captureContent && embedding.getResponse() != null) {
+            if (embedding.getResponse() != null) {
                 output(context, Map.of(
                         "count", embedding.getResponse().getResults().size(),
                         "dimensions", embedding.getResponse().getResults().stream()
                                 .map(result -> result.getOutput().length).toList()));
             }
         } else if (context instanceof ToolCallingObservationContext tool) {
-            context.addHighCardinalityKeyValue(
-                    KeyValue.of("langfuse.observation.type", "tool"));
             input(context, tool.getToolCallArguments());
             if (tool.getToolCallResult() != null) {
                 output(context, tool.getToolCallResult());

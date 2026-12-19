@@ -62,6 +62,22 @@ class PromptServiceImplTest {
     }
 
     @Test
+    void 新旧系统模板按标签独立加载和缓存() {
+        response = text(4, "资料 {{context}}");
+        var request = new ModelRequest("问", PromptSpec.of("system", Map.of("context", "资料正文")));
+        assertThat(service.render(request).system()).isEqualTo("资料 资料正文");
+        response = text(5, "按需调用工具");
+        assertThat(service.getAgentSystemPrompt().system()).isEqualTo("按需调用工具");
+        assertThat(path).isEqualTo("/api/public/v2/prompts/system?label=agent");
+        assertThat(service.render(request).version()).isEqualTo(4);
+        assertThat(service.getAgentSystemPrompt().version()).isEqualTo(5);
+        assertThat(reads.get()).isEqualTo(2);
+        clock.setInstant(Instant.EPOCH.plusSeconds(60));
+        response = text(6, "{{context}}");
+        assertThatThrownBy(service::getAgentSystemPrompt).hasMessageContaining("待填充变量");
+    }
+
+    @Test
     void 无配置的模板支持更新和回滚且不缓存渲染后的数据() throws Exception {
         String name = "system";
         response = text(1, "资料 {{context}}");

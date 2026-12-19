@@ -49,4 +49,17 @@ public interface KnowledgeRagService {
      */
     String retrieveContext(CurrentActor actor, Long conversationId, String userMessage,
             List<Long> ragDocumentIds, boolean useSystemKnowledge);
+
+    /**
+     * 直接用 Agent 给出的检索词查询授权资料，跳过模型改写，沿用对话正文长度限制。
+     *
+     * @param actor 已认证操作者
+     * @param conversationId 用于关联检索日志的会话编号
+     * @param query Agent 生成的非空白检索词，最多 4000 个 UTF-16 代码单元
+     * @param ragDocumentIds 会话授权的个人文档范围，null 表示本人全部文档，空列表表示关闭
+     * @param useSystemKnowledge 会话是否允许检索系统知识库
+     * @return 按原文顺序整理的资料正文，无可用正文时返回空字符串
+     */
+    String retrieveAgentContext(CurrentActor actor, Long conversationId, String query,
+            List<Long> ragDocumentIds, boolean useSystemKnowledge);
 }

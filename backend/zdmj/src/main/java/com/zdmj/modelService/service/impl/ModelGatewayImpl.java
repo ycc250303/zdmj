@@ -10,6 +10,7 @@ import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.client.advisor.ToolCallingAdvisor;
 import org.springframework.ai.chat.client.ChatClient.ChatClientRequestSpec;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.model.tool.DefaultToolCallingManager;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.openai.OpenAiChatModel.ResponseFormat;
@@ -31,7 +32,7 @@ import com.zdmj.modelService.api.ModelRequest;
 import com.zdmj.modelService.api.PromptName;
 import com.zdmj.modelService.dto.PromptTemplate;
 import com.zdmj.modelService.dto.ResolvedModelConfig;
-import com.zdmj.modelService.service.PromptService;
+import com.zdmj.modelService.api.PromptService;
 import com.zdmj.modelService.service.UserLlmConfigService;
 import com.zdmj.modelService.support.ModelClientFactory;
 import com.zdmj.common.context.AiObservations;
@@ -170,7 +171,7 @@ public class ModelGatewayImpl implements ModelGateway {
                     .parentObservation(parent);
             observation.start();
 
-            StringBuilder output = new StringBuilder();
+            StringBuilder output = aiObservations.isCaptureContentEnabled() ? new StringBuilder() : null;
 
             return Flux.defer(() -> {
                         if (tools.length == 0) {
@@ -181,7 +182,11 @@ public class ModelGatewayImpl implements ModelGateway {
                                 .defaultToolContext(Map.of(AiObservations.TOOL_PARENT, observation))
                                 .build().prompt().stream().content();
                     })
-                    .doOnNext(output::append)
+                    .doOnNext(chunk -> {
+                        if (output != null) {
+                            output.append(chunk);
+                        }
+                    })
                     .doOnError(observation::error)
                     .doFinally(signal -> {
                         try {
@@ -191,7 +196,7 @@ public class ModelGatewayImpl implements ModelGateway {
                                     signal.name());
 
                             // 4.记录输出结果
-                            if (signal == SignalType.ON_COMPLETE || !output.isEmpty()) {
+                            if (output != null && (signal == SignalType.ON_COMPLETE || !output.isEmpty())) {
                                 aiObservations.output(observation.getContext(), output.toString());
                             }
                         } finally {
@@ -204,6 +209,21 @@ public class ModelGatewayImpl implements ModelGateway {
     }
 
     /**
+     * 根据当前用户的最新配置创建本轮对话模型，复用工厂管理的网络资源。
+     *
+     * @param actor 当前操作者，配置读取范围由其用户编号限定
+     * @return 本轮独立使用的对话模型
+     * @throws BusinessException 用户未登录或模型配置不可用
+     */
+    @Override
+    public ChatModel getChatModel(CurrentActor actor) {
+        requireActor(actor);
+        ResolvedModelConfig resolved = userLlmConfigService.findConfig(actor)
+                .orElseThrow(() -> new BusinessException(ErrorCode.USER_LLM_NOT_CONFIGURED));
+        return clients.buildUserModel(resolved.model(), resolved.apiKey());
+    }
+
+    /**
      * 为当前用户本次调用创建模型客户端。
      *
      * @param actor 当前操作者，配置读取范围由其用户编号限定
@@ -211,16 +231,7 @@ public class ModelGatewayImpl implements ModelGateway {
      * @throws BusinessException 尚未配置模型或已有配置不可用时抛出
      */
     protected ChatClient userChatClient(CurrentActor actor) {
-        // 1.每次调用读取并解密用户配置，保证后续独立调用能够读取已提交的新配置。
-        ResolvedModelConfig resolved = userLlmConfigService.findConfig(actor)
-                .orElseThrow(() -> new BusinessException(ErrorCode.USER_LLM_NOT_CONFIGURED));
-        // 2.本次客户端固定使用已解析的模型与密钥，网络资源由工厂共享管理。
-        return ChatClient.builder(
-                clients.buildUserModel(resolved.model(), resolved.apiKey()),
-                observationRegistry,
-                null,
-                null)
-                .build();
+        return ChatClient.builder(getChatModel(actor), observationRegistry, null, null).build();
     }
 
     /**
@@ -249,7 +260,6 @@ public class ModelGatewayImpl implements ModelGateway {
     private <T> T prepare(CurrentActor actor, ModelRequest request, boolean structured,
             BiFunction<ChatClientRequestSpec, PromptTemplate, T> action) {
         // 1.身份和模型配置校验通过后再读取提示词
-        requireActor(actor);
         Objects.requireNonNull(request, "模型输入不能为空");
         ChatClient client = userChatClient(actor);
         PromptTemplate template = promptService.render(request);

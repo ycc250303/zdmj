@@ -36,7 +36,7 @@ import com.zdmj.modelService.api.ModelGateway;
 import com.zdmj.modelService.api.PromptName;
 import com.zdmj.modelService.api.UserLlmConfigChecker;
 import com.zdmj.modelService.dto.PromptTemplate;
-import com.zdmj.modelService.service.PromptService;
+import com.zdmj.modelService.api.PromptService;
 import com.zdmj.modelService.service.UserLlmConfigService;
 import com.zdmj.modelService.service.impl.ModelGatewayImpl;
 import com.zdmj.modelService.support.ModelClientFactory;
@@ -311,11 +311,18 @@ public class ExternalAiStubConfig {
     static final class StubModelGateway extends ModelGatewayImpl {
 
         private final ChatClient plain;
+        private final ChatModel model;
 
         StubModelGateway(PromptService promptService, UserLlmConfigService configurationReader,
                 ModelClientFactory clients, ChatModel chatModel, ObservationRegistry registry, AiObservations observations) {
             super(promptService, configurationReader, clients, registry, observations);
+            this.model = chatModel;
             this.plain = ChatClient.builder(chatModel, registry, null, null).build();
+        }
+
+        @Override
+        public ChatModel getChatModel(CurrentActor actor) {
+            return model;
         }
 
         @Override

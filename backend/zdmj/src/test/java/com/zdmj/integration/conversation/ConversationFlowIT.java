@@ -185,7 +185,7 @@ class ConversationFlowIT extends IntegrationTestBase {
                 .when(model).stream(ArgumentMatchers.any(Prompt.class));
         var flow = messageService.createStream(new CurrentActor(user.getId()), chatRequest(id, "我的简历"));
         Assertions.assertThatThrownBy(() -> flow.blockLast(Duration.ofSeconds(5)))
-                .hasRootCauseMessage("工具本轮调用次数已达上限：read_resume");
+                .hasMessage("工具本轮调用次数已达上限：read_resume");
         Mockito.verify(model, Mockito.times(2)).stream(ArgumentMatchers.any(Prompt.class));
         assertThat(jdbc.queryForObject("SELECT generation_status FROM messages WHERE conversation_id=? AND role=2",
                 Integer.class, id)).isEqualTo(3);
@@ -246,12 +246,12 @@ class ConversationFlowIT extends IntegrationTestBase {
                     .isEqualTo("COMPLETED");
             assertThat(turn.getHighCardinalityKeyValue("langfuse.observation.input")).isNull();
             assertThat(turn.getHighCardinalityKeyValue("langfuse.observation.output")).isNull();
-            assertThat(stopped).anyMatch(context -> "retrieve-knowledge".equals(context.getName())
-                    && context.getParentObservation() != null
-                    && context.getParentObservation().getContextView() == turn);
+            assertThat(stopped).noneMatch(context -> "retrieve-knowledge".equals(context.getName()));
             var generation = stopped.stream().filter(context -> "generate-stream".equals(context.getName()))
                     .findFirst().orElseThrow();
             assertThat(generation.getParentObservation().getContextView()).isSameAs(turn);
+            assertThat(generation.getHighCardinalityKeyValue("langfuse.observation.type").getValue())
+                    .isEqualTo("agent");
             assertThat(generation.getHighCardinalityKeyValue("langfuse.session.id").getValue())
                     .isEqualTo("conversation:" + id);
             assertThat(generation.getHighCardinalityKeyValue("langfuse.user.id").getValue())

@@ -73,8 +73,40 @@ public class KnowledgeRagServiceImpl implements KnowledgeRagService {
     @Override
     public String retrieveContext(CurrentActor actor, Long conversationId, String userMessage,
             List<Long> ragDocumentIds, boolean useSystemKnowledge) {
-        KnowledgeRetrievalResponse ranked = retrieveRanked(actor, userMessage, ragDocumentIds,
-                useSystemKnowledge, conversationId);
+        var ranked = retrieveRanked(actor, userMessage, ragDocumentIds, useSystemKnowledge,
+                conversationId, ragConfig.getRewrite().isEnabled());
+        return formatContext(actor, conversationId, ranked);
+    }
+
+    /**
+     * 在会话授权范围内直接检索 Agent 提供的查询词，省去独立的模型改写。
+     *
+     * @param actor 已认证操作者
+     * @param conversationId 用于关联检索日志的会话编号
+     * @param query Agent 生成的非空白检索词
+     * @param ragDocumentIds 个人文档范围，null 表示全部，空列表表示关闭
+     * @param useSystemKnowledge 是否允许检索系统知识库
+     * @return 预算内的资料正文，无可用正文时返回空字符串
+     */
+    @Override
+    public String retrieveAgentContext(CurrentActor actor, Long conversationId, String query,
+            List<Long> ragDocumentIds, boolean useSystemKnowledge) {
+        if (!StringUtils.hasText(query) || query.length() > 4000) {
+            throw new IllegalArgumentException("检索词不能为空且长度不能超过4000个字符");
+        }
+        var ranked = retrieveRanked(actor, query, ragDocumentIds, useSystemKnowledge, conversationId, false);
+        return formatContext(actor, conversationId, ranked);
+    }
+
+    /**
+     * 按统一预算整理本轮检索正文并记录实际长度。
+     *
+     * @param actor 已认证操作者
+     * @param conversationId 本轮会话编号
+     * @param ranked 授权范围内排序后的检索结果
+     * @return 按原文顺序拼接并裁剪的资料正文
+     */
+    private String formatContext(CurrentActor actor, Long conversationId, KnowledgeRetrievalResponse ranked) {
         int budget = ragConfig.getSearch().getContextBudget();
         String context = buildContext(ranked.hits(), budget);
         log.info("RAG 上下文完成 conversationId={} userId={} contextChars={} contextBudget={}",
@@ -86,10 +118,11 @@ public class KnowledgeRagServiceImpl implements KnowledgeRagService {
      * 追踪知识检索全过程，并记录实际返回给生成流程的命中结果。
      *
      * @param actor              已认证操作者
-     * @param userMessage        用户问题
+     * @param userMessage        用户问题或 Agent 检索词
      * @param ragDocumentIds     私有文档范围，空列表关闭私有检索，null 表示全部
      * @param useSystemKnowledge 是否检索系统知识库
      * @param conversationId     会话编号，独立检索时允许为空
+     * @param rewriteEnabled     本次检索是否启用模型改写
      * @return 经过排序和数量限制的检索结果
      */
     private KnowledgeRetrievalResponse retrieveRanked(
@@ -97,7 +130,8 @@ public class KnowledgeRagServiceImpl implements KnowledgeRagService {
             String userMessage,
             List<Long> ragDocumentIds,
             boolean useSystemKnowledge,
-            Long conversationId) {
+            Long conversationId,
+            boolean rewriteEnabled) {
         Observation observation = aiObservations.create(
                 observationRegistry,
                 "retrieve-knowledge",
@@ -108,7 +142,8 @@ public class KnowledgeRagServiceImpl implements KnowledgeRagService {
         return observation.observe(() -> {
             long started = System.nanoTime();
             try {
-                KnowledgeRetrievalResponse result = search(actor, userMessage, ragDocumentIds, useSystemKnowledge);
+                KnowledgeRetrievalResponse result = search(actor, userMessage, ragDocumentIds,
+                        useSystemKnowledge, rewriteEnabled);
                 log.info(
                         "RAG 检索完成 userId={} conversationId={} userKnowledge={} systemKnowledge={} rewriteUsed={} topK={} hitCount={} elapsedMs={}",
                         actor.userId(), conversationId, ragDocumentIds == null || !ragDocumentIds.isEmpty(),
@@ -141,19 +176,21 @@ public class KnowledgeRagServiceImpl implements KnowledgeRagService {
     public KnowledgeRetrievalResponse retrieveRanked(CurrentActor actor, String userMessage,
             List<Long> ragDocumentIds,
             boolean useSystemKnowledge) {
-        return retrieveRanked(actor, userMessage, ragDocumentIds, useSystemKnowledge, null);
+        return retrieveRanked(actor, userMessage, ragDocumentIds, useSystemKnowledge,
+                null, ragConfig.getRewrite().isEnabled());
     }
 
     /**
      * 根据可用资料范围生成查询向量，合并原问题和改写问题的命中。
      * @param actor 已认证操作者
-     * @param userMessage 用户问题
+     * @param userMessage 用户问题或 Agent 检索词
      * @param ragDocumentIds 个人文档编号，空列表关闭个人检索，null 表示全部
      * @param useSystemKnowledge 是否包含系统通用资料
+     * @param rewriteEnabled 是否在有可用资料时调用模型改写查询
      * @return 经过授权范围过滤和排序的检索结果
      */
     private KnowledgeRetrievalResponse search(CurrentActor actor, String userMessage, List<Long> ragDocumentIds,
-            boolean useSystemKnowledge) {
+            boolean useSystemKnowledge, boolean rewriteEnabled) {
         Long userId = actor.userId();
 
         // 1.按问题长度选择候选数量和最低分数
@@ -174,10 +211,7 @@ public class KnowledgeRagServiceImpl implements KnowledgeRagService {
         }
 
         // 3.原问题和改写问题相同时只提交一次
-        String rewritten = query;
-        if (ragConfig.getRewrite().isEnabled() && StringUtils.hasText(query)) {
-            rewritten = rewriteQuery(actor, query);
-        }
+        String rewritten = rewriteEnabled && StringUtils.hasText(query) ? rewriteQuery(actor, query) : query;
         boolean dualPath = !query.equals(rewritten);
 
         List<String> queries = dualPath ? List.of(query, rewritten) : List.of(query);

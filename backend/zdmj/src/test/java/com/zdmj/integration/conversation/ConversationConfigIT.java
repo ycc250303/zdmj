@@ -33,6 +33,13 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.prompt.Prompt;
+import reactor.core.publisher.Flux;
+import static org.mockito.Mockito.doReturn;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -70,6 +77,8 @@ class ConversationConfigIT extends IntegrationTestBase {
     private MessageMapper messages;
     @MockitoSpyBean
     private KnowledgeRagService retrieval;
+    @MockitoSpyBean
+    private ChatModel model;
 
     @Autowired
     ConversationConfigIT(DatabaseCleaner cleaner) {
@@ -176,6 +185,12 @@ class ConversationConfigIT extends IntegrationTestBase {
         var holder = new AtomicInteger();
         holdNextLock(acquired, release, holder);
         var patch = Map.<String, Object>of("ragDocumentIds", List.of(2L, 2L));
+        if (configFirst) {
+            var call = new AssistantMessage.ToolCall("search", "function", "search_knowledge", "{\"query\":\"测试问题\"}");
+            doReturn(Flux.just(new ChatResponse(List.of(new Generation(
+                    AssistantMessage.builder().content("").toolCalls(List.of(call)).build())))))
+                    .doCallRealMethod().when(model).stream(any(Prompt.class));
+        }
 
         try (var executor = Executors.newFixedThreadPool(2)) {
             try {
@@ -201,7 +216,7 @@ class ConversationConfigIT extends IntegrationTestBase {
         }
 
         if (configFirst) {
-            verify(retrieval).retrieveContext(actor, id, "测试问题", List.of(2L, 2L), false);
+            verify(retrieval).retrieveAgentContext(actor, id, "测试问题", List.of(2L, 2L), false);
         } else {
             verifyNoInteractions(retrieval);
         }
