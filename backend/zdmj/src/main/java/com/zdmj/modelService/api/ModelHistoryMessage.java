@@ -1,6 +1,9 @@
 package com.zdmj.modelService.api;
 
 import java.util.Objects;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.UserMessage;
 
 /**
  * 模型历史消息，只表达角色和原文，不携带持久化类型。
@@ -24,5 +27,16 @@ public record ModelHistoryMessage(ModelMessageRole role, String content) {
         if (content == null || content.isBlank()) {
             throw new IllegalArgumentException("历史消息内容不能为空白");
         }
+    }
+
+    /**
+     * 按历史角色生成 Spring AI 消息，无参数。
+     * @return 保留历史原文的用户或助手消息
+     */
+    public Message toMessage() {
+        return switch (role) {
+            case USER -> new UserMessage(content);
+            case ASSISTANT -> new AssistantMessage(content);
+        };
     }
 }

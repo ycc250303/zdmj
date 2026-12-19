@@ -55,9 +55,8 @@ public class AgentServiceImpl implements AgentService {
             long deadline = System.nanoTime() + ROUND_TIMEOUT.toNanos();
             var parent = context.<Observation>getOrDefault(
                     ObservationThreadLocalAccessor.KEY, registry.getCurrentObservation());
-            return Mono.fromCallable(() -> startRound(actor, request, parent))
+            return Flux.defer(() -> startRound(actor, request, parent))
                     .subscribeOn(Schedulers.boundedElastic())
-                    .flatMapMany(events -> events)
                     // 1.所有事件共用同一截止时间，超时后取消模型订阅
                     .timeout(Mono.delay(ROUND_TIMEOUT),
                             event -> Mono.delay(Duration.ofNanos(deadline - System.nanoTime())));
@@ -83,13 +82,9 @@ public class AgentServiceImpl implements AgentService {
         var available = tools.stream().filter(tool -> tool.isAvailable(request)).toList();
         var progress = Sinks.many().unicast().<AgentEvent>onBackpressureBuffer();
         // 3.创建本轮工具执行控制与状态事件
-        var round = new AgentToolInterceptor(
-                actor,
-                request,
-                available,
+        var round = new AgentToolInterceptor(actor, request, available,
                 record -> progress.emitNext(new AgentEvent(null, record), Sinks.EmitFailureHandler.FAIL_FAST),
-                registry,
-                generation);
+                registry, generation);
 
         // 4.配置由 ReactAgent 驱动的模型与工具循环
         var agent = ReactAgent.builder().name("career_agent").model(model)
@@ -105,45 +100,31 @@ public class AgentServiceImpl implements AgentService {
                 .toolExecutionExceptionProcessor(new DefaultToolExecutionExceptionProcessor(true))
                 .build();
 
-        // 5.添加消息到会话历史列表
+        // 5.按原顺序加载历史，再追加一次当前问题
         List<Message> messages = new ArrayList<>();
-        for (var item : request.history()) {
-            messages.add(switch (item.role()) {
-                case USER -> new UserMessage(item.content());
-                case ASSISTANT -> new AssistantMessage(item.content());
-            });
-        }
+        request.history().forEach(item -> messages.add(item.toMessage()));
         messages.add(new UserMessage(request.message()));
         // 6.延迟启动框架流，只累计回答正文
         var answer = observations.isCaptureContentEnabled() ? new StringBuilder() : null;
         var replies = Mono.fromCallable(() -> agent.streamMessages(messages)).flatMapMany(events -> events)
                 .ofType(AssistantMessage.class)
-                .filter(message -> !message.hasToolCalls() && message.getText() != null && !message.getText().isEmpty())
-                .map(message -> AgentEvent.delta(message.getText()))
-                .doOnNext(event -> {
+                .filter(message -> !message.hasToolCalls())
+                .mapNotNull(AssistantMessage::getText)
+                .filter(text -> !text.isEmpty())
+                .doOnNext(text -> {
                     if (answer != null) {
-                        answer.append(event.text());
+                        answer.append(text);
                     }
                 })
+                .map(AgentEvent::delta)
                 .doOnComplete(() -> progress.emitComplete(Sinks.EmitFailureHandler.FAIL_FAST));
 
         // 7.在注入本轮观测上下文前启动观测，合并工具状态与回答并统一结束清理
-        return Flux.defer(() -> {
-            generation.start();
-            return Flux.merge(progress.asFlux(), replies)
-                    .doOnCancel(round::cancel)
-                    .doOnError(generation::error)
-                    .doFinally(signal -> {
-                        try {
-                            generation.highCardinalityKeyValue("langfuse.observation.metadata.status", signal.name());
-                            if (answer != null) {
-                                observations.output(generation.getContext(), answer.toString());
-                            }
-                        } finally {
-                            generation.stop();
-                        }
-                    })
-                    .contextWrite(context -> context.put(ObservationThreadLocalAccessor.KEY, generation));
-        });
+        generation.start();
+        return Flux.merge(progress.asFlux(), replies)
+                .doOnCancel(round::cancel)
+                .doOnError(generation::error)
+                .doFinally(signal -> observations.stopStream(generation, signal, answer))
+                .contextWrite(context -> context.put(ObservationThreadLocalAccessor.KEY, generation));
     }
 }

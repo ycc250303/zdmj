@@ -26,8 +26,6 @@ import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.observation.DefaultToolCallingObservationConvention;
 import org.springframework.ai.tool.observation.ToolCallingObservationContext;
 import org.springframework.ai.tool.observation.ToolCallingObservationDocumentation;
-import org.springframework.ai.util.JsonHelper;
-import tools.jackson.databind.JsonNode;
 
 /** 每轮独立绑定工具和操作者，串行调度调用、限制总次数并发布执行记录。 */
 @Slf4j
@@ -35,7 +33,6 @@ public final class AgentToolInterceptor extends ToolInterceptor {
 
     // 每次对话允许的最大工具调用次数
     private static final int MAX_CALLS = 6;
-    private static final JsonHelper JSON = new JsonHelper();
     private static final ContextSnapshotFactory SNAPSHOTS = ContextSnapshotFactory.builder().build();
 
     private final Long userId;
@@ -143,7 +140,7 @@ public final class AgentToolInterceptor extends ToolInterceptor {
                         : "工具本轮调用次数已达上限：" + tool.name());
             }
             // 2.仅将可展示的参数写入事件
-            params = tool.params(JSON.fromJson(request.getArguments(), JsonNode.class));
+            params = tool.params(request.getArguments());
             events.accept(new ToolCallRecord(id, tool.name(), params, ToolCallStatus.RUNNING, null));
             // 3.框架可能返回错误响应，统一按执行失败立即终止
             var response = tool.run(task);

@@ -53,7 +53,6 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.ai.tool.execution.ToolExecutionException;
-import org.springframework.ai.tool.function.FunctionToolCallback;
 import org.springframework.test.util.ReflectionTestUtils;
 import reactor.core.publisher.Hooks;
 import tools.jackson.databind.ObjectMapper;
@@ -141,15 +140,17 @@ class ModelGatewayObservabilityTest {
     void 流式工具回传结果并导出同一轮的工具观测() {
         var helper = new AiObservations(objectMapper, true, "test", 20000);
         registry.observationConfig().observationPredicate(helper).observationFilter(helper);
-        var tool = FunctionToolCallback.builder("lookup", () -> "Java").description("查询技能").build();
-        var request = new ModelRequest("我的技能", PromptSpec.of("system"));
-        assertThat(gateway(helper).stream(actor, request, tool).collectList().block(Duration.ofSeconds(5)))
-                .containsExactly(content);
+        var resumes = mock(ResumeService.class);
+        when(resumes.getMyResumeContent(actor)).thenReturn(new ResumeContentResponse(List.of(), List.of(),
+                List.of(), List.of(), List.of(), new ResumePersonalInfo("测试用户", "", "", "")));
+        var request = new AgentRequest(42L, "读取我的简历", List.of(), List.of(), false);
+        assertThat(agent(helper, resumes).streamAnswer(actor, request).collectList().block(Duration.ofSeconds(5)))
+                .filteredOn(event -> event.text() != null).extracting(event -> event.text()).containsExactly(content);
         assertThat(requests.get()).isEqualTo(2);
-        assertThat(modelBody.at("/tools/0/function/name").asString()).isEqualTo("lookup");
+        assertThat(modelBody.at("/tools/0/function/name").asString()).isEqualTo("read_resume");
         assertThat(modelBody.at("/messages/3/role").asString()).isEqualTo("tool");
         assertThat(modelBody.at("/messages/3/tool_call_id").asString()).isEqualTo("call-1");
-        assertThat(modelBody.at("/messages/3/content").asString()).contains("Java");
+        assertThat(modelBody.at("/messages/3/content").asString()).contains("测试用户");
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertThat(exported)
                 .filteredOn(span -> "generate-stream".equals(span.getName())).hasSize(1));
         var generation = exported.stream().filter(span -> "generate-stream".equals(span.getName())).findFirst().orElseThrow();
@@ -159,7 +160,7 @@ class ModelGatewayObservabilityTest {
                 .singleElement().satisfies(span -> {
                     assertThat(span.getParentSpanId()).isEqualTo(generation.getSpanId());
                     assertThat(span.getTraceId()).isEqualTo(generation.getTraceId());
-                    assertThat(attribute(span, "langfuse.observation.output")).contains("Java");
+                    assertThat(attribute(span, "langfuse.observation.output")).contains("测试用户");
                 });
     }
 
@@ -170,8 +171,7 @@ class ModelGatewayObservabilityTest {
         var resumes = mock(ResumeService.class);
         when(resumes.getMyResumeContent(actor)).thenReturn(new ResumeContentResponse(List.of(), List.of(),
                 List.of(), List.of(), List.of(), new ResumePersonalInfo("测试用户", "13812345678", "", "")));
-        PromptService prompts = input -> new PromptTemplate("system", 7, "读取简历后回答", null);
-        var service = new AgentServiceImpl(gateway(helper), prompts, List.of(new ReadResumeTool(resumes)), registry, helper);
+        var service = agent(helper, resumes);
         var root = helper.create(registry, "answer-conversation", "chain", actor, "读取我的简历")
                 .highCardinalityKeyValue("langfuse.session.id", "conversation:42").start();
         try {
@@ -212,10 +212,11 @@ class ModelGatewayObservabilityTest {
     @Test
     void 工具异常传播且不再次请求模型() {
         var failure = new IllegalStateException("查询失败");
-        var tool = FunctionToolCallback.builder("lookup", () -> { throw failure; }).description("查询技能").build();
-        var gateway = gateway(new AiObservations(objectMapper, false, "test", 20000));
-        var request = new ModelRequest("我的技能", PromptSpec.of("system"));
-        assertThatThrownBy(() -> gateway.stream(actor, request, tool).blockLast(Duration.ofSeconds(5)))
+        var resumes = mock(ResumeService.class);
+        when(resumes.getMyResumeContent(actor)).thenThrow(failure);
+        var service = agent(new AiObservations(objectMapper, false, "test", 20000), resumes);
+        var request = new AgentRequest(42L, "读取我的简历", List.of(), List.of(), false);
+        assertThatThrownBy(() -> service.streamAnswer(actor, request).blockLast(Duration.ofSeconds(5)))
                 .isInstanceOf(ToolExecutionException.class).hasCause(failure);
         assertThat(requests.get()).isEqualTo(1);
     }
@@ -389,6 +390,17 @@ class ModelGatewayObservabilityTest {
                                     .isEqualTo(io.opentelemetry.api.trace.StatusCode.ERROR);
                         }));
         assertThat(requests.get()).isEqualTo(1);
+    }
+
+    /**
+     * 使用实际 Agent 和简历工具验证本机模型的工具调用。
+     * @param helper 当前用例的观测规则
+     * @param resumes 控制工具结果的简历服务
+     * @return 使用本机模型的 Agent
+     */
+    private AgentServiceImpl agent(AiObservations helper, ResumeService resumes) {
+        PromptService prompts = input -> new PromptTemplate("system", 7, "读取简历后回答", null);
+        return new AgentServiceImpl(gateway(helper), prompts, List.of(new ReadResumeTool(resumes)), registry, helper);
     }
 
     /**

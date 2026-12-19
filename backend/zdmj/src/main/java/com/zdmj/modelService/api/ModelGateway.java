@@ -5,7 +5,6 @@ import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
 
 import org.springframework.ai.chat.model.ChatModel;
-import org.springframework.ai.tool.ToolCallback;
 import reactor.core.publisher.Flux;
 
 /**
@@ -51,9 +50,8 @@ public interface ModelGateway {
      *
      * @param actor   已认证操作者
      * @param request 包含当前问题、历史快照与系统提示词的输入
-     * @param tools 本轮可使用的工具回调，无工具时省略
      * @return 增量文本流
      * @throws BusinessException 用户未登录或模型配置不可用
      */
-    Flux<String> stream(CurrentActor actor, ModelRequest request, ToolCallback... tools);
+    Flux<String> stream(CurrentActor actor, ModelRequest request);
 }

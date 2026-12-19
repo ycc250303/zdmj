@@ -11,7 +11,6 @@ import io.micrometer.observation.contextpropagation.ObservationThreadLocalAccess
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -21,8 +20,6 @@ import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.observation.ChatModelObservationContext;
 import org.springframework.ai.embedding.observation.EmbeddingModelObservationContext;
-import org.springframework.ai.model.tool.ToolCallingChatOptions;
-import org.springframework.ai.model.tool.internal.ToolCallReactiveContextHolder;
 import org.springframework.ai.tool.observation.ToolCallingObservationContext;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.micrometer.observation.autoconfigure.ObservationHandlerGroup;
@@ -31,6 +28,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.util.Assert;
+import reactor.core.publisher.SignalType;
 import tools.jackson.databind.ObjectMapper;
 
 /**
@@ -40,9 +38,6 @@ import tools.jackson.databind.ObjectMapper;
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE)
 public final class AiObservations implements ObservationFilter, ObservationPredicate, ObservationHandler<Context> {
-
-    /** 旧模型网关工具循环共享的本轮生成观测键，仅在服务端传递。 */
-    public static final String TOOL_PARENT = "zdmj.tool.parent";
 
     private static final String PROMPT_NAME = "langfuse.observation.prompt.name";
     private static final String PROMPT_VERSION = "langfuse.observation.prompt.version";
@@ -156,6 +151,23 @@ public final class AiObservations implements ObservationFilter, ObservationPredi
     }
 
     /**
+     * 记录流式生成的结束状态和已生成正文，并关闭本次观测，无返回值。
+     * @param observation 本次订阅的生成观测
+     * @param signal 流的完成、失败或取消信号
+     * @param response 已累计的正文，无需记录输出时为空
+     */
+    public void stopStream(Observation observation, SignalType signal, CharSequence response) {
+        try {
+            observation.highCardinalityKeyValue("langfuse.observation.metadata.status", signal.name());
+            if (response != null) {
+                output(observation.getContext(), response.toString());
+            }
+        } finally {
+            observation.stop();
+        }
+    }
+
+    /**
      * 按内容采集配置记录业务输入。
      *
      * @param context 当前观测上下文
@@ -230,22 +242,6 @@ public final class AiObservations implements ObservationFilter, ObservationPredi
     @Override
     public void onStart(Context context) {
         if (!(context.getParentObservation() instanceof Observation parent) || !parent.isNoop()) {
-            return;
-        }
-        // 1.流式工具切换到工作线程后，从本轮 Reactor 上下文恢复生成观测
-        if (context instanceof ToolCallingObservationContext) {
-            var turn = ToolCallReactiveContextHolder.getContext();
-            if (turn.hasKey(TOOL_PARENT)) {
-                context.setParentObservation(turn.get(TOOL_PARENT));
-                return;
-            }
-        }
-        // 2.工具返回后的模型请求保留本轮生成观测，普通模型请求可没有工具上下文
-        if (context instanceof ChatModelObservationContext model
-                && model.getRequest().getOptions() instanceof ToolCallingChatOptions options
-                && options.getToolContext() != null
-                && options.getToolContext().get(TOOL_PARENT) instanceof Observation generation) {
-            context.setParentObservation(generation);
             return;
         }
         var scope = ObservationThreadLocalAccessor.getInstance().getObservationRegistry().getCurrentObservationScope();
@@ -343,12 +339,10 @@ public final class AiObservations implements ObservationFilter, ObservationPredi
 
             // 2.仅采集消息白名单字段，工具调用没有正文时保持原有 JSON 空值。
             Map<String, Object> item = new LinkedHashMap<>();
-            item.put("role", message.getMessageType()
-                    .name().toLowerCase(Locale.ROOT));
-            item.put("content", message instanceof AssistantMessage assistant
-                    && assistant.hasToolCalls() && "".equals(message.getText()) ? null : message.getText());
-            if (message instanceof AssistantMessage assistant
-                    && !assistant.getToolCalls().isEmpty()) {
+            item.put("role", message.getMessageType().getValue());
+            String text = message.getText();
+            if (message instanceof AssistantMessage assistant && assistant.hasToolCalls()) {
+                item.put("content", "".equals(text) ? null : text);
                 item.put("tool_calls", assistant.getToolCalls().stream()
                         .map(call -> Map.of(
                                 "id", call.id(),
@@ -357,6 +351,8 @@ public final class AiObservations implements ObservationFilter, ObservationPredi
                                         "name", call.name(),
                                         "arguments", call.arguments())))
                         .toList());
+            } else {
+                item.put("content", text);
             }
             result.add(item);
         }

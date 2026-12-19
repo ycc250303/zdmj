@@ -1,10 +1,12 @@
 package com.zdmj.agentService.tools;
 
+import com.alibaba.cloud.ai.graph.agent.tools.ToolContextHelper;
 import com.networknt.schema.InputFormat;
 import com.networknt.schema.Schema;
 import com.networknt.schema.SchemaRegistry;
 import com.networknt.schema.SpecificationVersion;
 import com.zdmj.agentService.api.AgentRequest;
+import com.zdmj.common.context.CurrentActor;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.Map;
@@ -12,16 +14,17 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.support.ToolCallbacks;
 import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.util.JsonHelper;
 import org.springframework.util.Assert;
 import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.ObjectMapper;
 
 /** 保存工具通用执行限制和参数校验规则，子类通过单个 @Tool 方法提供业务能力。 */
 public abstract class AgentTool {
 
-    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final JsonHelper JSON = new JsonHelper();
     private final ToolCallback callback;
     private final Schema schema;
     private final int maxCallsPerRound;
@@ -54,6 +57,16 @@ public abstract class AgentTool {
     }
 
     /**
+     * 获取当前工具调用的服务端身份。
+     * @param context 本轮工具上下文
+     * @return 已认证的操作者
+     */
+    protected final CurrentActor actor(ToolContext context) {
+        return ToolContextHelper.getMetadata(context, "actor", CurrentActor.class)
+                .orElseThrow(() -> new IllegalStateException("工具上下文缺少有效的操作者"));
+    }
+
+    /**
      * 获取从子类注解生成的工具回调，由 ReactAgent 注入服务端上下文，无参数。
      * @return 缓存的工具回调
      */
@@ -80,14 +93,13 @@ public abstract class AgentTool {
 
     /**
      * 校验外部参数并生成展示快照，拒绝身份等未声明字段。
-     * @param input 模型提供的参数
+     * @param arguments 模型提供的 JSON 参数
      * @return 不含服务端上下文的参数映射，无参工具返回空映射
      */
-    final Map<String, Object> params(JsonNode input) {
+    final Map<String, Object> params(String arguments) {
+        var input = JSON.fromJson(arguments, JsonNode.class);
         Assert.isTrue(input != null && schema.validate(input).isEmpty(), "工具参数不符合声明：" + name());
-        Map<String, Object> params = JSON.convertValue(input,
-                JSON.getTypeFactory().constructMapType(Map.class, String.class, Object.class));
-        return Collections.unmodifiableMap(params);
+        return Collections.unmodifiableMap(JSON.convertToMap(input));
     }
 
     /**

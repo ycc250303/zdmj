@@ -119,6 +119,19 @@ class AgentToolTest extends AgentTool {
     }
 
     @Test
+    void 服务端身份或会话输入缺失或类型错误时禁止访问业务服务() {
+        var missingActor = new ToolContext(Map.of("request", request));
+        var invalidActor = new ToolContext(Map.of("actor", 7L, "request", request));
+        var missingRequest = new ToolContext(Map.of("actor", actor));
+        var invalidRequest = new ToolContext(Map.of("actor", actor, "request", "伪造会话"));
+        assertThatThrownBy(() -> tool.readResume(missingActor)).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> search.searchKnowledge("Java", invalidActor)).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> search.searchKnowledge("Java", missingRequest)).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> search.searchKnowledge("Java", invalidRequest)).isInstanceOf(IllegalStateException.class);
+        verifyNoInteractions(resumes, knowledge);
+    }
+
+    @Test
     void 检索只开放关键词并绑定服务端身份和文档范围() {
         var round = round(search);
         var schema = new ObjectMapper().readTree(round.callbacks().getFirst().getToolDefinition().inputSchema());

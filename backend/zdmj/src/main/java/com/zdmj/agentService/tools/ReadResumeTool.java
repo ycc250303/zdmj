@@ -1,6 +1,5 @@
 package com.zdmj.agentService.tools;
 
-import com.zdmj.common.context.CurrentActor;
 import com.zdmj.resumeService.dto.ResumeContentResponse;
 import com.zdmj.resumeService.service.ResumeService;
 import java.time.Duration;
@@ -30,6 +29,6 @@ public class ReadResumeTool extends AgentTool {
      */
     @Tool(name = "read_resume", description = "读取用户的简历，包括基本信息、教育经历（学历）、工作经历、项目经历、技能和获奖信息。")
     public ResumeContentResponse readResume(ToolContext context) {
-        return resumeService.getMyResumeContent((CurrentActor) context.getContext().get("actor"));
+        return resumeService.getMyResumeContent(actor(context));
     }
 }

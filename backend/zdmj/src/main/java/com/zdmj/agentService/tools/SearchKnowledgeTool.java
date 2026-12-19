@@ -1,7 +1,7 @@
 package com.zdmj.agentService.tools;
 
+import com.alibaba.cloud.ai.graph.agent.tools.ToolContextHelper;
 import com.zdmj.agentService.api.AgentRequest;
-import com.zdmj.common.context.CurrentActor;
 import com.zdmj.knowledgeService.api.KnowledgeRagService;
 import java.time.Duration;
 import org.springframework.ai.chat.model.ToolContext;
@@ -46,9 +46,10 @@ public final class SearchKnowledgeTool extends AgentTool {
             @ToolParam(description = "非空且不超过4000个字符的检索词") String query, ToolContext context) {
         Assert.isTrue(query != null && !query.isBlank() && query.length() <= 4000,
                 "检索词不能为空且长度不能超过4000个字符");
-        var request = (AgentRequest) context.getContext().get("request");
+        var request = ToolContextHelper.getMetadata(context, "request", AgentRequest.class)
+                .orElseThrow(() -> new IllegalStateException("工具上下文缺少有效的会话输入"));
         Assert.isTrue(isAvailable(request), "当前会话未开启知识库");
-        return knowledge.retrieveAgentContext((CurrentActor) context.getContext().get("actor"),
+        return knowledge.retrieveAgentContext(actor(context),
                 request.conversationId(), query, request.ragDocumentIds(), request.useSystemKnowledge());
     }
 }
