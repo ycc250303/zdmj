@@ -5,6 +5,7 @@ import tools.jackson.databind.ObjectMapper;
 
 import com.zdmj.agentService.api.AgentRequest;
 import com.zdmj.agentService.api.AgentService;
+import com.zdmj.agentService.api.ToolCallRecord;
 import com.zdmj.common.context.AiObservations;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.context.TraceIdAccessor;
@@ -175,15 +176,17 @@ public class MessageServiceImpl implements MessageService {
         return Flux.defer(() -> agentService.streamAnswer(generation.getActor(), buildAgentRequest.get()))
                 .takeUntilOther(Mono.fromFuture(generation.getDeletion(), true))
                 .<String>handle((event, sink) -> {
-                    // 9.仅把回答正文写入已有的增量事件和助手消息
-                    String chunk = event.text();
-                    if (chunk == null) {
-                        return;
-                    }
+                    // 9.按序号更新工具快照，只有回答正文参与 SSE 编号和发送
                     synchronized (generation) {
-                        if (!generation.isCancelled() && !generation.getDeletion().isDone() && !chunk.isEmpty()) {
-                            generation.getFull().append(chunk);
-                            sink.next(chunk);
+                        if (generation.isCancelled() || generation.getDeletion().isDone()) {
+                            return;
+                        }
+                        ToolCallRecord call = event.toolCall();
+                        if (call != null) {
+                            generation.getToolCalls().put(call.id(), call);
+                        } else if (!event.text().isEmpty()) {
+                            generation.getFull().append(event.text());
+                            sink.next(event.text());
                         }
                     }
                 })
@@ -324,6 +327,7 @@ public class MessageServiceImpl implements MessageService {
                 }
                 // 2.执行原有短事务，提交成功后更新内存状态。
                 try {
+                    String toolCalls = OBJECT_MAPPER.writeValueAsString(generation.getToolCalls().values());
                     Boolean saved = transactionTemplate.execute(status -> {
                         if (conversationMapper.selectOwnedForUpdate(
                                 answer.getConversationId(),
@@ -335,7 +339,8 @@ public class MessageServiceImpl implements MessageService {
                                 answer.getUserId(),
                                 answer.getConversationId(),
                                 generation.getFull().toString(),
-                                state.getCode());
+                                state.getCode(),
+                                toolCalls);
                         if (rows != 1) {
                             throw new IllegalStateException("生成中的助手回复必须更新一条记录");
                         }
@@ -450,9 +455,16 @@ public class MessageServiceImpl implements MessageService {
         }
     }
 
+    /**
+     * 构造历史消息响应，未记录工具调用的消息返回空列表。
+     * @param message 分页查询得到的消息
+     * @return 带工具快照的消息响应
+     */
     private MessageResponse convertToResponse(Message message) {
+        List<ToolCallRecord> toolCalls = message.getToolCalls() == null ? List.of()
+                : OBJECT_MAPPER.readerForListOf(ToolCallRecord.class).readValue(message.getToolCalls());
         return new MessageResponse(message.getId(), message.getConversationId(),
-                message.getUserId(), message.getRole(), message.getContent(), message.getSequence(),
+                message.getUserId(), message.getRole(), message.getContent(), toolCalls, message.getSequence(),
                 message.getCreatedAt());
     }
 }

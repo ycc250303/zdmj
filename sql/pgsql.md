@@ -326,12 +326,15 @@
 | `sequence`        | `INTEGER`   | 会话内顺序号 | `NOT NULL`                                | 从 1 递增                                     |
 | `reply_to_message_id` | `BIGINT` | 回复的用户消息编号 | 助手必填且大于0，逻辑外键 `messages.id`，唯一 | 其余角色为空 |
 | `generation_status` | `SMALLINT` | 回复生成状态 | 助手必填，范围1～5 | `1生成中/2完成/3失败/4取消/5历史未知`；其余角色为空 |
+| `tool_calls` | `JSONB` | 助手回复的工具调用记录 | 可空，结束保存时无调用写入 `[]` | 按本轮序号保存每次调用最后收到的快照，历史消息、占位消息及其他角色为 SQL NULL |
 | `metadata` | `JSONB` | 消息元数据 | `DEFAULT '{}'::jsonb` | 模型、输入输出用量等 |
 | `created_at`      | `TIMESTAMP` | 创建时间     | `DEFAULT CURRENT_TIMESTAMP`               | -                                             |
 
 **索引**：主键、`idx_messages_conversation_id`、`uk_messages_conversation_id_sequence`、`idx_messages_user_id_conversation_id`、`uk_messages_reply_to`，共5个。生成约束为 `ck_messages_generation`，问答关联唯一；用户和系统消息的关联及状态字段必须为空。
 
 ### 会话历史升级
+
+`tool_calls` 数组元素包含本轮序号 `id`（从 1 开始）、工具名 `name`、已校验参数对象 `params`、状态 `status`（RUNNING、SUCCESS、FAILED、TIMEOUT、LIMIT_EXCEEDED、CANCELLED）和耗时 `durationMs`（毫秒，未收到结束事件时为 null）。历史接口将 SQL NULL 返回为空数组。工具记录不加入后续模型输入。
 
 `messages` 同时保存对话记录与模型上下文原文。模型输入由服务读取最近20轮用户问题及关联助手回复组成，失败、取消和历史未知记录均参与；空助手内容省略，用户问题保留。当前问题单独追加。
 

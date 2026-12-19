@@ -10,6 +10,8 @@ import reactor.core.scheduler.Schedulers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.zdmj.agentService.api.AgentEvent;
 import com.zdmj.agentService.api.AgentRequest;
+import com.zdmj.agentService.api.ToolCallRecord;
+import com.zdmj.agentService.enums.ToolCallStatus;
 import com.zdmj.agentService.api.AgentService;
 import com.zdmj.common.context.AiObservations;
 import com.zdmj.common.context.CurrentActor;
@@ -235,7 +237,7 @@ class MessageServiceImplTest {
             Assertions.assertThat(httpObservation.isNoop()).isTrue();
             Assertions.assertThat(securityObservation.isNoop()).isTrue();
             Assertions.assertThat(active.get().getContext()).isSameAs(stopped.getFirst());
-            verify(messageMapper).finishAssistant(anyLong(), eq(1L), eq(505L), eq("回复"), eq(2));
+            verify(messageMapper).finishAssistant(anyLong(), eq(1L), eq(505L), eq("回复"), eq(2), eq("[]"));
         } finally {
             securityObservation.stop();
             httpObservation.stop();
@@ -290,7 +292,7 @@ class MessageServiceImplTest {
             } else {
                 Assertions.assertThat(context.getError()).isNull();
             }
-            verify(messageMapper).finishAssistant(anyLong(), eq(1L), eq(506L), eq("部分内容"), eq(state.getCode()));
+            verify(messageMapper).finishAssistant(anyLong(), eq(1L), eq(506L), eq("部分内容"), eq(state.getCode()), eq("[]"));
         } finally {
             release.countDown();
             subscription.dispose();
@@ -339,12 +341,12 @@ class MessageServiceImplTest {
         Assertions.assertThat(actual).isSameAs(failure);
         verify(messageMapper, times(2)).insert(any(Message.class));
         Mockito.verifyNoInteractions(agentService);
-        verify(messageMapper, never()).finishAssistant(anyLong(), anyLong(), anyLong(), anyString(), anyInt());
+        verify(messageMapper, never()).finishAssistant(anyLong(), anyLong(), anyLong(), anyString(), anyInt(), anyString());
 
         doReturn(Flux.just("重试成功").map(AgentEvent::delta)).when(agentService).streamAnswer(actor, expectedAgentRequest(request));
         messageService.createStream(actor, request).collectList().block(Duration.ofSeconds(5));
         verify(messageMapper).finishAssistant(4L, actor.userId(), request.conversationId(), "重试成功",
-                MessageGenerationStatusEnum.COMPLETED.getCode());
+                MessageGenerationStatusEnum.COMPLETED.getCode(), "[]");
     }
 
     @Test
@@ -353,7 +355,9 @@ class MessageServiceImplTest {
         var stopped = recordObservations();
         var http = Observation.start("http.server.requests", observationRegistry);
         var firstDelta = new CountDownLatch(1);
-        doReturn(Flux.just("部分回复").map(AgentEvent::delta).concatWith(Flux.never())).when(agentService)
+        var running = new ToolCallRecord(1, "search_knowledge", Map.of("query", "Java 岗位"), ToolCallStatus.RUNNING, null);
+        doReturn(Flux.just(new AgentEvent(null, running), AgentEvent.delta("部分回复"))
+                .concatWith(Flux.never())).when(agentService)
                 .streamAnswer(actor, expectedAgentRequest(request));
         var subscription = messageService.createStream(actor, request)
                 .contextWrite(context -> context.put(ObservationThreadLocalAccessor.KEY, http))
@@ -369,7 +373,8 @@ class MessageServiceImplTest {
             assertEquals("CANCELLED", turn.getHighCardinalityKeyValue("langfuse.observation.metadata.status").getValue());
             assertEquals("\"部分回复\"", turn.getHighCardinalityKeyValue("langfuse.observation.output").getValue());
             Assertions.assertThat(http.getContext().getHighCardinalityKeyValue("langfuse.observation.output")).isNull();
-            verify(messageMapper).finishAssistant(anyLong(), eq(1L), eq(509L), eq("部分回复"), eq(4));
+            verify(messageMapper).finishAssistant(anyLong(), eq(1L), eq(509L), eq("部分回复"), eq(4),
+                    eq(new ObjectMapper().writeValueAsString(List.of(running))));
         } finally {
             subscription.dispose();
         }
@@ -382,7 +387,7 @@ class MessageServiceImplTest {
         var failure = new IllegalStateException("保存失败");
         doReturn(Flux.just("回复").map(AgentEvent::delta)).when(agentService)
                 .streamAnswer(actor, expectedAgentRequest(request));
-        doThrow(failure).when(messageMapper).finishAssistant(anyLong(), eq(1L), eq(508L), eq("回复"), eq(2));
+        doThrow(failure).when(messageMapper).finishAssistant(anyLong(), eq(1L), eq(508L), eq("回复"), eq(2), eq("[]"));
 
         var actual = assertThrows(IllegalStateException.class, () -> messageService.createStream(actor, request)
                 .collectList().block(Duration.ofSeconds(5)));
@@ -422,7 +427,7 @@ class MessageServiceImplTest {
             subscriber.cancel();
         }
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
-                verify(messageMapper).finishAssistant(anyLong(), eq(1L), eq(501L), eq("1"), eq(4)));
+                verify(messageMapper).finishAssistant(anyLong(), eq(1L), eq(501L), eq("1"), eq(4), eq("[]")));
     }
 
     @ParameterizedTest
@@ -446,7 +451,7 @@ class MessageServiceImplTest {
             m.setId((long) insertTimes.incrementAndGet());
             return 1;
         }).when(messageMapper).insert(any(Message.class));
-        doReturn(1).when(messageMapper).finishAssistant(anyLong(), anyLong(), anyLong(), anyString(), anyInt());
+        doReturn(1).when(messageMapper).finishAssistant(anyLong(), anyLong(), anyLong(), anyString(), anyInt(), anyString());
 
         List<ServerSentEvent<String>> events = messageService.createStream(actor, dto).collectList().block();
 
@@ -455,7 +460,7 @@ class MessageServiceImplTest {
         assertTrue(events.get(0).data().contains("\"he\""));
         assertEquals("delta", events.get(1).event());
         assertTrue(events.get(1).data().contains("\"llo\""));
-        verify(messageMapper).finishAssistant(anyLong(), eq(actor.userId()), eq(302L), eq("hello"), eq(2));
+        verify(messageMapper).finishAssistant(anyLong(), eq(actor.userId()), eq(302L), eq("hello"), eq(2), eq("[]"));
         verify(conversationMapper).updateTitleByIdAndUserId(eq(302L), eq(1L), eq(title), any(LocalDateTime.class));
     }
 
@@ -529,7 +534,7 @@ class MessageServiceImplTest {
             m.setId(m.getRole() == 2 ? 903L : 1L);
             return 1;
         }).when(messageMapper).insert(any(Message.class));
-        doReturn(1).when(messageMapper).finishAssistant(anyLong(), anyLong(), anyLong(), anyString(), anyInt());
+        doReturn(1).when(messageMapper).finishAssistant(anyLong(), anyLong(), anyLong(), anyString(), anyInt(), anyString());
         var expected = new AgentRequest(306L, "ask", List.of(
                 new ModelHistoryMessage(ModelMessageRole.USER, "介绍项目"),
                 new ModelHistoryMessage(ModelMessageRole.ASSISTANT, "项目使用了")),
@@ -554,7 +559,7 @@ class MessageServiceImplTest {
             message.setId(message.getRole() == 2 ? 904L : 1L);
             return 1;
         }).when(messageMapper).insert(any(Message.class));
-        doReturn(1).when(messageMapper).finishAssistant(anyLong(), anyLong(), anyLong(), anyString(), anyInt());
+        doReturn(1).when(messageMapper).finishAssistant(anyLong(), anyLong(), anyLong(), anyString(), anyInt(), anyString());
         AtomicBoolean upstreamCancelled = new AtomicBoolean(false);
         doReturn(Flux.concat(Flux.just("部分").map(AgentEvent::delta), Flux.never()).doOnCancel(() -> upstreamCancelled.set(true)))
                 .when(agentService)
@@ -566,7 +571,7 @@ class MessageServiceImplTest {
         subscription.dispose();
 
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
-                verify(messageMapper).finishAssistant(eq(904L), eq(1L), eq(307L), eq("部分"), eq(4)));
+                verify(messageMapper).finishAssistant(eq(904L), eq(1L), eq(307L), eq("部分"), eq(4), eq("[]")));
         assertTrue(upstreamCancelled.get());
         verify(transactionTemplate, times(2)).execute(any());
     }
@@ -577,7 +582,7 @@ class MessageServiceImplTest {
         doThrow(new IllegalStateException("检索服务不可用")).when(agentService)
                 .streamAnswer(actor, expectedAgentRequest(request));
         assertThrows(IllegalStateException.class, () -> messageService.createStream(actor, request).collectList().block());
-        verify(messageMapper).finishAssistant(anyLong(), eq(1L), eq(401L), eq(""), eq(3));
+        verify(messageMapper).finishAssistant(anyLong(), eq(1L), eq(401L), eq(""), eq(3), eq("[]"));
     }
 
     @Test
@@ -586,7 +591,7 @@ class MessageServiceImplTest {
         doReturn(Flux.error(new IllegalArgumentException("模型异常"))).when(agentService)
                 .streamAnswer(actor, expectedAgentRequest(request));
         doThrow(new IllegalStateException("数据库异常")).when(messageMapper)
-                .finishAssistant(anyLong(), anyLong(), anyLong(), anyString(), anyInt());
+                .finishAssistant(anyLong(), anyLong(), anyLong(), anyString(), anyInt(), anyString());
         var error = assertThrows(IllegalStateException.class,
                 () -> messageService.createStream(actor, request).collectList().block());
         assertEquals("数据库异常", error.getMessage());
@@ -620,10 +625,10 @@ class MessageServiceImplTest {
         };
         if (failureStage.equals("write")) {
             doThrow(failure).when(messageMapper)
-                    .finishAssistant(905L, 1L, 404L, "部分内容", state.getCode());
+                    .finishAssistant(905L, 1L, 404L, "部分内容", state.getCode(), "[]");
         } else if (failureStage.equals("zeroRows")) {
             doReturn(0).when(messageMapper)
-                    .finishAssistant(905L, 1L, 404L, "部分内容", state.getCode());
+                    .finishAssistant(905L, 1L, 404L, "部分内容", state.getCode(), "[]");
         }
         AtomicInteger transactions = new AtomicInteger();
         Mockito.doAnswer(invocation -> {
@@ -670,7 +675,7 @@ class MessageServiceImplTest {
                     () -> messageService.createStream(actor, request).collectList().block(Duration.ofSeconds(5)))
                     .getErrorCode());
             verify(messageMapper, times(2)).insert(any(Message.class));
-            verify(messageMapper).finishAssistant(905L, 1L, 404L, "部分内容", state.getCode());
+            verify(messageMapper).finishAssistant(905L, 1L, 404L, "部分内容", state.getCode(), "[]");
             assertEquals(2, transactions.get());
         } finally {
             logger.detachAppender(appender);
@@ -712,7 +717,7 @@ class MessageServiceImplTest {
             stream.collectList().block(Duration.ofSeconds(5));
         }
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertEquals(state.getCode(), answer.get().getGenerationStatus()));
-        verify(messageMapper).finishAssistant(906L, 1L, 405L, "部分内容", state.getCode());
+        verify(messageMapper).finishAssistant(906L, 1L, 405L, "部分内容", state.getCode(), "[]");
     }
 
     @ParameterizedTest
@@ -750,7 +755,7 @@ class MessageServiceImplTest {
             subscription.dispose();
             release.countDown();
             await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertEquals(state.getCode(), saved.get().getGenerationStatus()));
-            verify(messageMapper).finishAssistant(907L, 1L, 406L, "部分内容", state.getCode());
+            verify(messageMapper).finishAssistant(907L, 1L, 406L, "部分内容", state.getCode(), "[]");
             assertEquals(2, transactions.get());
         } finally {
             release.countDown();
@@ -784,7 +789,7 @@ class MessageServiceImplTest {
             messageService.cancelDeletedConversation(new ConversationDeletedEvent(actor, 502L));
             assertEquals(1, completed.get(5, TimeUnit.SECONDS).size());
             assertTrue(cancelled.get());
-            verify(messageMapper, never()).finishAssistant(anyLong(), anyLong(), anyLong(), anyString(), anyInt());
+            verify(messageMapper, never()).finishAssistant(anyLong(), anyLong(), anyLong(), anyString(), anyInt(), anyString());
         } finally {
             completed.cancel(true);
         }
@@ -825,7 +830,7 @@ class MessageServiceImplTest {
             if (second != null) second.dispose();
         }
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
-                verify(messageMapper).finishAssistant(4L, 1L, 503L, "第二轮", 4));
+                verify(messageMapper).finishAssistant(4L, 1L, 503L, "第二轮", 4, "[]"));
     }
 
     @Test
@@ -843,7 +848,7 @@ class MessageServiceImplTest {
         logger.addAppender(appender);
         try {
             assertEquals(1, messageService.createStream(actor, request).collectList().block(Duration.ofSeconds(5)).size());
-            verify(messageMapper, never()).finishAssistant(anyLong(), anyLong(), anyLong(), anyString(), anyInt());
+            verify(messageMapper, never()).finishAssistant(anyLong(), anyLong(), anyLong(), anyString(), anyInt(), anyString());
             Assertions.assertThat(appender.list)
                     .anyMatch(event -> event.getFormattedMessage().contains("conversationId=504 reason=DELETED"))
                     .noneMatch(event -> event.getFormattedMessage().contains("会话生成保存完成"));
@@ -880,7 +885,7 @@ class MessageServiceImplTest {
             message.setId((long) ids.incrementAndGet());
             return 1;
         }).when(messageMapper).insert(any(Message.class));
-        lenient().doReturn(1).when(messageMapper).finishAssistant(anyLong(), anyLong(), anyLong(), anyString(), anyInt());
+        lenient().doReturn(1).when(messageMapper).finishAssistant(anyLong(), anyLong(), anyLong(), anyString(), anyInt(), anyString());
         var request = new ChatStreamRequest(id, "任务");
 
         return request;

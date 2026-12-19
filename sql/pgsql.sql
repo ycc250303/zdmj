@@ -548,6 +548,8 @@ CREATE TABLE IF NOT EXISTS messages (
     -- 助手回复对应的用户消息编号（逻辑外键：messages.id），其余角色为空
     generation_status SMALLINT,
     -- 助手状态：1生成中/2完成/3失败/4取消/5历史未知，其余角色为空
+    tool_calls JSONB,
+    -- 助手结束保存时写入按序排列的工具快照，无调用为 []，历史消息及其他角色为空
     metadata JSONB DEFAULT '{}'::jsonb,
     -- 消息元数据
     -- metadata 示例

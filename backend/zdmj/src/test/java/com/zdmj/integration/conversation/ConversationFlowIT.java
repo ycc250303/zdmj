@@ -111,6 +111,10 @@ class ConversationFlowIT extends IntegrationTestBase {
         String messages = ApiClient.requireOk(api.get(token,
                 "/messages?conversationId=" + conversationId + "&page=1&limit=20"));
         assertThat(JsonPath.<Integer>read(messages, "$.data.list.length()")).isEqualTo(2);
+        assertThat(JsonPath.<List<?>>read(messages, "$.data.list[0].toolCalls")).isEmpty();
+        assertThat(JsonPath.<List<?>>read(messages, "$.data.list[1].toolCalls")).isEmpty();
+        assertThat(jdbc.queryForList("SELECT tool_calls::text FROM messages WHERE conversation_id=? ORDER BY sequence",
+                String.class, conversationId)).containsExactly(null, "[]");
         assertThat(JsonPath.<Integer>read(messages, "$.data.list[0].sequence")).isEqualTo(1);
         assertThat(JsonPath.<Integer>read(messages, "$.data.list[0].role")).isEqualTo(1);
         assertThat(JsonPath.<String>read(messages, "$.data.list[0].content")).isEqualTo("你好");
@@ -162,6 +166,13 @@ class ConversationFlowIT extends IntegrationTestBase {
         assertThat(send(token, id, "请读取我的简历并说明我的技能")).contains("event:delta", reply);
         String messages = ApiClient.requireOk(api.get(token, "/messages?conversationId=" + id + "&page=1&limit=20"));
         assertThat(JsonPath.<String>read(messages, "$.data.list[1].content")).isEqualTo(reply);
+        assertThat(JsonPath.<List<Map<String, Object>>>read(messages, "$.data.list[1].toolCalls"))
+                .singleElement().satisfies(call -> {
+                    assertThat(call).containsOnlyKeys("id", "name", "params", "status", "durationMs")
+                            .containsEntry("id", 1).containsEntry("name", "read_resume")
+                            .containsEntry("params", Map.of()).containsEntry("status", "SUCCESS");
+                    assertThat(((Number) call.get("durationMs")).longValue()).isNotNegative();
+                });
         // 3.核对实际 Spring Boot 装配后工具与会话共享追踪编号
         var traceIds = output.getAll().lines()
                 .filter(line -> line.contains("会话消息准备完成") || line.contains("Agent工具调用 tool=read_resume"))
@@ -170,6 +181,8 @@ class ConversationFlowIT extends IntegrationTestBase {
         assertThat(send(token, id, "你好")).contains("固定回复");
         var prompts = ArgumentCaptor.forClass(Prompt.class);
         Mockito.verify(model, Mockito.times(3)).stream(prompts.capture());
+        assertThat(prompts.getValue().getInstructions()).filteredOn(m -> m.getMessageType() != MessageType.SYSTEM)
+                .extracting(m -> m.getText()).containsExactly("请读取我的简历并说明我的技能", reply, "你好");
         var result = (ToolResponseMessage) prompts.getAllValues().get(1).getInstructions().getLast();
         assertThat(result.getResponses()).singleElement().satisfies(response -> {
             assertThat(response.name()).isEqualTo("read_resume");
@@ -189,6 +202,10 @@ class ConversationFlowIT extends IntegrationTestBase {
         Mockito.verify(model, Mockito.times(2)).stream(ArgumentMatchers.any(Prompt.class));
         assertThat(jdbc.queryForObject("SELECT generation_status FROM messages WHERE conversation_id=? AND role=2",
                 Integer.class, id)).isEqualTo(3);
+        String calls = jdbc.queryForObject("SELECT tool_calls::text FROM messages WHERE conversation_id=? AND role=2",
+                String.class, id);
+        assertThat(JsonPath.<List<Integer>>read(calls, "$[*].id")).containsExactly(1, 2);
+        assertThat(JsonPath.<List<String>>read(calls, "$[*].status")).containsExactly("SUCCESS", "LIMIT_EXCEEDED");
     }
 
     /**
@@ -278,6 +295,8 @@ class ConversationFlowIT extends IntegrationTestBase {
                 """, id, user.getId(), "第一个项目建议补充指标", id);
         jdbc.update("UPDATE conversations SET message_count=2 WHERE id=?", id);
 
+        String history = ApiClient.requireOk(api.get(token, "/messages?conversationId=" + id + "&page=1&limit=20"));
+        assertThat(JsonPath.<List<?>>read(history, "$.data.list[1].toolCalls")).isEmpty();
         send(token, id, "继续未完成的任务");
         var captor = ArgumentCaptor.forClass(Prompt.class);
         Mockito.verify(model).stream(captor.capture());
@@ -331,7 +350,7 @@ class ConversationFlowIT extends IntegrationTestBase {
         Flux<ChatResponse> tail = failed
                 ? Flux.error(new IllegalStateException("模拟模型中断"))
                 : Flux.never();
-        Mockito.doReturn(Flux.just(part).concatWith(tail))
+        Mockito.doReturn(resumeCall("call-1"), Flux.just(part).concatWith(tail))
                 .when(model).stream(ArgumentMatchers.any(Prompt.class));
         var flow = messageService.createStream(new CurrentActor(user.getId()), chatRequest(id, "原始任务"));
         if (failed) {
@@ -344,8 +363,11 @@ class ConversationFlowIT extends IntegrationTestBase {
             subscription.dispose();
         }
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
-                assertThat(jdbc.queryForMap("SELECT content,generation_status FROM messages WHERE conversation_id=? AND role=2", id))
-                        .containsEntry("content", "部分结果").containsEntry("generation_status", failed ? 3 : 4));
+                assertThat(jdbc.queryForMap("""
+                        SELECT content, generation_status, tool_calls->0->>'status' AS tool_status
+                        FROM messages WHERE conversation_id=? AND role=2
+                        """, id)).containsEntry("content", "部分结果").containsEntry("generation_status", failed ? 3 : 4)
+                        .containsEntry("tool_status", "SUCCESS"));
         Mockito.reset(model);
         send(token, id, "继续");
         var captured = ArgumentCaptor.forClass(Prompt.class);
@@ -512,7 +534,7 @@ class ConversationFlowIT extends IntegrationTestBase {
             failed.countDown();
             throw new IllegalStateException("模拟取消保存失败");
         }).when(messages).finishAssistant(ArgumentMatchers.anyLong(), ArgumentMatchers.eq(user.getId()),
-                ArgumentMatchers.eq(id), ArgumentMatchers.eq("部分内容"), ArgumentMatchers.eq(4));
+                ArgumentMatchers.eq(id), ArgumentMatchers.eq("部分内容"), ArgumentMatchers.eq(4), ArgumentMatchers.eq("[]"));
         var subscription = messageService.createStream(actor, chatRequest(id, "问题")).subscribe(event -> delta.countDown());
         try {
             assertThat(delta.await(5, TimeUnit.SECONDS)).isTrue();
@@ -577,12 +599,12 @@ class ConversationFlowIT extends IntegrationTestBase {
         var realMapper = sqlSession.getMapper(MessageMapper.class);
         Mockito.doAnswer(invocation -> {
             int rows = realMapper.finishAssistant(invocation.getArgument(0), invocation.getArgument(1),
-                    invocation.getArgument(2), invocation.getArgument(3), invocation.getArgument(4));
+                    invocation.getArgument(2), invocation.getArgument(3), invocation.getArgument(4), invocation.getArgument(5));
             saving.countDown();
             if (!release.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("等待终态事务释放超时");
             return rows;
         }).when(messages).finishAssistant(ArgumentMatchers.anyLong(), ArgumentMatchers.eq(user.getId()),
-                ArgumentMatchers.eq(id), ArgumentMatchers.anyString(), ArgumentMatchers.eq(2));
+                ArgumentMatchers.eq(id), ArgumentMatchers.anyString(), ArgumentMatchers.eq(2), ArgumentMatchers.eq("[]"));
         var completed = messageService.createStream(actor, chatRequest(id, "问题")).collectList().toFuture();
         try (var pool = Executors.newSingleThreadExecutor()) {
             assertThat(saving.await(5, TimeUnit.SECONDS)).isTrue();
@@ -632,7 +654,7 @@ class ConversationFlowIT extends IntegrationTestBase {
         var failure = new IllegalStateException("模拟终态保存失败");
         Mockito.doAnswer(invocation -> {
             int rows = realMapper.finishAssistant(invocation.getArgument(0), invocation.getArgument(1),
-                    invocation.getArgument(2), invocation.getArgument(3), invocation.getArgument(4));
+                    invocation.getArgument(2), invocation.getArgument(3), invocation.getArgument(4), invocation.getArgument(5));
             if (commitFailure) {
                 TransactionSynchronizationManager.registerSynchronization(
                         new TransactionSynchronization() {
@@ -645,7 +667,7 @@ class ConversationFlowIT extends IntegrationTestBase {
             }
             throw failure;
         }).when(messages).finishAssistant(ArgumentMatchers.anyLong(), ArgumentMatchers.anyLong(),
-                ArgumentMatchers.anyLong(), ArgumentMatchers.anyString(), ArgumentMatchers.anyInt());
+                ArgumentMatchers.anyLong(), ArgumentMatchers.anyString(), ArgumentMatchers.anyInt(), ArgumentMatchers.anyString());
 
         var flow = messageService.createStream(new CurrentActor(user.getId()), chatRequest(id, "问题"));
         Assertions.assertThatThrownBy(() -> flow.collectList().block(Duration.ofSeconds(5)))
@@ -656,9 +678,10 @@ class ConversationFlowIT extends IntegrationTestBase {
         Mockito.verify(messages, Mockito.times(2)).insert(inserted.capture());
         var answer = inserted.getAllValues().stream().filter(message -> message.getRole() == 2).findFirst().orElseThrow();
         assertThat(answer.getGenerationStatus()).isEqualTo(1);
+        assertThat(answer.getToolCalls()).isNull();
         assertThat(jdbc.queryForObject("SELECT message_count FROM conversations WHERE id=?", Integer.class, id)).isEqualTo(2);
         Mockito.verify(messages).finishAssistant(answer.getId(), user.getId(), id,
-                ExternalAiStubConfig.FIXED_REPLY, 2);
+                ExternalAiStubConfig.FIXED_REPLY, 2, "[]");
         conversationService.delete(new CurrentActor(user.getId()), id);
     }
 

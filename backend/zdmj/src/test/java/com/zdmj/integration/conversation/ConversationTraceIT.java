@@ -229,7 +229,7 @@ class ConversationTraceIT extends IntegrationTestBase {
         doAnswer(invocation -> {
             saveTraces.add(String.valueOf(MDC.get(TraceIdAccessor.KEY)));
             throw new IllegalStateException("trace-test-save-failure");
-        }).when(mapper).finishAssistant(any(), any(), any(), any(), anyInt());
+        }).when(mapper).finishAssistant(any(), any(), any(), any(), anyInt(), any());
 
         var subscription = messages.createStream(new CurrentActor(user.getId()), new ChatStreamRequest(id, "追踪测试"))
                 .contextWrite(context -> context.put(TraceIdAccessor.KEY, traceId))
@@ -269,8 +269,8 @@ class ConversationTraceIT extends IntegrationTestBase {
         doAnswer(invocation -> {
             saveTraces.add(String.valueOf(MDC.get(TraceIdAccessor.KEY)));
             return real.finishAssistant(invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2),
-                    invocation.getArgument(3), invocation.getArgument(4));
-        }).when(mapper).finishAssistant(any(), any(), any(), any(), anyInt());
+                    invocation.getArgument(3), invocation.getArgument(4), invocation.getArgument(5));
+        }).when(mapper).finishAssistant(any(), any(), any(), any(), anyInt(), any());
     }
 
     private long createConversation(String token) throws Exception {

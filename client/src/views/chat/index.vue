@@ -257,6 +257,7 @@ const handleSend = async () => {
     role: 1, // 1=user, 2=assistant
     sequence: 0,
     content: userText,
+    toolCalls: [],
     createdAt: new Date().toISOString()
   };
   messageList.value.push(tempUserMsg);
@@ -272,6 +273,7 @@ const handleSend = async () => {
     role: 2, // 1=user, 2=assistant
     sequence: 0,
     content: '',
+    toolCalls: [],
     thinking: true, // 初始状态为思考中
     createdAt: new Date().toISOString()
   };
