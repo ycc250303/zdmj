@@ -11,7 +11,6 @@ import io.micrometer.observation.contextpropagation.ObservationThreadLocalAccess
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -23,21 +22,28 @@ import org.springframework.ai.chat.observation.ChatModelObservationContext;
 import org.springframework.ai.embedding.observation.EmbeddingModelObservationContext;
 import org.springframework.ai.tool.observation.ToolCallingObservationContext;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.micrometer.observation.autoconfigure.ObservationHandlerGroup;
+import org.springframework.context.annotation.Bean;
 import org.springframework.stereotype.Component;
 import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.util.Assert;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * 筛选核心 AI 业务、模型及工具观测，并映射输入输出和公共关联属性。
- * 内容默认关闭；开启后执行基础脱敏和长度限制，不采集客户端配置及认证信息。
+ * 保留 Spring AI 原生模型与工具观测，补充业务关联、提示词版本及 Langfuse 内容映射。
+ * 模型参数和用量由 Spring AI 提供；正文默认关闭，开启后统一脱敏和截断。
  */
 @Component
-public final class AiObservations implements ObservationFilter, ObservationPredicate, ObservationHandler<Context>, Ordered {
+@Order(Ordered.HIGHEST_PRECEDENCE)
+public final class AiObservations implements ObservationFilter, ObservationPredicate, ObservationHandler<Context> {
+
+    private static final String PROMPT_NAME = "langfuse.observation.prompt.name";
+    private static final String PROMPT_VERSION = "langfuse.observation.prompt.version";
 
     private static final Set<String> BUSINESS_OPERATIONS = Set.of(
             "answer-conversation", "retrieve-knowledge", "retrieve-report-knowledge",
-            "generate-text", "generate-structured", "generate-stream", "test-model-connection");
+            "generate-text", "generate-structured", "career-agent", "test-model-connection");
 
     // 共享的键值对
     private static final Set<String> SHARED_KEYS = Set.of(
@@ -125,6 +131,42 @@ public final class AiObservations implements ObservationFilter, ObservationPredi
     }
 
     /**
+     * 为当前业务观测保存本次模型生成使用的提示词版本，无返回值。
+     * @param observation 模型调用所属的业务观测
+     * @param name 提示词完整名称
+     * @param version 本次实际渲染的版本号
+     */
+    public void associatePrompt(Observation observation, String name, int version) {
+        observation.getContext().put(PROMPT_NAME, name);
+        observation.getContext().put(PROMPT_VERSION, Integer.toString(version));
+    }
+
+    /**
+     * 判断是否允许采集正文，流式调用方据此决定是否累计观测输出，无参数。
+     * @return 开启受控正文采集时返回真
+     */
+    public boolean isCaptureContentEnabled() {
+        return captureContent;
+    }
+
+    /**
+     * 记录流式生成的结束状态和已生成正文，并关闭本次观测，无返回值。
+     * @param observation 本次订阅的生成观测
+     * @param status Agent 结束状态
+     * @param response 已累计的正文，无需记录输出时为空
+     */
+    public void stopStream(Observation observation, String status, CharSequence response) {
+        try {
+            observation.highCardinalityKeyValue("langfuse.observation.metadata.status", status);
+            if (response != null && !response.isEmpty()) {
+                output(observation.getContext(), response.toString());
+            }
+        } finally {
+            observation.stop();
+        }
+    }
+
+    /**
      * 按内容采集配置记录业务输入。
      *
      * @param context 当前观测上下文
@@ -153,10 +195,21 @@ public final class AiObservations implements ObservationFilter, ObservationPredi
      */
     @Override
     public boolean test(String name, Context context) {
-        return context instanceof ChatModelObservationContext
-                || context instanceof EmbeddingModelObservationContext
-                || context instanceof ToolCallingObservationContext
-                || (name != null && BUSINESS_OPERATIONS.contains(name));
+        return nativeType(context) != null || (name != null && BUSINESS_OPERATIONS.contains(name));
+    }
+
+    /**
+     * 将 Spring AI 观测类型映射为 Langfuse 类型，业务观测使用创建时指定的类型。
+     * @param context 当前观测上下文
+     * @return 框架观测的类型，业务或其他观测返回空值
+     */
+    private String nativeType(Context context) {
+        return switch (context) {
+            case ChatModelObservationContext ignored -> "generation";
+            case EmbeddingModelObservationContext ignored -> "embedding";
+            case ToolCallingObservationContext ignored -> "tool";
+            default -> null;
+        };
     }
 
     /**
@@ -168,6 +221,16 @@ public final class AiObservations implements ObservationFilter, ObservationPredi
     @Override
     public boolean supportsContext(Context context) {
         return test(context.getName(), context);
+    }
+
+    /**
+     * 将父级恢复处理器单独分组，使其在 Spring Boot 的追踪处理器创建调用记录前执行。
+     *
+     * @return 仅包含 AI 观测处理器的分组
+     */
+    @Bean
+    static ObservationHandlerGroup aiObservationHandlerGroup() {
+        return ObservationHandlerGroup.of(AiObservations.class);
     }
 
     /**
@@ -188,13 +251,18 @@ public final class AiObservations implements ObservationFilter, ObservationPredi
     }
 
     /**
-     * 指定父级恢复先于框架追踪处理器执行，无输入参数。
+     * 工具内的查询向量化与检索共享工具父级，独立检索保留当前观测层级。
      *
-     * @return 最高处理优先级
+     * @param registry 当前检索使用的观测注册器
+     * @return 向量化期间使用的作用域，关闭后恢复检索上下文
      */
-    @Override
-    public int getOrder() {
-        return Ordered.HIGHEST_PRECEDENCE;
+    public Observation.Scope openEmbeddingScope(ObservationRegistry registry) {
+        var retrieval = registry.getCurrentObservation();
+        if (retrieval != null && retrieval.getContext().getParentObservation() instanceof Observation tool
+                && tool.getContext() instanceof ToolCallingObservationContext) {
+            return tool.openScope();
+        }
+        return Observation.Scope.NOOP;
     }
 
     /**
@@ -208,6 +276,16 @@ public final class AiObservations implements ObservationFilter, ObservationPredi
         // 1.从最近的父级继承公共关联字段，不继承步骤类型和正文。
         var parent = context.getParentObservation();
         while (parent != null) {
+            // 2.仅模型生成观测继承最近一次调用的模板，避免在检索和回答间串用版本
+            if (context instanceof ChatModelObservationContext
+                    && context.getHighCardinalityKeyValue(PROMPT_NAME) == null) {
+                String name = parent.getContextView().get(PROMPT_NAME);
+                if (name != null) {
+                    String version = parent.getContextView().get(PROMPT_VERSION);
+                    context.addHighCardinalityKeyValue(KeyValue.of(PROMPT_NAME, name));
+                    context.addHighCardinalityKeyValue(KeyValue.of(PROMPT_VERSION, version));
+                }
+            }
             for (KeyValue value : parent.getContextView().getHighCardinalityKeyValues()) {
                 if (SHARED_KEYS.contains(value.getKey())
                         && context.getHighCardinalityKeyValue(value.getKey()) == null) {
@@ -219,33 +297,39 @@ public final class AiObservations implements ObservationFilter, ObservationPredi
         context.addHighCardinalityKeyValue(
                 KeyValue.of("langfuse.environment", environment));
 
-        // 2.保留 Spring AI 原生模型、参数及用量，补充类型和消息正文。
+        // 3.业务观测保持创建时的类型和正文，框架观测只补充 Langfuse 映射。
+        String type = nativeType(context);
+        if (type == null) {
+            return context;
+        }
+        context.addHighCardinalityKeyValue(KeyValue.of("langfuse.observation.type", type));
         if (context instanceof ChatModelObservationContext model) {
-            context.addHighCardinalityKeyValue(
-                    KeyValue.of("langfuse.observation.type", "generation"));
-            if (captureContent) {
-                input(context, messages(model.getRequest().getInstructions()));
-                // 失败或取消时，框架允许没有最终响应。
-                if (model.getResponse() != null) {
-                    output(context, messages(model.getResponse().getResults()
-                            .stream()
-                            .map(result -> result.getOutput())
-                            .toList()));
-                }
+            // 1.供应商缺失用量时框架可能返回全零，不能将它当作已确认的消耗
+            var usage = model.getResponse() == null ? null : model.getResponse().getMetadata().getUsage();
+            boolean available = usage != null && usage.getTotalTokens() != null && usage.getTotalTokens() > 0;
+            context.addHighCardinalityKeyValue(KeyValue.of(
+                    "langfuse.observation.metadata.usageAvailable", Boolean.toString(available)));
+        }
+        if (!captureContent) {
+            return context;
+        }
+        // 4.仅映射框架已产生的输入输出，模型参数和用量保留原生属性。
+        if (context instanceof ChatModelObservationContext model) {
+            input(context, messages(model.getRequest().getInstructions()));
+            // 失败或取消时，框架允许没有最终响应。
+            if (model.getResponse() != null) {
+                output(context, messages(model.getResponse().getResults()
+                        .stream().map(result -> result.getOutput()).toList()));
             }
         } else if (context instanceof EmbeddingModelObservationContext embedding) {
-            context.addHighCardinalityKeyValue(
-                    KeyValue.of("langfuse.observation.type", "embedding"));
             input(context, embedding.getRequest().getInstructions());
-            if (captureContent && embedding.getResponse() != null) {
+            if (embedding.getResponse() != null) {
                 output(context, Map.of(
                         "count", embedding.getResponse().getResults().size(),
                         "dimensions", embedding.getResponse().getResults().stream()
                                 .map(result -> result.getOutput().length).toList()));
             }
         } else if (context instanceof ToolCallingObservationContext tool) {
-            context.addHighCardinalityKeyValue(
-                    KeyValue.of("langfuse.observation.type", "tool"));
             input(context, tool.getToolCallArguments());
             if (tool.getToolCallResult() != null) {
                 output(context, tool.getToolCallResult());
@@ -274,13 +358,12 @@ public final class AiObservations implements ObservationFilter, ObservationPredi
                 continue;
             }
 
-            // 2.仅采集消息白名单字段，正文允许在工具调用消息中为空。
+            // 2.仅采集消息白名单字段，工具调用没有正文时保持原有 JSON 空值。
             Map<String, Object> item = new LinkedHashMap<>();
-            item.put("role", message.getMessageType()
-                    .name().toLowerCase(Locale.ROOT));
-            item.put("content", message.getText());
-            if (message instanceof AssistantMessage assistant
-                    && !assistant.getToolCalls().isEmpty()) {
+            item.put("role", message.getMessageType().getValue());
+            String text = message.getText();
+            if (message instanceof AssistantMessage assistant && assistant.hasToolCalls()) {
+                item.put("content", "".equals(text) ? null : text);
                 item.put("tool_calls", assistant.getToolCalls().stream()
                         .map(call -> Map.of(
                                 "id", call.id(),
@@ -289,6 +372,8 @@ public final class AiObservations implements ObservationFilter, ObservationPredi
                                         "name", call.name(),
                                         "arguments", call.arguments())))
                         .toList());
+            } else {
+                item.put("content", text);
             }
             result.add(item);
         }

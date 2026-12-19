@@ -20,10 +20,19 @@ public interface MessageMapper extends BaseMapper<Message> {
     /** 会话行锁内检查是否已有生成中的回复。 */
     boolean hasProcessing(@Param("userId") Long userId, @Param("conversationId") Long conversationId);
 
-    /** 仅将生成中的助手回复转换为终态，同时保存内容；返回实际更新行数。 */
+    /**
+     * 将生成中的助手回复转为终态，同时保存正文和工具记录。
+     * @param id 助手消息编号
+     * @param userId 所属用户编号
+     * @param conversationId 所属会话编号
+     * @param content 已收到的回答正文
+     * @param generationStatus 目标终态码
+     * @param toolCalls 按调用序号排列的工具记录 JSON 数组
+     * @return 实际更新行数
+     */
     int finishAssistant(@Param("id") Long id, @Param("userId") Long userId,
             @Param("conversationId") Long conversationId, @Param("content") String content,
-            @Param("generationStatus") int generationStatus);
+            @Param("generationStatus") int generationStatus, @Param("toolCalls") String toolCalls);
 
     /** 单实例启动时将进程中断留下的生成状态转为失败，保留现有内容。 */
     int recoverInterrupted();

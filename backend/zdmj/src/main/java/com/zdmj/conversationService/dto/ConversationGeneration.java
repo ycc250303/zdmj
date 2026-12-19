@@ -1,6 +1,10 @@
 package com.zdmj.conversationService.dto;
 
+import com.zdmj.agentService.api.ToolCallRecord;
 import com.zdmj.common.context.CurrentActor;
+import com.zdmj.conversationService.entity.Message;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
@@ -24,12 +28,14 @@ public final class ConversationGeneration {
     private final long startedNanos = System.nanoTime();
     /** 已接收的增量正文，由消息服务同步访问，不输出日志。 */
     private final StringBuilder full = new StringBuilder(256);
+    /** 按本轮调用序号排列的最新工具快照，与正文共用本轮生成锁。 */
+    private final Map<Integer, ToolCallRecord> toolCalls = new TreeMap<>();
     /** 删除提交后的通知，同时表达删除状态，取消订阅不会改变它。 */
     private final CompletableFuture<Void> deletion = new CompletableFuture<>();
     /** 下游是否取消；准备与取消操作共同使用本对象的同步锁。 */
     @Setter private volatile boolean cancelled;
     /** 结束保存的原始异常，存在时保留活动登记及已接收内容。 */
     @Setter private volatile RuntimeException persistenceFailure;
-    /** 准备事务已提交的问答与配置；尚未完成准备时为空。 */
-    @Setter private PreparedConversationMessages prepared;
+    /** 已提交的助手占位消息，准备事务提交前为空，结束时据此保存回复。 */
+    @Setter private Message assistantMessage;
 }

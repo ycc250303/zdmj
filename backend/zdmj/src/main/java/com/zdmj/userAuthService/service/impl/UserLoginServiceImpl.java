@@ -1,7 +1,7 @@
 package com.zdmj.userAuthService.service.impl;
 
-import com.zdmj.userAuthService.api.AccountProfileUpdate;
-import com.zdmj.userAuthService.api.AccountProfileUpdater;
+import com.zdmj.userAuthService.dto.UserUpdateRequest;
+import com.zdmj.userAuthService.service.UserLoginService;
 import com.zdmj.common.context.CurrentActor;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
@@ -16,11 +16,9 @@ import com.zdmj.userAuthService.dto.UserLoginRequest;
 import com.zdmj.userAuthService.dto.UserLoginResponse;
 import com.zdmj.userAuthService.dto.UserRegisterRequest;
 import com.zdmj.userAuthService.dto.UserResetPasswordRequest;
-import com.zdmj.userAuthService.dto.UserUpdateRequest;
 import com.zdmj.userAuthService.entity.User;
 import com.zdmj.userAuthService.mapper.UserMapper;
 import com.zdmj.userAuthService.enums.VerificationCodeScene;
-import com.zdmj.userAuthService.service.UserLoginService;
 import com.zdmj.userAuthService.service.VerificationCodeService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -36,7 +34,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Slf4j
 @RequiredArgsConstructor
 @Service
-public class UserLoginServiceImpl implements UserLoginService, AccountProfileUpdater {
+public class UserLoginServiceImpl implements UserLoginService {
 
     private final UserMapper userMapper;
 
@@ -46,13 +44,6 @@ public class UserLoginServiceImpl implements UserLoginService, AccountProfileUpd
     private final JwtSessionStore jwtSessionStore;
     private final JwtTokenService jwtTokenService;
     private final Clock clock;
-
-    @Override
-    @Transactional(rollbackFor = Exception.class)
-    public void synchronizeProfile(CurrentActor actor, AccountProfileUpdate update) {
-        updateProfile(actor, actor.userId(), new UserUpdateRequest(
-                update.name(), update.phone(), update.website(), update.preferredWorkCity()));
-    }
 
     /**
      * 注册用户

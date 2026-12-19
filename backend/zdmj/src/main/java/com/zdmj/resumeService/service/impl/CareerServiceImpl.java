@@ -4,7 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.common.model.CreateGroup;
-import com.zdmj.resumeService.dto.CareerRequest;
+import com.zdmj.resumeService.dto.ResumeCareer;
 import com.zdmj.resumeService.entity.Career;
 import com.zdmj.resumeService.mapper.CareerMapper;
 import com.zdmj.resumeService.service.CareerService;
@@ -28,15 +28,16 @@ public class CareerServiceImpl implements CareerService {
     private final Clock clock;
     private final ResumeSectionValidator sectionValidator;
 
+    /** {@inheritDoc} */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void replaceAll(CurrentActor actor, List<CareerRequest> incoming) {
+    public void replaceAll(CurrentActor actor, List<ResumeCareer> incoming) {
         Long userId = actor.userId();
         Objects.requireNonNull(incoming, "栏目列表不能为空");
         List<Career> existing = careerMapper.selectByUserId(userId);
         Map<Long, Career> owned = sectionValidator.indexById(existing, Career::getId);
-        Set<Long> ids = sectionValidator.incomingIds(incoming, CareerRequest::id);
-        for (CareerRequest dto : incoming) {
+        Set<Long> ids = sectionValidator.incomingIds(incoming, ResumeCareer::id);
+        for (ResumeCareer dto : incoming) {
             sectionValidator.validateForSave(dto, CreateGroup.class);
             ExperienceDateValidator.rejectIfEndBeforeStart(dto.startDate(), dto.endDate(), ErrorCode.CAREER_LEAVE_TIME_INVALID);
             if (dto.id() != null && !owned.containsKey(dto.id())) {
@@ -49,7 +50,7 @@ public class CareerServiceImpl implements CareerService {
                         .eq(Career::getId, item.getId()).eq(Career::getUserId, userId)));
             }
         }
-        for (CareerRequest dto : incoming) {
+        for (ResumeCareer dto : incoming) {
             if (dto.id() == null) {
                 Career item = new Career();
                 item.setUserId(userId);

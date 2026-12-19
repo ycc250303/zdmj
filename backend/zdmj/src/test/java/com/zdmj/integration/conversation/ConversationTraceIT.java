@@ -6,6 +6,7 @@ import reactor.core.scheduler.Schedulers;
 
 import com.jayway.jsonpath.JsonPath;
 import com.zdmj.common.context.CurrentActor;
+import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.conversationService.dto.ChatStreamRequest;
 import com.zdmj.conversationService.mapper.MessageMapper;
 import com.zdmj.conversationService.service.MessageService;
@@ -83,7 +84,7 @@ class ConversationTraceIT extends IntegrationTestBase {
     }
 
     @Test
-    void 完整HTTP回复_检索模型回调及提交日志关联响应编号(CapturedOutput output) throws Exception {
+    void 完整HTTP回复_模型回调及提交日志关联响应编号(CapturedOutput output) throws Exception {
         String token = jwt.authorize(users.createPair().userA());
         long id = createConversation(token);
         stubModel(false);
@@ -100,7 +101,6 @@ class ConversationTraceIT extends IntegrationTestBase {
                     Integer.class, id)).isEqualTo(2);
             assertGenerationLog(output, traceId, id, "会话生成保存完成", "status=COMPLETED");
             assertThat(output.getAll().lines().filter(line -> line.contains("[requestId=" + traceId + "]")))
-                    .anyMatch(line -> line.contains("RAG 检索完成"))
                     .anyMatch(line -> line.contains("HTTP 请求进入异步处理"))
                     .noneMatch(line -> line.contains("operationId="));
         }
@@ -121,6 +121,32 @@ class ConversationTraceIT extends IntegrationTestBase {
             assertThat(JsonPath.<String>read(response.body(), "$.traceId")).isEqualTo(traceId);
             assertThat(saveTraces).containsExactly(traceId);
             assertGenerationLog(output, traceId, id, "会话生成保存完成", "status=FAILED");
+        }
+    }
+
+    @Test
+    void 首段正文后模型失败_返回唯一错误事件并保留原请求编号和部分回复() throws Exception {
+        String token = jwt.authorize(users.createPair().userA());
+        long id = createConversation(token);
+        doReturn(Flux.just(reply()).concatWith(Flux.error(new IllegalStateException("内部模型错误"))))
+                .when(model).stream(any(Prompt.class));
+        captureSaveTrace();
+
+        try (var client = HttpClient.newHttpClient()) {
+            var response = client.send(request(token, id), HttpResponse.BodyHandlers.ofString());
+            assertThat(response.statusCode()).isEqualTo(200);
+            assertThat(response.headers().firstValue("X-Accel-Buffering")).contains("no");
+            assertThat(response.body().lines().filter(line -> line.startsWith("event:")))
+                    .containsExactly("event:delta", "event:error");
+            assertThat(response.body()).doesNotContain("内部模型错误");
+            var data = response.body().lines().filter(line -> line.startsWith("data:")).toList();
+            String error = data.getLast().substring("data:".length());
+            assertThat(JsonPath.<Integer>read(error, "$.code")).isEqualTo(ErrorCode.SYSTEM_EXCEPTION.getCode());
+            assertThat(JsonPath.<String>read(error, "$.detail")).isEqualTo(ErrorCode.SYSTEM_EXCEPTION.getMessage());
+            assertThat(JsonPath.<String>read(error, "$.traceId")).isEqualTo(traceId(response));
+            assertThat(saveTraces).containsExactly(traceId(response));
+            assertThat(jdbc.queryForMap("SELECT content,generation_status FROM messages WHERE conversation_id=? AND role=2", id))
+                    .containsEntry("content", "追踪回复").containsEntry("generation_status", 3);
         }
     }
 
@@ -230,7 +256,7 @@ class ConversationTraceIT extends IntegrationTestBase {
         doAnswer(invocation -> {
             saveTraces.add(String.valueOf(MDC.get(TraceIdAccessor.KEY)));
             throw new IllegalStateException("trace-test-save-failure");
-        }).when(mapper).finishAssistant(any(), any(), any(), any(), anyInt());
+        }).when(mapper).finishAssistant(any(), any(), any(), any(), anyInt(), any());
 
         var subscription = messages.createStream(new CurrentActor(user.getId()), new ChatStreamRequest(id, "追踪测试"))
                 .contextWrite(context -> context.put(TraceIdAccessor.KEY, traceId))
@@ -270,8 +296,8 @@ class ConversationTraceIT extends IntegrationTestBase {
         doAnswer(invocation -> {
             saveTraces.add(String.valueOf(MDC.get(TraceIdAccessor.KEY)));
             return real.finishAssistant(invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2),
-                    invocation.getArgument(3), invocation.getArgument(4));
-        }).when(mapper).finishAssistant(any(), any(), any(), any(), anyInt());
+                    invocation.getArgument(3), invocation.getArgument(4), invocation.getArgument(5));
+        }).when(mapper).finishAssistant(any(), any(), any(), any(), anyInt(), any());
     }
 
     private long createConversation(String token) throws Exception {

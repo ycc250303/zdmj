@@ -1,15 +1,16 @@
 package com.zdmj.integration.ai;
 
 import com.jayway.jsonpath.JsonPath;
-import com.zdmj.aiService.api.ModelGateway;
-import com.zdmj.aiService.api.UserLlmConfigChecker;
-import com.zdmj.aiService.api.ModelRequest;
-import com.zdmj.aiService.enums.ModelCode;
-import com.zdmj.aiService.service.impl.ModelGatewayImpl;
-import com.zdmj.aiService.support.ModelClientFactory;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
+import com.zdmj.modelService.api.ModelGateway;
+import com.zdmj.modelService.api.ModelRequest;
+import com.zdmj.modelService.api.PromptSpec;
+import com.zdmj.modelService.api.UserLlmConfigChecker;
+import com.zdmj.modelService.enums.ModelCode;
+import com.zdmj.modelService.service.impl.ModelGatewayImpl;
+import com.zdmj.modelService.support.ModelClientFactory;
 import com.zdmj.testsupport.ApiClient;
 import com.zdmj.testsupport.DatabaseCleaner;
 import com.zdmj.testsupport.IntegrationTestBase;
@@ -33,6 +34,7 @@ import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.chat.prompt.ChatOptions;
+import org.springframework.ai.tool.ToolCallback;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -230,7 +232,7 @@ class UserLlmConfigFlowIT extends IntegrationTestBase {
         assertThat(response.getResponse().getContentAsString()).doesNotContain("configured-secret", "damaged-ciphertext");
         assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM messages WHERE conversation_id=?", Integer.class, id)).isZero();
         assertThat(jdbcTemplate.queryForMap("SELECT * FROM conversations WHERE id=?", id)).isEqualTo(before);
-        verify(testModelGateway, never()).stream(any(), any());
+        verify(testModelGateway, never()).getChatModel(any());
     }
 
     @Test
@@ -242,7 +244,7 @@ class UserLlmConfigFlowIT extends IntegrationTestBase {
         ApiClient.assertProblem(sendMessage(token, otherId), 403, ErrorCode.NO_PERMISSION.getCode());
         verify(configChecker, times(1)).requireConfig(actor);
         assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM messages", Integer.class)).isZero();
-        verify(testModelGateway, never()).stream(any(), any());
+        verify(testModelGateway, never()).getChatModel(any());
     }
 
     @Test
@@ -252,13 +254,15 @@ class UserLlmConfigFlowIT extends IntegrationTestBase {
         ApiClient.assertProblem(sendMessage(token, otherId), 403, ErrorCode.NO_PERMISSION.getCode());
         verify(configChecker, never()).requireConfig(any());
         assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM messages", Integer.class)).isZero();
-        verify(testModelGateway, never()).stream(any(), any());
+        verify(testModelGateway, never()).getChatModel(any());
     }
 
     @Test
     void 配置通过后会话成功_删除配置后下一轮拒绝_保留原问答() throws Exception {
         putConfig("deepseek-flash", "configured-secret");
-        when(testModelGateway.stream(any(), any())).thenReturn(Flux.just("固定回复"));
+        when(testModelGateway.getChatModel(any())).thenReturn(probe);
+        when(probe.stream(any(Prompt.class))).thenReturn(Flux.just(
+                new ChatResponse(List.of(new Generation(new AssistantMessage("固定回复"))))));
         long id = createConversation(token);
         var response = sendMessage(token, id);
         assertThat(response.getResponse().getStatus()).isEqualTo(200);
@@ -267,7 +271,7 @@ class UserLlmConfigFlowIT extends IntegrationTestBase {
         ApiClient.requireOk(api.delete(token, "/users/llm-config"));
         ApiClient.assertProblem(sendMessage(token, id), 428, 2010);
         assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM messages WHERE conversation_id=?", Integer.class, id)).isEqualTo(2);
-        verify(testModelGateway, times(1)).stream(any(), any());
+        verify(testModelGateway, times(1)).getChatModel(any());
         verify(clients, never()).buildUserModel(any(), any());
     }
 
@@ -338,10 +342,10 @@ class UserLlmConfigFlowIT extends IntegrationTestBase {
                 Integer.class, actor.userId())).isZero();
         assertThat(JsonPath.<Boolean>read(ApiClient.requireOk(api.get(token, "/users/llm-config")),
                 "$.data.configured")).isFalse();
-        assertThatThrownBy(() -> gateway.generate(actor, new ModelRequest("hi", null, null)))
+        assertThatThrownBy(() -> gateway.generate(actor, new ModelRequest("hi", PromptSpec.of("knowledgebase-query-rewrite"))))
                 .isInstanceOfSatisfying(BusinessException.class,
                         failure -> assertThat(failure.getErrorCode()).isEqualTo(ErrorCode.USER_LLM_NOT_CONFIGURED));
-        assertThatThrownBy(() -> gateway.stream(actor, new ModelRequest("hi", null, null)))
+        assertThatThrownBy(() -> gateway.getChatModel(actor))
                 .isInstanceOfSatisfying(BusinessException.class,
                         failure -> assertThat(failure.getErrorCode()).isEqualTo(ErrorCode.USER_LLM_NOT_CONFIGURED));
     }
@@ -535,9 +539,9 @@ class UserLlmConfigFlowIT extends IntegrationTestBase {
 
     private void assertReplies(String expected) {
         realConfigChecker.requireConfig(actor);
-        assertThat(gateway.generate(actor, new ModelRequest("hi", null, null))).isEqualTo(expected);
-        assertThat(gateway.stream(actor, new ModelRequest("hi", null, null))
-                .collectList().block(Duration.ofSeconds(10))).containsExactly(expected);
+        assertThat(gateway.generate(actor, new ModelRequest("hi", PromptSpec.of("knowledgebase-query-rewrite")))).isEqualTo(expected);
+        assertThat(gateway.getChatModel(actor).stream(new Prompt("hi"))
+                .map(reply -> reply.getResult().getOutput().getText()).collectList().block(Duration.ofSeconds(10))).containsExactly(expected);
     }
 
     private static ChatModel modelReplying(String reply) {

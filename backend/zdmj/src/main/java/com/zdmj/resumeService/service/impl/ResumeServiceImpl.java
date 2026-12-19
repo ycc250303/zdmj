@@ -2,12 +2,15 @@ package com.zdmj.resumeService.service.impl;
 
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
-import com.zdmj.aiService.api.ModelGateway;
-import com.zdmj.aiService.api.UserLlmConfigChecker;
-import com.zdmj.aiService.api.ModelRequest;
+
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
+import com.zdmj.modelService.api.ModelGateway;
+import com.zdmj.modelService.api.ModelRequest;
+import com.zdmj.modelService.api.PromptName;
+import com.zdmj.modelService.api.PromptSpec;
+import com.zdmj.modelService.api.UserLlmConfigChecker;
 import com.zdmj.common.document.DocumentTextExtractor;
 import com.zdmj.resumeService.dto.*;
 import com.zdmj.resumeService.dto.ResumeImportAwardItem;
@@ -24,8 +27,8 @@ import com.zdmj.resumeService.service.ProjectExperienceService;
 import com.zdmj.resumeService.service.ResumeSectionValidator;
 import com.zdmj.resumeService.service.ResumeService;
 import com.zdmj.resumeService.service.SkillService;
-import com.zdmj.userAuthService.api.AccountProfileUpdate;
-import com.zdmj.userAuthService.api.AccountProfileUpdater;
+import com.zdmj.userAuthService.dto.UserUpdateRequest;
+import com.zdmj.userAuthService.service.UserLoginService;
 import java.io.IOException;
 import java.io.InputStream;
 import java.time.LocalDate;
@@ -54,8 +57,6 @@ public class ResumeServiceImpl implements ResumeService {
     /** 上传文件最大提取长度，按 UTF-16 代码单元计数。 */
     private static final int REQUEST_FILE_MAX_EXTRACTED_CHARS = 100_000;
 
-    private static final String IMPORT_PROMPT = "resume-import-parse";
-
     private static final Pattern PRESENT_END = Pattern.compile("^(至今|现在|present|current|now)$",
             Pattern.CASE_INSENSITIVE);
 
@@ -65,7 +66,7 @@ public class ResumeServiceImpl implements ResumeService {
     private final AwardService awardService;
     private final SkillService skillService;
     private final ResumeMapper resumeMapper;
-    private final AccountProfileUpdater userService;
+    private final UserLoginService userService;
     private final ModelGateway modelGateway;
     private final UserLlmConfigChecker configChecker;
     private final ResumeSectionValidator sectionValidator;
@@ -104,44 +105,50 @@ public class ResumeServiceImpl implements ResumeService {
         return toContentResponse(resumeMapper.selectContentByUserId(userId));
     }
 
+    /** {@inheritDoc} */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public ResumeContentResponse saveSkills(CurrentActor actor, List<SkillRequest> items) {
+    public ResumeContentResponse saveSkills(CurrentActor actor, List<ResumeSkill> items) {
         skillService.replaceAll(actor, items);
         return toContentResponse(resumeMapper.selectContentByUserId(actor.userId()));
     }
 
+    /** {@inheritDoc} */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public ResumeContentResponse saveEducations(CurrentActor actor, List<EducationRequest> items) {
+    public ResumeContentResponse saveEducations(CurrentActor actor, List<ResumeEducation> items) {
         educationService.replaceAll(actor, items);
         return toContentResponse(resumeMapper.selectContentByUserId(actor.userId()));
     }
 
+    /** {@inheritDoc} */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public ResumeContentResponse saveCareers(CurrentActor actor, List<CareerRequest> items) {
+    public ResumeContentResponse saveCareers(CurrentActor actor, List<ResumeCareer> items) {
         careerService.replaceAll(actor, items);
         return toContentResponse(resumeMapper.selectContentByUserId(actor.userId()));
     }
 
+    /** {@inheritDoc} */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public ResumeContentResponse saveProjects(CurrentActor actor, List<ProjectExperienceRequest> items) {
+    public ResumeContentResponse saveProjects(CurrentActor actor, List<ResumeProject> items) {
         projectExperienceService.replaceAll(actor, items);
         return toContentResponse(resumeMapper.selectContentByUserId(actor.userId()));
     }
 
+    /** {@inheritDoc} */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public ResumeContentResponse saveAwards(CurrentActor actor, List<AwardRequest> items) {
+    public ResumeContentResponse saveAwards(CurrentActor actor, List<ResumeAward> items) {
         awardService.replaceAll(actor, items);
         return toContentResponse(resumeMapper.selectContentByUserId(actor.userId()));
     }
 
+    /** {@inheritDoc} */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public ResumeContentResponse savePersonalInfo(CurrentActor actor, ResumePersonalInfoDTO info) {
+    public ResumeContentResponse savePersonalInfo(CurrentActor actor, ResumePersonalInfo info) {
         sectionValidator.validateForSave(info);
         syncPersonalInfo(actor, info);
         return toContentResponse(resumeMapper.selectContentByUserId(actor.userId()));
@@ -169,13 +176,13 @@ public class ResumeServiceImpl implements ResumeService {
         if (row == null) {
             return null;
         }
-        ResumePersonalInfoDTO info = new ResumePersonalInfoDTO(row.getPersonalName(), row.getPersonalPhone(),
+        ResumePersonalInfo info = new ResumePersonalInfo(row.getPersonalName(), row.getPersonalPhone(),
                 row.getPersonalWebsite(), row.getPreferredWorkCity());
-        return new ResumeContentResponse(readSection(row.getSkills(), SkillResponse.class),
-                readSection(row.getEducations(), EducationRequest.class),
-                readSection(row.getCareers(), CareerRequest.class),
-                readSection(row.getProjects(), ProjectExperienceRequest.class),
-                readSection(row.getAwards(), AwardRequest.class), info);
+        return new ResumeContentResponse(readSection(row.getSkills(), ResumeSkill.class),
+                readSection(row.getEducations(), ResumeEducation.class),
+                readSection(row.getCareers(), ResumeCareer.class),
+                readSection(row.getProjects(), ResumeProject.class),
+                readSection(row.getAwards(), ResumeAward.class), info);
     }
 
     /**
@@ -197,14 +204,19 @@ public class ResumeServiceImpl implements ResumeService {
         }
     }
 
-    private void syncPersonalInfo(CurrentActor actor, ResumePersonalInfoDTO info) {
+    /**
+     * 在简历保存事务中同步当前用户提供的账户资料，无返回值。
+     * @param actor 已认证操作者
+     * @param info 可选个人资料，未提供时保持账户资料不变
+     */
+    private void syncPersonalInfo(CurrentActor actor, ResumePersonalInfo info) {
         if (info == null) {
             return;
         }
-        AccountProfileUpdate update = new AccountProfileUpdate(info.name(), info.phone(), info.homepageUrl(),
+        UserUpdateRequest update = new UserUpdateRequest(info.name(), info.phone(), info.homepageUrl(),
                 info.preferredWorkCity());
 
-        userService.synchronizeProfile(actor, update);
+        userService.updateProfile(actor, actor.userId(), update);
     }
 
     /**
@@ -215,7 +227,7 @@ public class ResumeServiceImpl implements ResumeService {
      * @return 解析后的简历
      */
     @Override
-    public ResumeImportParseResponse parseImport(CurrentActor actor, ResumeImportParseRequest request) {
+    public ResumeImportParseResponse parseImport(CurrentActor actor, ResumeTextRequest request) {
         Objects.requireNonNull(actor, "actor 不能为空");
         log.info("开始识别简历结构化字段");
 
@@ -236,7 +248,7 @@ public class ResumeServiceImpl implements ResumeService {
         try {
             parsed = modelGateway.generateStructured(
                     actor,
-                    new ModelRequest(sourceText, IMPORT_PROMPT, null), ResumeImportParseResponse.class);
+                    new ModelRequest(sourceText, PromptSpec.of(PromptName.RESUME_IMPORT_PARSE.key())), ResumeImportParseResponse.class);
         } catch (BusinessException e) {
             throw e;
         } catch (IllegalStateException e) {
@@ -287,7 +299,7 @@ public class ResumeServiceImpl implements ResumeService {
      * @return 去除首尾空白后的文本
      * @throws BusinessException 未提供文本或文本为空白
      */
-    private String resolveImportSourceText(ResumeImportParseRequest request) {
+    private String resolveImportSourceText(ResumeTextRequest request) {
         if (request.rawText() != null) {
             String text = request.rawText().trim();
             if (!StringUtils.hasText(text)) {

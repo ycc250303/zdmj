@@ -1,45 +1,53 @@
 package com.zdmj.aiService.api;
 
-import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+
+import com.zdmj.modelService.api.ModelHistoryMessage;
+import com.zdmj.modelService.api.ModelMessageRole;
+import com.zdmj.modelService.api.ModelRequest;
+import com.zdmj.modelService.api.PromptSpec;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 class ModelRequestImmutabilityTest {
     @Test
-    void requestCopiesHistoryAndVariablesAndPreventsMutation() {
+    void requestCopiesVariablesAndPreventsMutation() {
         Map<String, Object> original = new HashMap<>();
         original.put("question", "原始问题");
         original.put("optional", null);
-        var history = new ArrayList<ModelHistoryMessage>();
-        var message = new ModelHistoryMessage(ModelMessageRole.USER, "任务");
-        history.add(message);
-        var text = new ModelRequest("消息", "system", original, history, "生成失败");
+        var text = new ModelRequest("消息", PromptSpec.of("knowledgebase-query-rewrite", original));
         original.clear();
-        history.clear();
-        Map<String, Object> variables = text.promptVars();
+        Map<String, Object> variables = text.prompt().variables();
         assertEquals("原始问题", variables.get("question"));
         assertTrue(variables.containsKey("optional"));
         assertNull(variables.get("optional"));
         assertThrows(UnsupportedOperationException.class, () -> variables.put("question", "修改"));
-        assertEquals(List.of(message), text.history());
-        assertThrows(UnsupportedOperationException.class, () -> text.history().clear());
     }
 
     @Test
-    void nullVariablesRemainNull() {
-        var request = new ModelRequest("消息", "system", null);
-        assertNull(request.promptVars());
-        assertEquals(List.of(), request.history());
-        assertEquals("", request.historyNotice());
+    void requestWithoutVariablesUsesImmutableEmptyMap() {
+        var request = new ModelRequest("消息", PromptSpec.of("knowledgebase-query-rewrite"));
+        assertEquals(Map.of(), request.prompt().variables());
+        assertThrows(UnsupportedOperationException.class,
+                () -> request.prompt().variables().put("context", "资料"));
+    }
+
+    @Test
+    void requestRequiresPromptName() {
+        assertThrows(IllegalArgumentException.class, () -> new ModelRequest("继续", PromptSpec.of(null)));
+        assertThrows(IllegalArgumentException.class, () -> new ModelRequest("继续", PromptSpec.of(" ")));
+    }
+
+    @Test
+    void requestRejectsMissingPromptAndVariableMap() {
+        assertThrows(NullPointerException.class, () -> new ModelRequest("继续", null));
+        assertThrows(NullPointerException.class, () -> PromptSpec.of("knowledgebase-query-rewrite", null));
     }
 
     @Test
     void requestRejectsInvalidHistory() {
-        assertThrows(NullPointerException.class, () -> new ModelRequest("继续", null, null, null, ""));
-        assertThrows(NullPointerException.class, () -> new ModelRequest("继续", null, null, List.of(), null));
         assertThrows(NullPointerException.class, () -> new ModelHistoryMessage(null, "任务"));
         assertThrows(IllegalArgumentException.class,
                 () -> new ModelHistoryMessage(ModelMessageRole.USER, " "));

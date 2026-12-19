@@ -1,13 +1,16 @@
 package com.zdmj.jobService.service.impl;
 
-import com.zdmj.aiService.api.ModelGateway;
-import com.zdmj.aiService.api.ModelRequest;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.jobService.api.JobRole;
 import com.zdmj.jobService.api.JobRoleDetectionResult;
 import com.zdmj.jobService.api.JobRoleDetectionService;
 import com.zdmj.jobService.dto.JobRoleModelResponse;
 import com.zdmj.jobService.dto.JobRoleScore;
+import com.zdmj.modelService.api.ModelGateway;
+import com.zdmj.modelService.api.ModelRequest;
+import com.zdmj.modelService.api.PromptName;
+import com.zdmj.modelService.api.PromptSpec;
+
 import java.util.Locale;
 import java.util.Objects;
 import org.springframework.stereotype.Service;
@@ -21,7 +24,6 @@ import org.springframework.util.StringUtils;
 @Service
 public final class JobRoleDetectionServiceImpl implements JobRoleDetectionService {
 
-    private static final String DETECT_PROMPT = "job-detect";
     private final ModelGateway modelGateway;
 
     static final int KEYWORD_DIRECT_HIT_THRESHOLD = 4;
@@ -44,7 +46,7 @@ public final class JobRoleDetectionServiceImpl implements JobRoleDetectionServic
         }
 
         JobRoleModelResponse result = modelGateway.generateStructured(actor,
-                new ModelRequest(text, DETECT_PROMPT, null), JobRoleModelResponse.class);
+                new ModelRequest(text, PromptSpec.of(PromptName.JOB_DETECT.key())), JobRoleModelResponse.class);
         if (result == null || !StringUtils.hasText(result.roleCode())) {
             throw new IllegalStateException("模型未返回岗位方向");
         }

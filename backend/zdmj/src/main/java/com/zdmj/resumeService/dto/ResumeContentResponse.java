@@ -15,12 +15,12 @@ import java.util.List;
  * @param personalInfo 基本信息（姓名、电话、个人主页、意向工作城市）
  */
 public record ResumeContentResponse(
-        List<SkillResponse> skills,
-        List<EducationRequest> educations,
-        List<CareerRequest> careers,
-        List<ProjectExperienceRequest> projects,
-        List<AwardRequest> awards,
-        ResumePersonalInfoDTO personalInfo) {
+        List<ResumeSkill> skills,
+        List<ResumeEducation> educations,
+        List<ResumeCareer> careers,
+        List<ResumeProject> projects,
+        List<ResumeAward> awards,
+        ResumePersonalInfo personalInfo) {
 
     /** 复制集合结构，保留既有空值和元素语义。 */
     public ResumeContentResponse {

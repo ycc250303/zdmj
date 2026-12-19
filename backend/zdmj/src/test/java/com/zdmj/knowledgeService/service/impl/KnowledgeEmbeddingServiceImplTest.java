@@ -146,8 +146,9 @@ class KnowledgeEmbeddingServiceImplTest {
         verifyNoInteractions(knowledgeVectorMapper);
     }
 
+    /** 验证不存在或不属于当前用户的文档统一返回不可见错误，无参数且无返回值。 */
     @Test
-    void embedNotFound_shouldThrowDocumentNotFound() {
+    void 文档不存在或不属于当前用户_拒绝向量化且无外部操作() {
         when(knowledgeDocumentMapper.findOwned(999L, 1L)).thenReturn(null);
         KnowledgeEmbeddingServiceImpl service = newService();
 
@@ -155,22 +156,8 @@ class KnowledgeEmbeddingServiceImplTest {
 
         assertEquals(ErrorCode.KNOWLEDGE_DOCUMENT_NOT_FOUND.getCode(), ex.getCode());
         verify(knowledgeDocumentMapper).findOwned(999L, 1L);
-        verify(knowledgeVectorMapper, never()).deleteByDocumentIdAndUserId(Mockito.anyLong(), Mockito.anyLong());
-    }
-
-    @Test
-    void 文档属于其他用户_拒绝向量化与删除且不读取文件或调用模型() {
-        KnowledgeDocument document = projectDocument(115L, "https://cdn.example.com/private.pdf");
-        document.setUserId(2L);
-        when(knowledgeDocumentMapper.findOwned(115L, 1L)).thenReturn(null);
-        KnowledgeEmbeddingServiceImpl service = newService();
-
-        BusinessException vectorize = assertThrows(BusinessException.class,
-                () -> service.embed(actor, 115L, document.getContent()));
-
-        assertEquals(ErrorCode.KNOWLEDGE_DOCUMENT_NOT_FOUND.getCode(), vectorize.getCode());
         verify(knowledgeDocumentMapper, never()).lockEmbedding(any(), any(), any());
-        Mockito.verifyNoInteractions(textExtractor, textSplitter, embeddingService, knowledgeVectorMapper);
+        verifyNoInteractions(fileStorageService, textExtractor, textSplitter, embeddingService, knowledgeVectorMapper);
     }
 
     @Test

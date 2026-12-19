@@ -1,25 +1,25 @@
 package com.zdmj.conversationService.service.impl;
 
-import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
-import com.zdmj.aiService.api.ModelHistoryMessage;
-import com.zdmj.aiService.api.ModelMessageRole;
-import com.zdmj.aiService.api.ModelRequest;
-import com.zdmj.aiService.api.UserLlmConfigChecker;
+
+import com.zdmj.agentService.api.AgentEvent;
+import com.zdmj.agentService.api.AgentRequest;
+import com.zdmj.agentService.api.AgentService;
+import com.zdmj.agentService.api.ToolCallRecord;
+import com.zdmj.agentService.enums.ToolCallStatus;
 import com.zdmj.common.context.AiObservations;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.context.TraceIdAccessor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
+import com.zdmj.common.exception.ProblemDetailSupport;
 import com.zdmj.common.model.PageDTO;
 import com.zdmj.common.model.PageParameters;
 import com.zdmj.common.model.PageRequests;
 import com.zdmj.conversationService.dto.ChatStreamRequest;
 import com.zdmj.conversationService.dto.ConversationDeletedEvent;
 import com.zdmj.conversationService.dto.ConversationGeneration;
-import com.zdmj.conversationService.dto.ConversationRequest;
 import com.zdmj.conversationService.dto.MessageResponse;
-import com.zdmj.conversationService.dto.PreparedConversationMessages;
 import com.zdmj.conversationService.entity.Conversation;
 import com.zdmj.conversationService.entity.Message;
 import com.zdmj.conversationService.enums.MessageGenerationStatusEnum;
@@ -27,8 +27,10 @@ import com.zdmj.conversationService.enums.MessageRoleEnum;
 import com.zdmj.conversationService.mapper.ConversationMapper;
 import com.zdmj.conversationService.mapper.MessageMapper;
 import com.zdmj.conversationService.service.MessageService;
-import com.zdmj.knowledgeService.api.KnowledgeRagService;
-import io.micrometer.common.KeyValue;
+import com.zdmj.modelService.api.ModelHistoryMessage;
+import com.zdmj.modelService.api.ModelMessageRole;
+import com.zdmj.modelService.api.UserLlmConfigChecker;
+
 import io.micrometer.observation.Observation;
 import io.micrometer.observation.ObservationRegistry;
 import io.micrometer.observation.contextpropagation.ObservationThreadLocalAccessor;
@@ -39,6 +41,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.event.ApplicationStartedEvent;
@@ -52,7 +56,7 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 /**
- * 管理会话消息及生成生命周期，封装准备、检索、流式回复、结束保存和全程观测。
+ * 管理会话消息及生成生命周期，负责准备问答、调用 Agent、发送流式回复、保存终态及全程观测。
  */
 @Slf4j
 @RequiredArgsConstructor
@@ -62,21 +66,21 @@ public class MessageServiceImpl implements MessageService {
     private final MessageMapper messageMapper;
     private final ConversationServiceImpl conversationService;
     private final ConversationMapper conversationMapper;
-    private final KnowledgeRagService knowledgeRagService;
+    private final AgentService agentService;
     private final TransactionTemplate transactionTemplate;
     private final Clock clock;
     private final ObservationRegistry observationRegistry;
     private final AiObservations aiObservations;
     private final UserLlmConfigChecker configChecker;
     private final ConcurrentMap<Long, ConversationGeneration> generations = new ConcurrentHashMap<>();
-    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
+    private final ObjectMapper objectMapper;
 
     /**
      * 创建本轮会话回复，在完成、失败或取消后的结束保存完成时关闭观测。
      *
      * @param actor   已认证操作者
-     * @param request 会话编号和当前问题，当前问题仅由模型网关追加一次
-     * @return 保持现有格式的 SSE 增量事件
+     * @param request 会话编号和当前问题，当前问题仅由 Agent 追加一次
+     * @return 工具状态和正文增量，已发送事件后的异常在结束保存后转换为 error 事件
      * @throws BusinessException 会话不存在、无权访问、模型配置不可用、正在生成或写入失败
      */
     @Override
@@ -95,6 +99,7 @@ public class MessageServiceImpl implements MessageService {
             // 2.创建会话生成实例
             ConversationGeneration generation = new ConversationGeneration(actor, request.conversationId(),
                     context.getOrDefault(TraceIdAccessor.KEY, null));
+            AtomicBoolean emitted = new AtomicBoolean();
             log.info("会话生成开始 conversationId={}", generation.getConversationId());
             // 3.返回流式消息
             return Flux.usingWhen(
@@ -124,6 +129,11 @@ public class MessageServiceImpl implements MessageService {
                             && failure.getCause() == generation.getPersistenceFailure()
                                     ? generation.getPersistenceFailure()
                                     : failure)
+                    .doOnNext(event -> emitted.set(true))
+                    // 4.结束保存已完成或已报错，首个事件前保留原 HTTP 异常契约
+                    .onErrorResume(failure -> emitted.get()
+                            ? Mono.just(streamError(failure, generation.getTraceId()))
+                            : Mono.error(failure))
                     .contextWrite(current -> current.put(
                             ObservationThreadLocalAccessor.KEY,
                             observation));
@@ -131,17 +141,35 @@ public class MessageServiceImpl implements MessageService {
     }
 
     /**
-     * 校验会话归属及模型配置，准备问答消息并启动检索和生成。
+     * 为已经开始的事件流生成终止错误，内部异常使用统一错误描述。
+     *
+     * @param failure 执行或结束保存产生的异常
+     * @param requestId 原请求日志编号，非 HTTP 调用可为空
+     * @return 携带 Problem Details 的错误事件
+     */
+    private ServerSentEvent<String> streamError(Throwable failure, String requestId) {
+        var problem = failure instanceof BusinessException business
+                ? ProblemDetailSupport.of(business.getErrorCode(), business.getMessage())
+                : ProblemDetailSupport.of(ErrorCode.SYSTEM_EXCEPTION);
+        if (requestId != null) {
+            problem.setProperty("traceId", requestId);
+        }
+        return ServerSentEvent.<String>builder().event("error").data(objectMapper.writeValueAsString(problem)).build();
+    }
+
+    /**
+     * 校验会话归属及模型配置，在消息事务提交后调用 Agent 并发送流式回复。
      *
      * @param generation      本轮生成状态
      * @param request         会话编号和当前问题
      * @param observation     本轮业务观测
-     * @return 保持现有格式的 SSE 增量事件
+     * @return 按本轮发送顺序编号的工具状态和正文增量
      */
     private Flux<ServerSentEvent<String>> prepareAnswer(
             ConversationGeneration generation,
             ChatStreamRequest request,
             Observation observation) {
+        Supplier<AgentRequest> buildAgentRequest;
         // 1.锁住本轮会话生成
         synchronized (generation) {
             // 2.如果本轮生成已取消，则返回空
@@ -150,64 +178,58 @@ public class MessageServiceImpl implements MessageService {
             }
             // 3.检查会话归属
             conversationService.requireOwned(generation.getActor(), request.conversationId());
-            // 4.在写入消息和执行知识检索之前检查本人的模型配置。
+            // 4.在写入消息前检查本人的模型配置
             configChecker.requireConfig(generation.getActor());
-            // 4.归属校验通过后关联会话，身份始终使用服务端操作者。
+            // 5.将已校验的会话关联到本轮观测
             String sessionId = "conversation:" + generation.getConversationId();
             observation.highCardinalityKeyValue("langfuse.session.id", sessionId);
-            // 4.如果本轮会话生成已存在，则抛出异常
+            // 6.同一会话只允许一轮生成
             if (generations.putIfAbsent(generation.getConversationId(), generation) != null) {
                 throw new BusinessException(ErrorCode.CONVERSATION_GENERATING);
             }
-            // 5.插入消息
-            generation.setPrepared(transactionTemplate
-                    .execute(status -> insertMessages(request, generation.getActor().userId())));
-            // 6.如果本轮会话生成未返回结果，则抛出异常
-            if (generation.getPrepared() == null) {
+            // 7.事务提交成功后才登记助手消息，避免回滚后执行结束保存
+            Message answer = new Message();
+            buildAgentRequest = transactionTemplate.execute(status ->
+                    insertMessages(request, generation.getActor().userId(), answer));
+            if (buildAgentRequest == null) {
                 throw new IllegalStateException("消息写入未返回结果");
             }
+            generation.setAssistantMessage(answer);
             log.info("会话消息准备完成 conversationId={} messageId={}",
-                    generation.getConversationId(),
-                    generation.getPrepared().assistantMsg().getId());
+                    generation.getConversationId(), answer.getId());
         }
-        // 7.返回本轮会话生成的流式消息
-        return Flux.defer(() -> {
-            PreparedConversationMessages prepared = generation.getPrepared();
-            ConversationRequest config = new ConversationRequest(prepared.conversation().getConfig());
-            List<Long> documentIds;
-            boolean useSystemKnowledge;
-            try {
-                documentIds = config.ragDocumentIds();
-                useSystemKnowledge = config.useSystemKnowledge();
-            } catch (IllegalArgumentException exception) {
-                throw new IllegalStateException("会话检索配置非法，conversationId=" + generation.getConversationId(), exception);
-            }
-            return knowledgeRagService.streamAnswer(
-                    generation.getActor(),
-                    generation.getConversationId(),
-                    prepared.request(),
-                    documentIds,
-                    useSystemKnowledge);
-        })
+        // 8.提交后解析检索范围，配置非法时仍能将助手回复标记为失败
+        return Flux.defer(() -> agentService.streamAnswer(generation.getActor(), buildAgentRequest.get()))
                 .takeUntilOther(Mono.fromFuture(generation.getDeletion(), true))
-                .<String>handle((chunk, sink) -> {
+                .<AgentEvent>handle((event, sink) -> {
+                    // 9.同一调用只保留最新快照，开始和结束事件都实时发送
                     synchronized (generation) {
-                        if (!generation.isCancelled() && !generation.getDeletion().isDone() && !chunk.isEmpty()) {
-                            generation.getFull().append(chunk);
-                            sink.next(chunk);
+                        if (generation.isCancelled() || generation.getDeletion().isDone()) {
+                            return;
                         }
+                        ToolCallRecord call = event.toolCall();
+                        if (call != null) {
+                            generation.getToolCalls().put(call.id(), call);
+                        } else if (event.text().isEmpty()) {
+                            return;
+                        } else {
+                            generation.getFull().append(event.text());
+                        }
+                        sink.next(event);
                     }
                 })
-                .index()
-                .map(tp -> ServerSentEvent.<String>builder()
-                        .event("delta")
-                        .id(String.valueOf(tp.getT1() + 1))
-                        .data(toOpenAiDeltaJson(tp.getT2()))
-                        .build());
+                .index(this::toStreamEvent);
     }
 
-    /** 锁定会话后读取历史并建立关联问答，所有写入共同提交或回滚。 */
-    private PreparedConversationMessages insertMessages(ChatStreamRequest request, Long userId) {
+    /**
+     * 锁定会话，读取历史并在同一事务中建立关联问答。
+     *
+     * @param request 会话编号和当前问题
+     * @param userId 当前操作者的用户编号
+     * @param answer 待写入的助手占位消息，插入时回填编号
+     * @return 在事务提交后根据本轮历史和会话配置构造 Agent 请求的函数
+     */
+    private Supplier<AgentRequest> insertMessages(ChatStreamRequest request, Long userId, Message answer) {
         // 1.获取会话
         Conversation conversation = conversationMapper.selectOwnedForUpdate(request.conversationId(), userId);
         if (conversation == null) {
@@ -216,11 +238,10 @@ public class MessageServiceImpl implements MessageService {
         if (messageMapper.hasProcessing(userId, request.conversationId())) {
             throw new BusinessException(ErrorCode.CONVERSATION_GENERATING);
         }
-        // 2.获取最近20条对话消息记录
+        // 2.读取最近20轮用户问题及关联回复
         List<Message> history = messageMapper.selectContextHistory(userId, request.conversationId(), 20);
         List<ModelHistoryMessage> input = new ArrayList<>();
-        StringBuilder notice = new StringBuilder();
-        // 3.遍历历史消息记录，构建输入和提示
+        // 3.按原顺序保留用户问题和已有的助手回复正文
         for (Message message : history) {
             if (message.getRole() == MessageRoleEnum.USER.getCode()) {
                 input.add(new ModelHistoryMessage(ModelMessageRole.USER, message.getContent()));
@@ -231,16 +252,6 @@ public class MessageServiceImpl implements MessageService {
                 }
                 if (!message.getContent().isBlank()) {
                     input.add(new ModelHistoryMessage(ModelMessageRole.ASSISTANT, message.getContent()));
-                }
-                if (state != MessageGenerationStatusEnum.COMPLETED) {
-                    String description = switch (state) {
-                        case FAILED -> "生成失败";
-                        case CANCELLED -> "生成已取消";
-                        case LEGACY_UNKNOWN -> "完整性未知";
-                        default -> throw new IllegalStateException("不支持的历史状态");
-                    };
-                    notice.append("序号").append(message.getSequence()).append("的助手回复")
-                            .append(description).append("，问题和已有内容已保留，请结合上下文继续。\n");
                 }
             }
         }
@@ -260,7 +271,6 @@ public class MessageServiceImpl implements MessageService {
         insertMessage(question);
 
         // 6.插入助手回复消息
-        Message answer = new Message();
         answer.setConversationId(request.conversationId());
         answer.setUserId(userId);
         answer.setRole(MessageRoleEnum.ASSISTANT.getCode());
@@ -280,16 +290,19 @@ public class MessageServiceImpl implements MessageService {
                 throw new IllegalStateException("首次会话标题必须更新一条记录");
             }
         }
-        // 8.返回准备好的消息
-        return new PreparedConversationMessages(
-                answer,
-                conversation,
-                new ModelRequest(
-                        request.message(),
-                        null,
-                        null,
-                        input,
-                        notice.toString()));
+        // 8.保留行锁内读取的配置和当前问题写入前的历史
+        Map<String, Object> config = conversation.getConfig();
+        return () -> {
+            List<Long> documentIds;
+            boolean useSystemKnowledge;
+            try {
+                documentIds = ConversationServiceImpl.parseRagDocumentIds(config);
+                useSystemKnowledge = ConversationServiceImpl.parseUseSystemKnowledge(config);
+            } catch (IllegalArgumentException exception) {
+                throw new IllegalStateException("会话检索配置非法，conversationId=" + request.conversationId(), exception);
+            }
+            return new AgentRequest(request.conversationId(), request.message(), input, documentIds, useSystemKnowledge);
+        };
     }
 
     private void insertMessage(Message message) {
@@ -323,7 +336,8 @@ public class MessageServiceImpl implements MessageService {
         return Mono.<Void>fromRunnable(() -> {
             synchronized (generation) {
                 // 1.尚未准备或已被删除时，记录实际结束原因。
-                if (generation.getPrepared() == null || generation.getDeletion().isDone()) {
+                Message answer = generation.getAssistantMessage();
+                if (answer == null || generation.getDeletion().isDone()) {
                     observation.highCardinalityKeyValue(
                             "langfuse.observation.metadata.status",
                             generation.getDeletion().isDone() ? "DELETED" : "UNPREPARED");
@@ -335,8 +349,8 @@ public class MessageServiceImpl implements MessageService {
                     return;
                 }
                 // 2.执行原有短事务，提交成功后更新内存状态。
-                Message answer = generation.getPrepared().assistantMsg();
                 try {
+                    String toolCalls = objectMapper.writeValueAsString(generation.getToolCalls().values());
                     Boolean saved = transactionTemplate.execute(status -> {
                         if (conversationMapper.selectOwnedForUpdate(
                                 answer.getConversationId(),
@@ -348,7 +362,8 @@ public class MessageServiceImpl implements MessageService {
                                 answer.getUserId(),
                                 answer.getConversationId(),
                                 generation.getFull().toString(),
-                                state.getCode());
+                                state.getCode(),
+                                toolCalls);
                         if (rows != 1) {
                             throw new IllegalStateException("生成中的助手回复必须更新一条记录");
                         }
@@ -446,26 +461,33 @@ public class MessageServiceImpl implements MessageService {
     }
 
     /**
-     * 生成 OpenAI 兼容的 delta JSON 片段，便于前端合并。
-     * 格式示例：{"choices":[{"delta":{"content":"你"}}]}
+     * 将工具快照或回答正文转换为 SSE，正文沿用 OpenAI 增量格式。
+     *
+     * @param index 本轮事件下标，从零开始，与工具调用序号独立
+     * @param event 已计入本轮回复的 Agent 事件
+     * @return 从一开始编号的 SSE 事件
      */
-    private String toOpenAiDeltaJson(String content) {
-        try {
-            return OBJECT_MAPPER.writeValueAsString(
-                    Map.of(
-                            "choices",
-                            List.of(
-                                    Map.of(
-                                            "delta",
-                                            Map.of("content", content)))));
-        } catch (JacksonException e) {
-            throw new IllegalStateException("流式增量无法序列化", e);
+    private ServerSentEvent<String> toStreamEvent(long index, AgentEvent event) {
+        var builder = ServerSentEvent.<String>builder().id(String.valueOf(index + 1));
+        ToolCallRecord call = event.toolCall();
+        if (call != null) {
+            String type = call.status() == ToolCallStatus.RUNNING ? "tool_start" : "tool_end";
+            return builder.event(type).data(objectMapper.writeValueAsString(call)).build();
         }
+        var delta = Map.of("choices", List.of(Map.of("delta", Map.of("content", event.text()))));
+        return builder.event("delta").data(objectMapper.writeValueAsString(delta)).build();
     }
 
+    /**
+     * 构造历史消息响应，未记录工具调用的消息返回空列表。
+     * @param message 分页查询得到的消息
+     * @return 带工具快照的消息响应
+     */
     private MessageResponse convertToResponse(Message message) {
+        List<ToolCallRecord> toolCalls = message.getToolCalls() == null ? List.of()
+                : objectMapper.readerForListOf(ToolCallRecord.class).readValue(message.getToolCalls());
         return new MessageResponse(message.getId(), message.getConversationId(),
-                message.getUserId(), message.getRole(), message.getContent(), message.getSequence(),
+                message.getUserId(), message.getRole(), message.getContent(), toolCalls, message.getSequence(),
                 message.getCreatedAt());
     }
 }

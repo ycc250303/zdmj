@@ -1,8 +1,6 @@
 package com.zdmj.knowledgeService.service.impl;
 
 import com.zdmj.knowledgeService.service.EmbeddingService;
-import com.zdmj.aiService.api.ModelGateway;
-import com.zdmj.aiService.api.ModelRequest;
 import com.zdmj.common.context.AiObservations;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
@@ -18,11 +16,15 @@ import com.zdmj.knowledgeService.enums.KnowledgeScopeEnum;
 import com.zdmj.knowledgeService.mapper.KnowledgeDocumentMapper;
 import com.zdmj.knowledgeService.mapper.KnowledgeVectorMapper;
 import com.zdmj.knowledgeService.service.KnowledgeEmbeddingService;
+import com.zdmj.modelService.api.ModelGateway;
+import com.zdmj.modelService.api.ModelRequest;
+import com.zdmj.modelService.api.PromptName;
+import com.zdmj.modelService.api.PromptSpec;
+
 import io.micrometer.observation.Observation;
 import io.micrometer.observation.ObservationRegistry;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -34,21 +36,14 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
-import reactor.core.publisher.Flux;
-import reactor.core.publisher.Mono;
-import reactor.core.scheduler.Schedulers;
 
 /**
- * 组织知识检索、问答上下文和报告来源，统一检索范围、排序规则及检索过程观测。
+ * 负责查询改写、知识检索、资料拼接和报告来源校验，统一检索范围、排序规则及检索过程观测。
  */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class KnowledgeRagServiceImpl implements KnowledgeRagService {
-
-    private static final String SYSTEM_PROMPT = "system";
-    private static final String RAG_PROMPT = "knowledgebase-rag-system";
-    private static final String QUERY_REWRITE_PROMPT = "knowledgebase-query-rewrite";
 
     private static final int REPORT_TOP_K = 8;
     private static final double REPORT_MIN_SCORE = 0.35;
@@ -66,65 +61,68 @@ public class KnowledgeRagServiceImpl implements KnowledgeRagService {
     private final AiObservations aiObservations;
 
     /**
-     * 检索知识并生成回复，三个检索分支使用同一份历史。
-     *
-     * @param actor              已认证操作者
-     * @param conversationId     会话编号
-     * @param request            模型请求
-     * @param ragDocumentIds     私有文档范围，空列表关闭私有检索，null 表示全部
-     * @param useSystemKnowledge 是否检索系统知识库
-     * @return 模型增量文本，检索及生成错误立即传播
-     */
-    @Override
-    public Flux<String> streamAnswer(CurrentActor actor, Long conversationId, ModelRequest request,
-            List<Long> ragDocumentIds, boolean useSystemKnowledge) {
-        return Mono.fromCallable(() -> prepareAnswerRequest(actor, conversationId, request,
-                ragDocumentIds, useSystemKnowledge))
-                .subscribeOn(Schedulers.boundedElastic())
-                .flatMapMany(prepared -> modelGateway.stream(actor, prepared));
-    }
-
-    /**
-     * 为本轮回答准备受预算限制的知识上下文，保留当前问题及历史消息。
+     * 按授权范围检索知识，按原文顺序拼接片段并限制上下文长度。
      *
      * @param actor 已认证操作者
      * @param conversationId 用于关联检索日志的会话编号
-     * @param request 当前问题、历史及提示词变量
-     * @param ragDocumentIds 私有文档范围，null 表示全部，空集合表示关闭私有检索
+     * @param userMessage 当前用户问题
+     * @param ragDocumentIds 个人文档范围，null 表示全部，空列表表示关闭
      * @param useSystemKnowledge 是否检索系统知识库
-     * @return 已选择提示词并装配检索资料的模型请求
+     * @return 可供回答使用的资料正文，无可用正文时返回空字符串
      */
-    private ModelRequest prepareAnswerRequest(CurrentActor actor, Long conversationId, ModelRequest request,
+    @Override
+    public String retrieveContext(CurrentActor actor, Long conversationId, String userMessage,
             List<Long> ragDocumentIds, boolean useSystemKnowledge) {
-        String prompt = SYSTEM_PROMPT;
-        Map<String, Object> variables = request.promptVars() == null
-                ? null
-                : new HashMap<>(request.promptVars());
-        // null 表示不限用户文档，系统知识库由独立开关控制
-        if (ragDocumentIds == null || !ragDocumentIds.isEmpty() || useSystemKnowledge) {
-            KnowledgeRetrievalResponse ranked = retrieveRanked(actor, request.message(), ragDocumentIds,
-                    useSystemKnowledge, conversationId);
-            String context = buildContext(ranked.hits(), ragConfig.getSearch().getContextBudget());
-            if (!context.isEmpty()) {
-                variables = variables == null ? new HashMap<>() : variables;
-                variables.put("context", context);
-                prompt = RAG_PROMPT;
-            }
-            log.info("RAG 上下文完成 conversationId={} userId={} contextChars={} contextBudget={}",
-                    conversationId, actor.userId(), context.length(), ragConfig.getSearch().getContextBudget());
+        var ranked = retrieveRanked(actor, userMessage, ragDocumentIds, useSystemKnowledge,
+                conversationId, ragConfig.getRewrite().isEnabled());
+        return formatContext(actor, conversationId, ranked);
+    }
+
+    /**
+     * 在会话授权范围内直接检索 Agent 提供的查询词，省去独立的模型改写。
+     *
+     * @param actor 已认证操作者
+     * @param conversationId 用于关联检索日志的会话编号
+     * @param query Agent 生成的非空白检索词
+     * @param ragDocumentIds 个人文档范围，null 表示全部，空列表表示关闭
+     * @param useSystemKnowledge 是否允许检索系统知识库
+     * @return 预算内的资料正文，无可用正文时返回空字符串
+     */
+    @Override
+    public String retrieveAgentContext(CurrentActor actor, Long conversationId, String query,
+            List<Long> ragDocumentIds, boolean useSystemKnowledge) {
+        if (!StringUtils.hasText(query) || query.length() > 4000) {
+            throw new IllegalArgumentException("检索词不能为空且长度不能超过4000个字符");
         }
-        return new ModelRequest(request.message(), prompt, variables,
-                request.history(), request.historyNotice());
+        var ranked = retrieveRanked(actor, query, ragDocumentIds, useSystemKnowledge, conversationId, false);
+        return formatContext(actor, conversationId, ranked);
+    }
+
+    /**
+     * 按统一预算整理本轮检索正文并记录实际长度。
+     *
+     * @param actor 已认证操作者
+     * @param conversationId 本轮会话编号
+     * @param ranked 授权范围内排序后的检索结果
+     * @return 按原文顺序拼接并裁剪的资料正文
+     */
+    private String formatContext(CurrentActor actor, Long conversationId, KnowledgeRetrievalResponse ranked) {
+        int budget = ragConfig.getSearch().getContextBudget();
+        String context = buildContext(ranked.hits(), budget);
+        log.info("RAG 上下文完成 conversationId={} userId={} contextChars={} contextBudget={}",
+                conversationId, actor.userId(), context.length(), budget);
+        return context;
     }
 
     /**
      * 追踪知识检索全过程，并记录实际返回给生成流程的命中结果。
      *
      * @param actor              已认证操作者
-     * @param userMessage        用户问题
+     * @param userMessage        用户问题或 Agent 检索词
      * @param ragDocumentIds     私有文档范围，空列表关闭私有检索，null 表示全部
      * @param useSystemKnowledge 是否检索系统知识库
      * @param conversationId     会话编号，独立检索时允许为空
+     * @param rewriteEnabled     本次检索是否启用模型改写
      * @return 经过排序和数量限制的检索结果
      */
     private KnowledgeRetrievalResponse retrieveRanked(
@@ -132,7 +130,8 @@ public class KnowledgeRagServiceImpl implements KnowledgeRagService {
             String userMessage,
             List<Long> ragDocumentIds,
             boolean useSystemKnowledge,
-            Long conversationId) {
+            Long conversationId,
+            boolean rewriteEnabled) {
         Observation observation = aiObservations.create(
                 observationRegistry,
                 "retrieve-knowledge",
@@ -143,7 +142,8 @@ public class KnowledgeRagServiceImpl implements KnowledgeRagService {
         return observation.observe(() -> {
             long started = System.nanoTime();
             try {
-                KnowledgeRetrievalResponse result = search(actor, userMessage, ragDocumentIds, useSystemKnowledge);
+                KnowledgeRetrievalResponse result = search(actor, userMessage, ragDocumentIds,
+                        useSystemKnowledge, rewriteEnabled);
                 log.info(
                         "RAG 检索完成 userId={} conversationId={} userKnowledge={} systemKnowledge={} rewriteUsed={} topK={} hitCount={} elapsedMs={}",
                         actor.userId(), conversationId, ragDocumentIds == null || !ragDocumentIds.isEmpty(),
@@ -176,19 +176,21 @@ public class KnowledgeRagServiceImpl implements KnowledgeRagService {
     public KnowledgeRetrievalResponse retrieveRanked(CurrentActor actor, String userMessage,
             List<Long> ragDocumentIds,
             boolean useSystemKnowledge) {
-        return retrieveRanked(actor, userMessage, ragDocumentIds, useSystemKnowledge, null);
+        return retrieveRanked(actor, userMessage, ragDocumentIds, useSystemKnowledge,
+                null, ragConfig.getRewrite().isEnabled());
     }
 
     /**
      * 根据可用资料范围生成查询向量，合并原问题和改写问题的命中。
      * @param actor 已认证操作者
-     * @param userMessage 用户问题
+     * @param userMessage 用户问题或 Agent 检索词
      * @param ragDocumentIds 个人文档编号，空列表关闭个人检索，null 表示全部
      * @param useSystemKnowledge 是否包含系统通用资料
+     * @param rewriteEnabled 是否在有可用资料时调用模型改写查询
      * @return 经过授权范围过滤和排序的检索结果
      */
     private KnowledgeRetrievalResponse search(CurrentActor actor, String userMessage, List<Long> ragDocumentIds,
-            boolean useSystemKnowledge) {
+            boolean useSystemKnowledge, boolean rewriteEnabled) {
         Long userId = actor.userId();
 
         // 1.按问题长度选择候选数量和最低分数
@@ -209,14 +211,14 @@ public class KnowledgeRagServiceImpl implements KnowledgeRagService {
         }
 
         // 3.原问题和改写问题相同时只提交一次
-        String rewritten = query;
-        if (ragConfig.getRewrite().isEnabled() && StringUtils.hasText(query)) {
-            rewritten = rewriteQuery(actor, query);
-        }
+        String rewritten = rewriteEnabled && StringUtils.hasText(query) ? rewriteQuery(actor, query) : query;
         boolean dualPath = !query.equals(rewritten);
 
         List<String> queries = dualPath ? List.of(query, rewritten) : List.of(query);
-        List<float[]> vectors = embedQueries(queries);
+        List<float[]> vectors;
+        try (var scope = aiObservations.openEmbeddingScope(observationRegistry)) {
+            vectors = embedQueries(queries);
+        }
 
         // 4.保留每个问题在各资料库中的候选，再按片段去重排序
         List<KnowledgeRetrivalDTO> combined = new ArrayList<>();
@@ -387,7 +389,7 @@ public class KnowledgeRagServiceImpl implements KnowledgeRagService {
         try {
             queryText = modelGateway.generate(
                     actor,
-                    new ModelRequest(rawText, QUERY_REWRITE_PROMPT, Map.of("question", rawText)));
+                    new ModelRequest(rawText, PromptSpec.of(PromptName.KNOWLEDGEBASE_QUERY_REWRITE.key())));
         } catch (BusinessException exception) {
             throw new BusinessException(exception.getErrorCode(), exception.getErrorCode().getMessage(), exception);
         } catch (IllegalArgumentException | IllegalStateException | NullPointerException exception) {

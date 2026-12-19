@@ -19,6 +19,12 @@ import static com.tngtech.archunit.library.dependencies.SlicesRuleDefinition.sli
 class ModuleArchitectureTest {
 
     @ArchTest
+    static final ArchRule agent_orchestration_uses_public_contracts_and_local_tools = noClasses()
+            .that().haveFullyQualifiedName("com.zdmj.agentService.service.impl.AgentServiceImpl")
+            .should().dependOnClassesThat().resideInAnyPackage(
+                    "com.zdmj.modelService.service..", "com.zdmj.knowledgeService..", "com.zdmj.resumeService..");
+
+    @ArchTest
     static final ArchRule application_clock_has_no_static_state = noFields()
             .that().haveRawType(Clock.class).should().beStatic();
 
@@ -47,13 +53,14 @@ class ModuleArchitectureTest {
             "matchService",
             "knowledgeService",
             "conversationService",
+            "agentService",
             "careerReportService",
-            "aiService"
+            "modelService"
     };
 
     @ArchTest
     static final ArchRule conversation_stream_has_no_manual_subscription = noClasses()
-            .that().resideInAPackage("com.zdmj.conversationService..")
+            .that().resideInAnyPackage("com.zdmj.conversationService..", "com.zdmj.agentService..")
             .should().callMethodWhere(DescribedPredicate.describe("手工订阅 Reactor 流",
                     call -> call.getTargetOwner().getPackageName().startsWith("reactor.")
                             && (call.getName().equals("subscribe") || call.getName().equals("subscribeWith"))));
@@ -83,21 +90,21 @@ class ModuleArchitectureTest {
             .should().resideOutsideOfPackages("com.zdmj.common.storage..", "com.zdmj.common.util..");
 
     @ArchTest
-    static final ArchRule user_auth_does_not_depend_on_ai = noClasses()
+    static final ArchRule user_auth_does_not_depend_on_llm = noClasses()
             .that().resideInAPackage("com.zdmj.userAuthService..")
-            .should().dependOnClassesThat().resideInAPackage("com.zdmj.aiService..");
+            .should().dependOnClassesThat().resideInAPackage("com.zdmj.modelService..");
 
     @ArchTest
-    static final ArchRule ai_does_not_depend_on_user_auth = noClasses()
-            .that().resideInAPackage("com.zdmj.aiService..")
+    static final ArchRule llm_does_not_depend_on_user_auth = noClasses()
+            .that().resideInAPackage("com.zdmj.modelService..")
             .should().dependOnClassesThat().resideInAPackage("com.zdmj.userAuthService..");
 
     @ArchTest
-    static final ArchRule ai_mappers_stay_inside_module = mapperAccessRule("aiService");
+    static final ArchRule llm_mappers_stay_inside_module = mapperAccessRule("modelService");
 
     @ArchTest
-    static final ArchRule ai_does_not_depend_on_job_types = noClasses()
-            .that().resideInAPackage("com.zdmj.aiService..")
+    static final ArchRule llm_does_not_depend_on_job_types = noClasses()
+            .that().resideInAPackage("com.zdmj.modelService..")
             .should().dependOnClassesThat().resideInAPackage("com.zdmj.jobService..");
 
     @ArchTest
@@ -146,10 +153,28 @@ class ModuleArchitectureTest {
     static final ArchRule conversation_does_not_access_foreign_internals = foreignInternalsRule("conversationService");
 
     @ArchTest
+    static final ArchRule agent_does_not_access_foreign_internals = foreignInternalsRule("agentService");
+
+    @ArchTest
+    static final ArchRule knowledge_uses_gateway_only_for_query_rewriting = noClasses()
+            .that().resideInAPackage("com.zdmj.knowledgeService..")
+            .should().callMethodWhere(DescribedPredicate.describe("在查询改写之外调用对话模型",
+                    call -> call.getTargetOwner().getName().equals("com.zdmj.modelService.api.ModelGateway")
+                            && !(call.getOrigin().getName().equals("rewriteQuery")
+                                    && call.getName().equals("generate"))));
+
+    @ArchTest
+    static final ArchRule messages_use_agent_for_answers = noClasses()
+            .that().haveFullyQualifiedName("com.zdmj.conversationService.service.impl.MessageServiceImpl")
+            .should().dependOnClassesThat().haveFullyQualifiedName("com.zdmj.knowledgeService.api.KnowledgeRagService")
+            .orShould().dependOnClassesThat().haveFullyQualifiedName("com.zdmj.modelService.api.ModelGateway")
+            .as("消息服务通过 Agent 发起对话");
+
+    @ArchTest
     static final ArchRule career_report_does_not_access_foreign_internals = foreignInternalsRule("careerReportService");
 
     @ArchTest
-    static final ArchRule ai_does_not_access_foreign_internals = foreignInternalsRule("aiService");
+    static final ArchRule llm_does_not_access_foreign_internals = foreignInternalsRule("modelService");
 
     @ArchTest
     static final ArchRule user_auth_mappers_stay_inside_module = mapperAccessRule("userAuthService");
@@ -195,7 +220,7 @@ class ModuleArchitectureTest {
                     }
                     return false;
                 }))
-                .as(module + " 仅通过其他模块的 api 协作");
+                .as(module + " 通过其他模块的业务接口、DTO、枚举或独立 API 协作");
     }
 
     /** 尚无公开能力的模块允许不存在 api 类型；一旦存在即检查全部公开类型。 */
@@ -208,11 +233,21 @@ class ModuleArchitectureTest {
                 .as(module + " 的 api 不泄漏内部类型");
     }
 
+    /**
+     * 判断类型是否属于受保护的模块实现，业务接口、DTO、枚举及独立 API 可公开复用。
+     * @param target 被依赖类型
+     * @param module 所属模块名称
+     * @return 属于该模块且未公开时返回 true
+     */
     private static boolean isInternal(JavaClass target, String module) {
         String prefix = "com.zdmj." + module + ".";
-        return (target.getPackageName().equals("com.zdmj." + module) || target.getPackageName().startsWith(prefix))
-                && !target.getPackageName().equals(prefix + "api")
-                && !target.getPackageName().startsWith(prefix + "api.");
+        String packageName = target.getPackageName();
+        boolean belongsToModule = packageName.equals("com.zdmj." + module) || packageName.startsWith(prefix);
+        boolean publicType = packageName.equals(prefix + "api") || packageName.startsWith(prefix + "api.")
+                || packageName.equals(prefix + "dto") || packageName.startsWith(prefix + "dto.")
+                || packageName.equals(prefix + "enums") || packageName.startsWith(prefix + "enums.")
+                || (packageName.equals(prefix + "service") && target.isInterface());
+        return belongsToModule && !publicType;
     }
 
     private static ArchRule mapperAccessRule(String module) {

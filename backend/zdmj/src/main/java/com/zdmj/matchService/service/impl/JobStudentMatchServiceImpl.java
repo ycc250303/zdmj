@@ -5,9 +5,7 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
-import com.zdmj.aiService.api.ModelGateway;
-import com.zdmj.aiService.api.UserLlmConfigChecker;
-import com.zdmj.aiService.api.ModelRequest;
+
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
@@ -15,11 +13,11 @@ import com.zdmj.common.model.PageDTO;
 import com.zdmj.common.model.PageParameters;
 import com.zdmj.common.model.PageRequests;
 import com.zdmj.jobService.api.JobListItemResponse;
-import com.zdmj.jobService.api.JobReader;
+import com.zdmj.jobService.service.JobService;
 import com.zdmj.jobService.api.JobRole;
 import com.zdmj.jobService.api.JobRoleDetectionResult;
 import com.zdmj.jobService.api.JobRoleDetectionService;
-import com.zdmj.matchService.api.JobMatchAnalysis;
+import com.zdmj.matchService.service.JobStudentMatchService;
 import com.zdmj.matchService.api.JobMatchSnapshot;
 import com.zdmj.matchService.api.MatchReportInput;
 import com.zdmj.matchService.api.MatchDimensionSnapshot;
@@ -33,8 +31,12 @@ import com.zdmj.matchService.dto.MatchWeightConfigResponse;
 import com.zdmj.matchService.entity.JobStudentMatch;
 import com.zdmj.matchService.enums.MatchDimension;
 import com.zdmj.matchService.mapper.JobStudentMatchMapper;
-import com.zdmj.matchService.service.JobStudentMatchService;
-import com.zdmj.resumeService.api.StudentProfileReader;
+import com.zdmj.modelService.api.ModelGateway;
+import com.zdmj.modelService.api.ModelRequest;
+import com.zdmj.modelService.api.PromptName;
+import com.zdmj.modelService.api.PromptSpec;
+import com.zdmj.modelService.api.UserLlmConfigChecker;
+import com.zdmj.resumeService.service.StudentCapabilityProfileService;
 import com.zdmj.resumeService.api.StudentProfileSnapshot;
 import com.zdmj.resumeService.api.VersionedStudentProfile;
 import java.math.BigDecimal;
@@ -70,44 +72,61 @@ import org.springframework.util.StringUtils;
 @Slf4j
 @Service
 @RequiredArgsConstructor
-public class JobStudentMatchServiceImpl implements JobStudentMatchService, JobMatchAnalysis {
+public class JobStudentMatchServiceImpl implements JobStudentMatchService {
 
     private final JobStudentMatchMapper matchMapper;
 
-    private static final String MATCH_PROMPT_DIRECTORY = "job-student-match/";
-
-    private final JobReader jobService;
+    private final JobService jobService;
     private final JobRoleDetectionService roleDetectionService;
-    private final StudentProfileReader studentCapabilityProfileService;
+    private final StudentCapabilityProfileService studentCapabilityProfileService;
     private final ModelGateway modelGateway;
     private final UserLlmConfigChecker configChecker;
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transactionTemplate;
     private final Clock clock;
 
-    @Override
-    @Transactional(propagation = Propagation.NEVER)
-    public JobMatchSnapshot getOrGenerate(CurrentActor actor, Long jobId) {
-        JobStudentMatchResponse result = getOrNull(actor, jobId);
-        if (result == null) {
-            result = generate(actor, jobId, null);
+    /**
+     * 确保本人已有该岗位的匹配结果，缺少时按默认权重生成，无返回值。
+     * @param actor 已认证操作者
+     * @param jobId 岗位编号
+     */
+    private void ensureMatchExists(CurrentActor actor, Long jobId) {
+        if (getOrNull(actor, jobId) == null) {
+            generate(actor, jobId, null);
         }
-        return toSnapshot(result);
     }
 
+    /**
+     * 为报告准备来源一致的输入，缺少匹配时在事务外生成，再以短事务读取快照。
+     * @param actor 已认证操作者
+     * @param jobId 岗位编号
+     * @return 岗位、画像及匹配内容和版本
+     */
     @Override
     @Transactional(propagation = Propagation.NEVER)
     public MatchReportInput prepareReportInput(CurrentActor actor, Long jobId) {
-        getOrGenerate(actor, jobId);
+        ensureMatchExists(actor, jobId);
         return transactionTemplate.execute(status -> readReportInput(actor, jobId));
     }
 
+    /**
+     * 在调用方事务中锁定并复核报告输入，锁保持至调用方提交或回滚。
+     * @param actor 已认证操作者
+     * @param jobId 岗位编号
+     * @return 保存前用于比较的报告输入
+     */
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public MatchReportInput lockReportInput(CurrentActor actor, Long jobId) {
         return readReportInput(actor, jobId);
     }
 
+    /**
+     * 按固定顺序锁定报告依赖，验证画像归属及匹配来源，发现输入变化立即拒绝。
+     * @param actor 已认证操作者
+     * @param jobId 岗位编号
+     * @return 已验证来源的报告输入
+     */
     private MatchReportInput readReportInput(CurrentActor actor, Long jobId) {
         VersionedStudentProfile profile = studentCapabilityProfileService.lockCurrentProfile(actor);
         JobListItemResponse job = jobService.lockAnalysisInput(jobId);
@@ -125,6 +144,11 @@ public class JobStudentMatchServiceImpl implements JobStudentMatchService, JobMa
         return new MatchReportInput(job, profile, toSnapshot(result), match.getRevision());
     }
 
+    /**
+     * 固定已保存匹配内容，隔离可变权重、维度及证据集合。
+     * @param result 已保存的匹配结果
+     * @return 不可变匹配快照
+     */
     private JobMatchSnapshot toSnapshot(JobStudentMatchResponse result) {
         Map<String, MatchDimensionSnapshot> dimensions = null;
         if (result.dimensions() != null) {
@@ -204,7 +228,7 @@ public class JobStudentMatchServiceImpl implements JobStudentMatchService, JobMa
         JobRole role = detected.role();
         MatchWeightConfigResponse weights = MatchWeightResolver.resolve(
                 role, req == null ? null : req.weights());
-        String promptName = MATCH_PROMPT_DIRECTORY + role.slug();
+        String promptName = PromptName.JOB_STUDENT_MATCH.forRole(role.slug());
         log.info("人岗匹配开始: jobId={}, userId={}, role={}, prompt={}", jobId, userId, role, promptName);
 
         // 3. 拼装模型上下文
@@ -217,7 +241,7 @@ public class JobStudentMatchServiceImpl implements JobStudentMatchService, JobMa
         JobStudentMatchResponse aiResult;
         try {
             aiResult = modelGateway.generateStructured(actor,
-                    new ModelRequest(userMessage, promptName, null), JobStudentMatchResponse.class);
+                    new ModelRequest(userMessage, PromptSpec.of(promptName)), JobStudentMatchResponse.class);
         } catch (IllegalStateException e) {
             log.error("人岗匹配结构化输出解析失败 jobId={} userId={}", jobId, userId, e);
             throw new BusinessException(ErrorCode.MATCH_GENERATION_FAILED);
@@ -285,8 +309,6 @@ public class JobStudentMatchServiceImpl implements JobStudentMatchService, JobMa
                                     MatchWeightConfigResponse weights,
                                     List<String> jobKeywords) {
         StringBuilder sb = new StringBuilder();
-        sb.append("以下是用于人岗匹配分析的全部上下文。请严格基于这些文本输出 JSON 结果。\n\n");
-
         sb.append("## 岗位基础信息\n");
         sb.append("- 岗位名称：").append(safe(jobDetail.jobName())).append('\n');
         sb.append("- 公司名称：").append(safe(jobDetail.companyName())).append('\n');
@@ -324,11 +346,6 @@ public class JobStudentMatchServiceImpl implements JobStudentMatchService, JobMa
         }
         sb.append('\n');
 
-        sb.append("## 评分要求\n");
-        sb.append("- 各维度独立打分（0~100 整数）；\n");
-        sb.append("- 关键词命中必须以「岗位关键词数组」为基准，不得新增；\n");
-        sb.append("- `matchedKeywords` / `missingKeywords` 必须是岗位关键词的真子集；\n");
-        sb.append("- 不要在 JSON 中输出综合分（系统会按权重重算）；\n");
         sb.append("- 权重配置（仅参考）：").append(toJsonOrEmpty(weights)).append('\n');
 
         return sb.toString();

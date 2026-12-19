@@ -6,9 +6,7 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
-import com.zdmj.aiService.api.ModelGateway;
-import com.zdmj.aiService.api.UserLlmConfigChecker;
-import com.zdmj.aiService.api.ModelRequest;
+
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
@@ -16,9 +14,12 @@ import com.zdmj.common.document.DocumentTextExtractor;
 import com.zdmj.jobService.api.JobRole;
 import com.zdmj.jobService.api.JobRoleDetectionResult;
 import com.zdmj.jobService.service.impl.JobRoleDetectionServiceImpl;
+import com.zdmj.modelService.api.ModelGateway;
+import com.zdmj.modelService.api.ModelRequest;
+import com.zdmj.modelService.api.UserLlmConfigChecker;
 import com.zdmj.resumeService.api.StudentCapabilityScoreDetail;
 import com.zdmj.resumeService.api.StudentCapabilitySuggestion;
-import com.zdmj.resumeService.dto.CapabilityProfileGenerateRequest;
+import com.zdmj.resumeService.dto.ResumeTextRequest;
 import com.zdmj.resumeService.dto.StudentCapabilityProfileResponse;
 import com.zdmj.resumeService.entity.StudentCapabilityProfile;
 import com.zdmj.resumeService.mapper.StudentCapabilityProfileMapper;
@@ -133,7 +134,7 @@ class StudentCapabilityProfileServiceImplTest {
     }
 
     @Test
-    void 公开画像读取_保留全部JSON字段并隔离集合修改() throws Exception {
+    void 带版本画像读取_保留全部JSON字段并隔离集合修改() throws Exception {
         var source = new StudentCapabilityProfileResponse();
         source.setTargetRoleType("java-backend");
         source.setProfessionalSkills("Java");
@@ -149,9 +150,28 @@ class StudentCapabilityProfileServiceImplTest {
         source.setSuggestions(new ArrayList<>(Arrays.asList(
                 new StudentCapabilitySuggestion("技能", "高", "缺少证据", "完善项目"), null)));
         source.setSummary("画像评价");
-        doReturn(source).when(service).getCurrentUserProfileOrNull(actor);
-        var snapshot = service.findCurrentProfile(actor);
         var json = new ObjectMapper();
+        var entity = new StudentCapabilityProfile();
+        entity.setId(1L);
+        entity.setRevision(2L);
+        entity.setTargetRoleType(source.getTargetRoleType());
+        entity.setProfessionalSkills(source.getProfessionalSkills());
+        entity.setHonorsAndAwards(source.getHonorsAndAwards());
+        entity.setInnovationAbility(source.getInnovationAbility());
+        entity.setLearningAbility(source.getLearningAbility());
+        entity.setPressureResistance(source.getPressureResistance());
+        entity.setCommunicationAbility(source.getCommunicationAbility());
+        entity.setPracticalAbility(source.getPracticalAbility());
+        entity.setCompetitivenessScore(source.getCompetitivenessScore());
+        entity.setScoreDetail(json.writeValueAsString(source.getScoreDetail()));
+        entity.setStrengths(source.getStrengths());
+        entity.setSuggestions(json.writeValueAsString(source.getSuggestions()));
+        entity.setSummary(source.getSummary());
+        doReturn(entity).when(studentCapabilityProfileMapper).selectOne(any());
+        var versioned = service.findVersionedProfile(actor);
+        assertEquals(1L, versioned.id());
+        assertEquals(2L, versioned.revision());
+        var snapshot = versioned.profile();
         assertThat(json.<JsonNode>valueToTree(snapshot))
                 .isEqualTo(json.<JsonNode>valueToTree(source));
         source.getStrengths().clear();
@@ -160,8 +180,8 @@ class StudentCapabilityProfileServiceImplTest {
         assertThat(snapshot.suggestions()).hasSize(2);
         assertThrows(UnsupportedOperationException.class, () -> snapshot.strengths().clear());
         assertThrows(UnsupportedOperationException.class, () -> snapshot.suggestions().clear());
-        doReturn(null).when(service).getCurrentUserProfileOrNull(actor);
-        assertNull(service.findCurrentProfile(actor));
+        doReturn(null).when(studentCapabilityProfileMapper).selectOne(any());
+        assertNull(service.findVersionedProfile(actor));
     }
 
     @Test
@@ -176,7 +196,7 @@ class StudentCapabilityProfileServiceImplTest {
 
     @Test
     void generateProfile_missingInput_shouldThrow400AndSkipLlm() {
-        CapabilityProfileGenerateRequest req = new CapabilityProfileGenerateRequest(null);
+        ResumeTextRequest req = new ResumeTextRequest(null);
 
         BusinessException ex = assertThrows(BusinessException.class, () -> service.generateProfile(actor, req));
 
@@ -190,7 +210,7 @@ class StudentCapabilityProfileServiceImplTest {
             "false, 大模型生成能力画像失败，请稍后重试"
     })
     void generateProfile_modelFailure_shouldReturnScenarioMessage(boolean invalidSchema, String expectedMessage) {
-        CapabilityProfileGenerateRequest req = new CapabilityProfileGenerateRequest("java spring boot redis mysql");
+        ResumeTextRequest req = new ResumeTextRequest("java spring boot redis mysql");
         RuntimeException failure = invalidSchema ? new IllegalStateException("bad schema") : new RuntimeException("timeout");
         doThrow(failure).when(modelGateway)
                 .generateStructured(any(), any(ModelRequest.class), eq(StudentCapabilityProfileResponse.class));
@@ -206,7 +226,7 @@ class StudentCapabilityProfileServiceImplTest {
     @MethodSource("profileScores")
     void generateProfile_newProfile_shouldNormalizeAndSave(StudentCapabilityScoreDetail detail,
             Integer modelScore, int expectedScore) {
-        CapabilityProfileGenerateRequest req = new CapabilityProfileGenerateRequest("java spring boot redis mysql");
+        ResumeTextRequest req = new ResumeTextRequest("java spring boot redis mysql");
 
         StudentCapabilityProfileResponse ai = new StudentCapabilityProfileResponse();
         ai.setScoreDetail(detail);
@@ -295,7 +315,7 @@ class StudentCapabilityProfileServiceImplTest {
 
     @Test
     void generateProfile_existingProfile_shouldReplaceExpectedRevision() {
-        CapabilityProfileGenerateRequest req = new CapabilityProfileGenerateRequest("java spring boot redis mysql");
+        ResumeTextRequest req = new ResumeTextRequest("java spring boot redis mysql");
 
         StudentCapabilityProfileResponse ai = new StudentCapabilityProfileResponse();
         StudentCapabilityScoreDetail detail = new StudentCapabilityScoreDetail(30,
@@ -354,7 +374,7 @@ class StudentCapabilityProfileServiceImplTest {
         }
 
         RuntimeException exception = assertThrows(RuntimeException.class, () -> service.generateProfile(actor,
-                new CapabilityProfileGenerateRequest("Java Spring Boot MySQL Redis")));
+                new ResumeTextRequest("Java Spring Boot MySQL Redis")));
 
         if (affected == 0) {
             assertEquals(ErrorCode.CAPABILITY_PROFILE_GENERATION_CONFLICT.getCode(),
@@ -378,7 +398,7 @@ class StudentCapabilityProfileServiceImplTest {
         doThrow(failure).when(transactionManager).commit(transactionStatus);
 
         assertEquals(failure, assertThrows(TransactionSystemException.class,
-                () -> service.generateProfile(actor, new CapabilityProfileGenerateRequest("Java Spring Boot MySQL Redis"))));
+                () -> service.generateProfile(actor, new ResumeTextRequest("Java Spring Boot MySQL Redis"))));
         verify(studentCapabilityProfileMapper).insertIfAbsent(any());
     }
 
@@ -444,7 +464,7 @@ class StudentCapabilityProfileServiceImplTest {
         doReturn(dto).when(modelGateway).generateStructured(any(), any(), eq(StudentCapabilityProfileResponse.class));
 
         BusinessException ex = assertThrows(BusinessException.class,
-                () -> service.generateProfile(actor, new CapabilityProfileGenerateRequest("Java Spring Boot MySQL Redis")));
+                () -> service.generateProfile(actor, new ResumeTextRequest("Java Spring Boot MySQL Redis")));
 
         assertEquals(ErrorCode.CAPABILITY_PROFILE_SCORE_INVALID.getCode(), ex.getCode());
         assertNotNull(ex.getMessage());
@@ -454,7 +474,7 @@ class StudentCapabilityProfileServiceImplTest {
 
     @Test
     void generateProfile_whenScoreSerializationFails_shouldThrowAndSkipSave() {
-        CapabilityProfileGenerateRequest req = new CapabilityProfileGenerateRequest("java spring boot redis mysql");
+        ResumeTextRequest req = new ResumeTextRequest("java spring boot redis mysql");
 
         ReflectionTestUtils.setField(service, "objectMapper", new ObjectMapper() {
             @Override

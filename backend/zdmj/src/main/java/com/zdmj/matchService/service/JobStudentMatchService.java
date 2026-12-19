@@ -1,6 +1,7 @@
 package com.zdmj.matchService.service;
 
 import com.zdmj.common.context.CurrentActor;
+import com.zdmj.matchService.api.MatchReportInput;
 import com.zdmj.common.model.PageDTO;
 import com.zdmj.matchService.dto.JobStudentMatchResponse;
 import com.zdmj.matchService.dto.JobStudentMatchGenerateRequest;
@@ -11,6 +12,24 @@ import com.zdmj.matchService.dto.MatchWeightConfigResponse;
  * 人岗匹配分析服务：对照岗位描述与学生画像做四维对比，输出可解释的匹配结果与综合分。
  */
 public interface JobStudentMatchService {
+
+    /**
+     * 准备来源一致的报告输入，缺少匹配时在事务外按默认权重生成，再在短事务中校验来源。
+     * @param actor 已认证操作者
+     * @param jobId 岗位编号
+     * @return 包含岗位、画像与匹配快照及版本的报告输入
+     * @throws com.zdmj.common.exception.BusinessException 输入缺失、来源未知、已经过期或模型生成失败
+     */
+    MatchReportInput prepareReportInput(CurrentActor actor, Long jobId);
+
+    /**
+     * 在调用方事务中依次共享锁定画像、岗位及公司、匹配，复核来源并持锁至事务结束。
+     * @param actor 已认证操作者
+     * @param jobId 岗位编号
+     * @return 用于保存前复核的报告输入
+     * @throws com.zdmj.common.exception.BusinessException 输入缺失、来源未知或已经过期
+     */
+    MatchReportInput lockReportInput(CurrentActor actor, Long jobId);
 
     /**
      * 分页查询当前用户已匹配过的岗位记录（仅最新一次；岗位已删则不返回）。

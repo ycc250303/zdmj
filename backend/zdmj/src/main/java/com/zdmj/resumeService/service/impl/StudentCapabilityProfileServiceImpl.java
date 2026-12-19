@@ -4,9 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
-import com.zdmj.aiService.api.ModelGateway;
-import com.zdmj.aiService.api.UserLlmConfigChecker;
-import com.zdmj.aiService.api.ModelRequest;
+
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
@@ -14,16 +12,20 @@ import com.zdmj.common.document.DocumentTextExtractor;
 import com.zdmj.jobService.api.JobRole;
 import com.zdmj.jobService.api.JobRoleDetectionResult;
 import com.zdmj.jobService.api.JobRoleDetectionService;
+import com.zdmj.modelService.api.ModelGateway;
+import com.zdmj.modelService.api.ModelRequest;
+import com.zdmj.modelService.api.PromptName;
+import com.zdmj.modelService.api.PromptSpec;
+import com.zdmj.modelService.api.UserLlmConfigChecker;
 import com.zdmj.resumeService.api.StudentCapabilityScoreDetail;
 import com.zdmj.resumeService.api.StudentCapabilitySuggestion;
-import com.zdmj.resumeService.api.StudentProfileReader;
+import com.zdmj.resumeService.service.StudentCapabilityProfileService;
 import com.zdmj.resumeService.api.StudentProfileSnapshot;
 import com.zdmj.resumeService.api.VersionedStudentProfile;
-import com.zdmj.resumeService.dto.CapabilityProfileGenerateRequest;
+import com.zdmj.resumeService.dto.ResumeTextRequest;
 import com.zdmj.resumeService.dto.StudentCapabilityProfileResponse;
 import com.zdmj.resumeService.entity.StudentCapabilityProfile;
 import com.zdmj.resumeService.mapper.StudentCapabilityProfileMapper;
-import com.zdmj.resumeService.service.StudentCapabilityProfileService;
 import java.io.IOException;
 import java.io.InputStream;
 import java.math.BigDecimal;
@@ -42,14 +44,12 @@ import org.springframework.web.multipart.MultipartFile;
 @Slf4j
 @Service
 @RequiredArgsConstructor
-public class StudentCapabilityProfileServiceImpl implements StudentCapabilityProfileService, StudentProfileReader {
+public class StudentCapabilityProfileServiceImpl implements StudentCapabilityProfileService {
 
     private final StudentCapabilityProfileMapper profileMapper;
 
     /** 上传文件最大提取长度，按 UTF-16 代码单元计数。 */
     private static final int REQUEST_FILE_MAX_EXTRACTED_CHARS = 100_000;
-
-    private static final String PROFILE_PROMPT_DIRECTORY = "resume-analysis/";
 
     /** scoreDetail 五项上限，与 resume-analysis 评分标准（40-20-15-15-10）一致 */
     private static final int MAX_PROJECT_EXPERIENCE_SCORE = 40;
@@ -69,12 +69,22 @@ public class StudentCapabilityProfileServiceImpl implements StudentCapabilityPro
     private final TransactionTemplate transactionTemplate;
     private final Clock clock;
 
+    /**
+     * 读取当前用户已保存的画像及版本，供匹配和报告固定输入。
+     * @param actor 已认证操作者
+     * @return 画像编号、版本和不可变内容，不存在时返回 null
+     */
     @Override
     public VersionedStudentProfile findVersionedProfile(CurrentActor actor) {
         return versioned(profileMapper.selectOne(new LambdaQueryWrapper<StudentCapabilityProfile>()
                 .eq(StudentCapabilityProfile::getUserId, actor.userId())));
     }
 
+    /**
+     * 在调用方事务中共享锁定当前用户画像，供保存前复核输入。
+     * @param actor 已认证操作者
+     * @return 画像编号、版本和不可变内容，不存在时返回 null
+     */
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public VersionedStudentProfile lockCurrentProfile(CurrentActor actor) {
@@ -82,6 +92,11 @@ public class StudentCapabilityProfileServiceImpl implements StudentCapabilityPro
                 .eq(StudentCapabilityProfile::getUserId, actor.userId()).last("FOR SHARE")));
     }
 
+    /**
+     * 将已保存画像转换为带版本的不可变输入。
+     * @param entity 已保存画像，允许不存在
+     * @return 带版本的画像快照，画像不存在时返回 null
+     */
     private VersionedStudentProfile versioned(StudentCapabilityProfile entity) {
         if (entity == null) return null;
         StudentCapabilityProfileResponse profile = toDto(entity);
@@ -89,12 +104,11 @@ public class StudentCapabilityProfileServiceImpl implements StudentCapabilityPro
         return new VersionedStudentProfile(entity.getId(), entity.getRevision(), snapshot(profile));
     }
 
-    @Override
-    public StudentProfileSnapshot findCurrentProfile(CurrentActor actor) {
-        StudentCapabilityProfileResponse profile = getCurrentUserProfileOrNull(actor);
-        return profile == null ? null : snapshot(profile);
-    }
-
+    /**
+     * 固定画像内容并复制集合，防止调用方修改分析依据。
+     * @param profile 已完成字段恢复的画像结果
+     * @return 不可变画像内容
+     */
     private StudentProfileSnapshot snapshot(StudentCapabilityProfileResponse profile) {
         return new StudentProfileSnapshot(
                 profile.getTargetRoleType(),
@@ -144,7 +158,7 @@ public class StudentCapabilityProfileServiceImpl implements StudentCapabilityPro
      */
     @Override
     @Transactional(propagation = Propagation.NEVER)
-    public StudentCapabilityProfileResponse generateProfile(CurrentActor actor, CapabilityProfileGenerateRequest reqDTO) {
+    public StudentCapabilityProfileResponse generateProfile(CurrentActor actor, ResumeTextRequest reqDTO) {
         String sourceText = resolveSourceText(reqDTO);
         configChecker.requireConfig(actor);
         return generateFromText(actor, sourceText);
@@ -203,10 +217,10 @@ public class StudentCapabilityProfileServiceImpl implements StudentCapabilityPro
         log.info("开始调用大模型生成能力画像...");
         StudentCapabilityProfileResponse aiResult;
         try {
-            String promptName = PROFILE_PROMPT_DIRECTORY + jobRole.slug();
+            String promptName = PromptName.RESUME_ANALYSIS.forRole(jobRole.slug());
             log.info("使用提示词: {}", promptName);
             aiResult = modelGateway.generateStructured(actor,
-                    new ModelRequest(sourceText, promptName, null), StudentCapabilityProfileResponse.class);
+                    new ModelRequest(sourceText, PromptSpec.of(promptName)), StudentCapabilityProfileResponse.class);
             normalizeProfileScores(aiResult);
         } catch (BusinessException e) {
             throw e;
@@ -224,7 +238,7 @@ public class StudentCapabilityProfileServiceImpl implements StudentCapabilityPro
         StudentCapabilityProfile newProfile = toEntity(aiResult);
         newProfile.setUserId(userId);
         newProfile.setRoleConfidence(BigDecimal.valueOf(resumeRole.confidence()));
-        String promptName = PROFILE_PROMPT_DIRECTORY + jobRole.slug();
+        String promptName = PromptName.RESUME_ANALYSIS.forRole(jobRole.slug());
         newProfile.setPromptName(promptName);
         newProfile.setTargetRoleType(jobRole.slug());
         newProfile.setScoreDetail(toJson(aiResult.getScoreDetail()));
@@ -321,12 +335,12 @@ public class StudentCapabilityProfileServiceImpl implements StudentCapabilityPro
     }
 
     /**
-     * 解析简历文本
-     * @param actor 已认证操作者，包含用户编号
-     * @param reqDTO 简历生成请求DTO
+     * 从画像生成请求中读取简历纯文本。
+     *
+     * @param reqDTO 简历纯文本请求
      * @return 简历文本
      */
-    private String resolveSourceText(CapabilityProfileGenerateRequest reqDTO) {
+    private String resolveSourceText(ResumeTextRequest reqDTO) {
         String sourceText;
         if (StringUtils.hasText(reqDTO.rawText())) {
             log.info("从纯文本解析内容");

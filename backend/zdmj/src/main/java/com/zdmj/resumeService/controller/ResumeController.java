@@ -23,6 +23,7 @@ import org.springframework.web.multipart.MultipartFile;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
+/** 当前用户简历的查询、栏目保存、导入确认与导入识别入口。 */
 @RequiredArgsConstructor
 @RestController
 @RequestMapping("/resumes")
@@ -41,39 +42,81 @@ public class ResumeController {
         return Result.success("保存简历成功", resumeService.saveImportedContent(actor, request));
     }
 
+    /**
+     * 完整替换当前用户的技能栏目。
+     *
+     * @param actor 已认证操作者，包含用户编号
+     * @param request 完整栏目列表，空列表清空栏目
+     * @return 保存后的整份简历响应
+     */
     @PutMapping("/me/skills")
     public Result<ResumeContentResponse> saveSkills(@Parameter(hidden = true) CurrentActor actor,
-            @Validated @RequestBody ResumeSectionSaveRequest<SkillRequest> request) {
+            @Validated @RequestBody ResumeSectionSaveRequest<ResumeSkill> request) {
         return Result.success("保存栏目成功", resumeService.saveSkills(actor, request.items()));
     }
 
+    /**
+     * 完整替换当前用户的教育经历栏目。
+     *
+     * @param actor 已认证操作者，包含用户编号
+     * @param request 完整栏目列表，空列表清空栏目
+     * @return 保存后的整份简历响应
+     */
     @PutMapping("/me/educations")
     public Result<ResumeContentResponse> saveEducations(@Parameter(hidden = true) CurrentActor actor,
-            @Validated @RequestBody ResumeSectionSaveRequest<EducationRequest> request) {
+            @Validated @RequestBody ResumeSectionSaveRequest<ResumeEducation> request) {
         return Result.success("保存栏目成功", resumeService.saveEducations(actor, request.items()));
     }
 
+    /**
+     * 完整替换当前用户的工作经历栏目。
+     *
+     * @param actor 已认证操作者，包含用户编号
+     * @param request 完整栏目列表，空列表清空栏目
+     * @return 保存后的整份简历响应
+     */
     @PutMapping("/me/careers")
     public Result<ResumeContentResponse> saveCareers(@Parameter(hidden = true) CurrentActor actor,
-            @Validated @RequestBody ResumeSectionSaveRequest<CareerRequest> request) {
+            @Validated @RequestBody ResumeSectionSaveRequest<ResumeCareer> request) {
         return Result.success("保存栏目成功", resumeService.saveCareers(actor, request.items()));
     }
 
+    /**
+     * 完整替换当前用户的项目经历栏目。
+     *
+     * @param actor 已认证操作者，包含用户编号
+     * @param request 完整栏目列表，空列表清空栏目
+     * @return 保存后的整份简历响应
+     */
     @PutMapping("/me/projects")
     public Result<ResumeContentResponse> saveProjects(@Parameter(hidden = true) CurrentActor actor,
-            @Validated @RequestBody ResumeSectionSaveRequest<ProjectExperienceRequest> request) {
+            @Validated @RequestBody ResumeSectionSaveRequest<ResumeProject> request) {
         return Result.success("保存栏目成功", resumeService.saveProjects(actor, request.items()));
     }
 
+    /**
+     * 完整替换当前用户的获奖信息栏目。
+     *
+     * @param actor 已认证操作者，包含用户编号
+     * @param request 完整栏目列表，空列表清空栏目
+     * @return 保存后的整份简历响应
+     */
     @PutMapping("/me/awards")
     public Result<ResumeContentResponse> saveAwards(@Parameter(hidden = true) CurrentActor actor,
-            @Validated @RequestBody ResumeSectionSaveRequest<AwardRequest> request) {
+            @Validated @RequestBody ResumeSectionSaveRequest<ResumeAward> request) {
         return Result.success("保存栏目成功", resumeService.saveAwards(actor, request.items()));
     }
 
+    /**
+     * 保存当前用户的简历个人资料。
+     *
+     * @param actor 已认证操作者，包含用户编号
+     * @param request 个人资料，省略字段保持原值
+     * @return 保存后的整份简历响应
+     */
     @PutMapping("/me/personal-info")
     public Result<ResumeContentResponse> savePersonalInfo(@Parameter(hidden = true) CurrentActor actor,
-            @Validated @RequestBody ResumePersonalInfoDTO request) {
+            @Validated @RequestBody ResumePersonalInfo request) {
         return Result.success("保存个人信息成功", resumeService.savePersonalInfo(actor, request));
     }
 
@@ -82,10 +125,17 @@ public class ResumeController {
         return Result.success("查询简历完整内容成功", resumeService.getResumeContentList(actor));
     }
 
+    /**
+     * 识别简历纯文本，返回供用户确认的导入预览。
+     *
+     * @param actor 已认证操作者，包含用户编号
+     * @param request 简历纯文本
+     * @return 导入预览响应，不写入数据库
+     */
     @RateLimit(dimension = RateLimitDimension.USER, count = 10, interval = 1, timeUnit = TimeUnit.MINUTES)
     @PostMapping(value = "/import/parse", consumes = MediaType.APPLICATION_JSON_VALUE)
     public Result<ResumeImportParseResponse> parseResumeImport(@Parameter(hidden = true) CurrentActor actor,
-            @Validated @RequestBody ResumeImportParseRequest request) {
+            @Validated @RequestBody ResumeTextRequest request) {
         return Result.success("简历识别成功", resumeService.parseImport(actor, request));
     }
 

@@ -10,16 +10,19 @@ import org.springframework.ai.chat.prompt.ChatOptions;
 import com.openai.errors.OpenAIException;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import com.zdmj.aiService.dto.ResolvedModelConfig;
-import com.zdmj.aiService.dto.UserLlmConfigRequest;
-import com.zdmj.aiService.enums.ModelCode;
-import com.zdmj.aiService.mapper.UserLlmConfigMapper;
-import com.zdmj.aiService.support.ModelClientFactory;
 import org.springframework.security.crypto.encrypt.TextEncryptor;
-import com.zdmj.aiService.entity.UserLlmConfig;
+
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
+import com.zdmj.modelService.dto.ResolvedModelConfig;
+import com.zdmj.modelService.dto.UserLlmConfigRequest;
+import com.zdmj.modelService.entity.UserLlmConfig;
+import com.zdmj.modelService.enums.ModelCode;
+import com.zdmj.modelService.mapper.UserLlmConfigMapper;
+import com.zdmj.modelService.service.impl.UserLlmConfigServiceImpl;
+import com.zdmj.modelService.support.ModelClientFactory;
+
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -122,9 +125,10 @@ class UserLlmConfigServiceImplTest {
     }
 
     @ParameterizedTest
-    @ValueSource(booleans = {false, true})
+    @ValueSource(strings = {"success", "network-failure", "sdk-failure"})
     @SuppressWarnings("unchecked")
-    void 保存配置_探测成功或失败_观测关联操作者且不暴露供应商密钥(boolean failed) {
+    void 保存配置_探测成功或失败_观测关联操作者且不暴露供应商密钥(String state) {
+        boolean failed = !"success".equals(state);
         var registry = ObservationRegistry.create();
         var stopped = new CopyOnWriteArrayList<Observation.Context>();
         ObservationHandler<Observation.Context> handler =
@@ -140,11 +144,14 @@ class UserLlmConfigServiceImplTest {
                 new TransactionTemplate(mock(PlatformTransactionManager.class)), registry, helper);
         when(clients.buildProbe(ModelCode.DEEPSEEK_FLASH, "sk-test_secret123")).thenReturn(probe);
         when(probe.getOptions()).thenReturn(ChatOptions.builder().build());
-        var failure = new ResourceAccessException("provider failed");
+        RuntimeException failure = "sdk-failure".equals(state)
+                ? new OpenAIException("provider failed") : new ResourceAccessException("provider failed");
         if (failed) {
             when(probe.call(any(Prompt.class))).thenThrow(failure);
-            assertSame(failure, assertThrows(BusinessException.class, () -> service.saveMyConfig(new CurrentActor(7L),
-                    request("deepseek-flash", "sk-test_secret123"))).getCause());
+            BusinessException exception = assertThrows(BusinessException.class,
+                    () -> service.saveMyConfig(new CurrentActor(7L), request("deepseek-flash", "sk-test_secret123")));
+            assertEquals(ErrorCode.USER_LLM_CONNECTION_TEST_FAILED, exception.getErrorCode());
+            assertSame(failure, exception.getCause());
             verifyNoInteractions(cipher, mapper);
         } else {
             when(probe.call(any(Prompt.class))).thenReturn(new ChatResponse(List.of(new Generation(new AssistantMessage("pong")))));
@@ -229,23 +236,6 @@ class UserLlmConfigServiceImplTest {
 
         assertEquals(ErrorCode.USER_LLM_CONFIG_INVALID, exception.getErrorCode());
         verify(clients, never()).buildProbe(any(), any());
-        verifyNoInteractions(mapper, cipher);
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void save_whenProbeFails_shouldPreserveCauseAndReturnExistingError(boolean sdkFailure) {
-        RuntimeException failure = sdkFailure ? new OpenAIException("probe unavailable")
-                : new ResourceAccessException("probe unavailable");
-        when(clients.buildProbe(ModelCode.DEEPSEEK_FLASH, "key")).thenReturn(probe);
-        when(probe.getOptions()).thenReturn(ChatOptions.builder().build());
-        when(probe.call(any(Prompt.class))).thenThrow(failure);
-
-        BusinessException exception = assertThrows(BusinessException.class,
-                () -> service.saveMyConfig(new CurrentActor(7L), request("deepseek-flash", "key")));
-
-        assertEquals(ErrorCode.USER_LLM_CONNECTION_TEST_FAILED, exception.getErrorCode());
-        assertSame(failure, exception.getCause());
         verifyNoInteractions(mapper, cipher);
     }
 

@@ -135,6 +135,10 @@ app:
   ai:
     user-llm:
       encryption-key: ${APP_AI_USER_KEY_ENCRYPTION_KEY:}
+    prompts:
+      base-url: ${LANGFUSE_BASE_URL}
+      public-key: ${LANGFUSE_PUBLIC_KEY}
+      secret-key: ${LANGFUSE_SECRET_KEY}
     observability:
       capture-content: ${LANGFUSE_CAPTURE_CONTENT:false}
       environment: ${LANGFUSE_ENVIRONMENT:development}

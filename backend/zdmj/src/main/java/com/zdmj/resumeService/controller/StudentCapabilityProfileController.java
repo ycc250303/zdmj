@@ -7,7 +7,7 @@ import com.zdmj.common.annotation.RateLimitDimension;
 import com.zdmj.common.model.Result;
 
 import java.util.concurrent.TimeUnit;
-import com.zdmj.resumeService.dto.CapabilityProfileGenerateRequest;
+import com.zdmj.resumeService.dto.ResumeTextRequest;
 import com.zdmj.resumeService.dto.StudentCapabilityProfileResponse;
 import com.zdmj.resumeService.service.StudentCapabilityProfileService;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -61,7 +61,7 @@ public class StudentCapabilityProfileController {
      */
     @RateLimit(dimension = RateLimitDimension.USER, count = 10, interval = 1, timeUnit = TimeUnit.MINUTES)
     @PostMapping(value = "/generate", consumes = MediaType.APPLICATION_JSON_VALUE)
-    public Result<StudentCapabilityProfileResponse> generateProfile(@Parameter(hidden = true) CurrentActor actor, @Validated @RequestBody CapabilityProfileGenerateRequest reqDTO) {
+    public Result<StudentCapabilityProfileResponse> generateProfile(@Parameter(hidden = true) CurrentActor actor, @Validated @RequestBody ResumeTextRequest reqDTO) {
         log.info("生成学生能力画像");
         return Result.success("生成能力画像成功", profileService.generateProfile(actor, reqDTO));
     }

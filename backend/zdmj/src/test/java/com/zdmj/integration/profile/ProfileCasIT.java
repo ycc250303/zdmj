@@ -3,16 +3,15 @@ package com.zdmj.integration.profile;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import com.jayway.jsonpath.JsonPath;
-import com.zdmj.aiService.api.ModelGateway;
-import com.zdmj.aiService.api.ModelRequest;
 import com.zdmj.common.context.CurrentActor;
+import com.zdmj.modelService.api.ModelGateway;
+import com.zdmj.modelService.api.ModelRequest;
 import com.zdmj.resumeService.api.StudentCapabilityScoreDetail;
-import com.zdmj.resumeService.api.StudentProfileReader;
-import com.zdmj.resumeService.dto.CapabilityProfileGenerateRequest;
+import com.zdmj.resumeService.service.StudentCapabilityProfileService;
+import com.zdmj.resumeService.dto.ResumeTextRequest;
 import com.zdmj.resumeService.dto.StudentCapabilityProfileResponse;
 import com.zdmj.resumeService.entity.StudentCapabilityProfile;
 import com.zdmj.resumeService.mapper.StudentCapabilityProfileMapper;
-import com.zdmj.resumeService.service.StudentCapabilityProfileService;
 import com.zdmj.testsupport.ApiClient;
 import com.zdmj.testsupport.DatabaseCleaner;
 import com.zdmj.testsupport.ExternalAiStubConfig;
@@ -69,8 +68,6 @@ class ProfileCasIT extends IntegrationTestBase {
 
     @Autowired
     private StudentCapabilityProfileService profileService;
-    @Autowired
-    private StudentProfileReader profileReader;
     @Autowired
     private TransactionTemplate transactions;
     @Autowired
@@ -188,7 +185,7 @@ class ProfileCasIT extends IntegrationTestBase {
             assertThat(snapshot.getStrengths()).isEqualTo(result.getStrengths());
             assertThat(snapshot.getSummary()).isEqualTo(result.getSummary());
             assertThat(json.<JsonNode>valueToTree(
-                    profileReader.findCurrentProfile(new CurrentActor(owner.getId()))))
+                    profileService.findVersionedProfile(new CurrentActor(owner.getId())).profile()))
                     .isEqualTo(json.readTree(queried).get("data"));
         }
     }
@@ -285,7 +282,7 @@ class ProfileCasIT extends IntegrationTestBase {
             if (upload) {
                 profileService.generateProfile(actor, textFile("Java Spring Boot MySQL Redis"));
             } else {
-                profileService.generateProfile(actor, new CapabilityProfileGenerateRequest("Java Spring Boot MySQL Redis"));
+                profileService.generateProfile(actor, new ResumeTextRequest("Java Spring Boot MySQL Redis"));
             }
         }));
         verify(modelGateway, never()).generateStructured(any(), any(), any());

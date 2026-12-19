@@ -4,7 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.common.model.CreateGroup;
-import com.zdmj.resumeService.dto.AwardRequest;
+import com.zdmj.resumeService.dto.ResumeAward;
 import com.zdmj.resumeService.entity.Award;
 import com.zdmj.resumeService.mapper.AwardMapper;
 import com.zdmj.resumeService.service.AwardService;
@@ -27,15 +27,16 @@ public class AwardServiceImpl implements AwardService {
     private final Clock clock;
     private final ResumeSectionValidator sectionValidator;
 
+    /** {@inheritDoc} */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void replaceAll(CurrentActor actor, List<AwardRequest> incoming) {
+    public void replaceAll(CurrentActor actor, List<ResumeAward> incoming) {
         Long userId = actor.userId();
         Objects.requireNonNull(incoming, "栏目列表不能为空");
         List<Award> existing = awardMapper.selectByUserId(userId);
         Map<Long, Award> owned = sectionValidator.indexById(existing, Award::getId);
-        Set<Long> ids = sectionValidator.incomingIds(incoming, AwardRequest::id);
-        for (AwardRequest dto : incoming) {
+        Set<Long> ids = sectionValidator.incomingIds(incoming, ResumeAward::id);
+        for (ResumeAward dto : incoming) {
             sectionValidator.validateForSave(dto, CreateGroup.class);
             if (dto.id() != null && !owned.containsKey(dto.id())) {
                 sectionValidator.requireOwned(dto.id(), userId, awardMapper::selectById, Award::getUserId, ErrorCode.AWARD_NOT_FOUND);
@@ -47,7 +48,7 @@ public class AwardServiceImpl implements AwardService {
                         .eq(Award::getId, item.getId()).eq(Award::getUserId, userId)));
             }
         }
-        for (AwardRequest dto : incoming) {
+        for (ResumeAward dto : incoming) {
             if (dto.id() == null) {
                 Award item = new Award();
                 item.setUserId(userId);

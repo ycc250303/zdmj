@@ -43,6 +43,10 @@ management:
 
 app:
   ai:
+    prompts:
+      base-url: http://127.0.0.1:9
+      public-key: test-public
+      secret-key: test-secret
     observability:
       capture-content: false
       environment: test

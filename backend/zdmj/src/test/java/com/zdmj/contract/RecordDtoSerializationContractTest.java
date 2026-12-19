@@ -14,13 +14,13 @@ import org.junit.jupiter.api.Test;
 
 import tools.jackson.databind.ObjectMapper;
 import com.zdmj.conversationService.dto.ConversationRequest;
-import com.zdmj.aiService.enums.ModelCode;
-import com.zdmj.aiService.dto.UserLlmConfigResponse;
 import com.zdmj.jobService.dto.JobRoleModelResponse;
 import com.zdmj.knowledgeService.api.KnowledgeHit;
 import com.zdmj.knowledgeService.dto.KnowledgeRetrievalRequest;
 import com.zdmj.matchService.dto.JobStudentMatchResponse;
 import com.zdmj.matchService.dto.KeywordMatchResult;
+import com.zdmj.modelService.dto.UserLlmConfigResponse;
+import com.zdmj.modelService.enums.ModelCode;
 import com.zdmj.resumeService.dto.ResumeImportParseResponse;
 import com.zdmj.resumeService.dto.StudentCapabilityProfileResponse;
 import com.zdmj.userAuthService.dto.UserUpdateRequest;

@@ -4,7 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.common.model.CreateGroup;
-import com.zdmj.resumeService.dto.EducationRequest;
+import com.zdmj.resumeService.dto.ResumeEducation;
 import com.zdmj.resumeService.entity.Education;
 import com.zdmj.resumeService.mapper.EducationMapper;
 import com.zdmj.resumeService.service.EducationService;
@@ -28,15 +28,16 @@ public class EducationServiceImpl implements EducationService {
     private final Clock clock;
     private final ResumeSectionValidator sectionValidator;
 
+    /** {@inheritDoc} */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void replaceAll(CurrentActor actor, List<EducationRequest> incoming) {
+    public void replaceAll(CurrentActor actor, List<ResumeEducation> incoming) {
         Long userId = actor.userId();
         Objects.requireNonNull(incoming, "栏目列表不能为空");
         List<Education> existing = educationMapper.selectByUserId(userId);
         Map<Long, Education> owned = sectionValidator.indexById(existing, Education::getId);
-        Set<Long> ids = sectionValidator.incomingIds(incoming, EducationRequest::id);
-        for (EducationRequest dto : incoming) {
+        Set<Long> ids = sectionValidator.incomingIds(incoming, ResumeEducation::id);
+        for (ResumeEducation dto : incoming) {
             sectionValidator.validateForSave(dto, CreateGroup.class);
             ExperienceDateValidator.rejectIfEndBeforeStart(dto.startDate(), dto.endDate(), ErrorCode.EDUCATION_GRADUATE_TIME_INVALID);
             if (dto.id() != null && !owned.containsKey(dto.id())) {
@@ -49,7 +50,7 @@ public class EducationServiceImpl implements EducationService {
                         .eq(Education::getId, item.getId()).eq(Education::getUserId, userId)));
             }
         }
-        for (EducationRequest dto : incoming) {
+        for (ResumeEducation dto : incoming) {
             if (dto.id() == null) {
                 Education item = new Education();
                 item.setUserId(userId);

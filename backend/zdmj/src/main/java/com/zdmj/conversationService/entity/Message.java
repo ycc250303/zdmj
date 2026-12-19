@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.zdmj.common.typehandler.JsonbStringTypeHandler;
 import com.zdmj.conversationService.enums.MessageRoleEnum;
 import lombok.Data;
 
@@ -15,7 +16,7 @@ import java.time.LocalDateTime;
  * 对应数据库表：messages
  */
 @Data
-@TableName("messages")
+@TableName(value = "messages", autoResultMap = true)
 public class Message {
 
     /**
@@ -54,6 +55,10 @@ public class Message {
 
     /** 生成状态：1生成中、2完成、3失败、4取消、5历史未知；仅助手消息设置。 */
     private Integer generationStatus;
+
+    /** messages.tool_calls 的 JSON 数组原文，无调用为 []，历史消息、占位及其他角色可为空。 */
+    @TableField(typeHandler = JsonbStringTypeHandler.class)
+    private String toolCalls;
 
     /**
      * 消息创建时间

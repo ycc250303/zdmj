@@ -7,10 +7,10 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 
 @SpringBootApplication(scanBasePackages = "com.zdmj")
 @MapperScan(value = {
-        "com.zdmj.aiService.mapper",
         "com.zdmj.userAuthService.mapper",
         "com.zdmj.resumeService.mapper",
         "com.zdmj.knowledgeService.mapper",
+        "com.zdmj.modelService.mapper",
         "com.zdmj.jobService.mapper",
         "com.zdmj.conversationService.mapper",
         "com.zdmj.matchService.mapper",

@@ -601,6 +601,16 @@ declare namespace App {
           createSuccess: string;
           createFailed: string;
           sendFailed: string;
+          toolCount: string;
+          readResume: string;
+          searchKnowledge: string;
+          toolRunning: string;
+          toolInterrupted: string;
+          toolSuccess: string;
+          toolFailed: string;
+          toolTimeout: string;
+          toolLimit: string;
+          toolCancelled: string;
           knowledgePanelTitle: string;
           knowledgePanelDesc: string;
           knowledgeConfigFrozen: string;

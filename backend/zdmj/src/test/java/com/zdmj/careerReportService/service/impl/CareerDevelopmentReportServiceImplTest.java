@@ -25,9 +25,7 @@ import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
-import com.zdmj.aiService.api.ModelGateway;
-import com.zdmj.aiService.api.UserLlmConfigChecker;
-import com.zdmj.aiService.api.ModelRequest;
+
 import com.zdmj.careerReportService.dto.CareerReportCheckResponse;
 import com.zdmj.careerReportService.dto.CareerReportGenerateRequest;
 import com.zdmj.careerReportService.dto.CareerReportResponse;
@@ -40,9 +38,12 @@ import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.jobService.api.JobListItemResponse;
 import com.zdmj.knowledgeService.api.KnowledgeRagService;
-import com.zdmj.matchService.api.JobMatchAnalysis;
+import com.zdmj.matchService.service.JobStudentMatchService;
 import com.zdmj.matchService.api.JobMatchSnapshot;
 import com.zdmj.matchService.api.MatchReportInput;
+import com.zdmj.modelService.api.ModelGateway;
+import com.zdmj.modelService.api.ModelRequest;
+import com.zdmj.modelService.api.UserLlmConfigChecker;
 import com.zdmj.resumeService.api.StudentProfileSnapshot;
 import com.zdmj.resumeService.api.VersionedStudentProfile;
 import java.lang.reflect.Field;
@@ -81,7 +82,7 @@ class CareerDevelopmentReportServiceImplTest {
     @Mock
     private UserLlmConfigChecker configChecker;
     @Mock
-    private JobMatchAnalysis jobStudentMatchService;
+    private JobStudentMatchService jobStudentMatchService;
     @Mock
     private KnowledgeRagService knowledgeRagService;
     @Mock
@@ -143,7 +144,7 @@ class CareerDevelopmentReportServiceImplTest {
 
         doAnswer(invocation -> {
             ModelRequest request = invocation.getArgument(1, ModelRequest.class);
-            assertThat(request.promptVars()).containsEntry("currentDate", "2024-09-02");
+            assertThat(request.prompt().variables()).containsEntry("currentDate", "2024-09-02");
             assertThat(request.message()).contains("## 当前日期（北京时间）\n2024-09-02");
             assertThat(request.message()).contains("## 岗位信息");
             assertThat(request.message()).contains("## 人岗匹配");
@@ -307,7 +308,7 @@ class CareerDevelopmentReportServiceImplTest {
         stubOwnedReport();
         doAnswer(invocation -> {
             ModelRequest request = invocation.getArgument(1, ModelRequest.class);
-            assertThat(request.promptVars()).containsEntry("currentDate", "2024-09-02");
+            assertThat(request.prompt().variables()).containsEntry("currentDate", "2024-09-02");
             assertThat(request.message()).contains("## 当前日期（北京时间）\n2024-09-02");
             if (scenario.equals("nullPayload")) {
                 return null;

@@ -8,10 +8,14 @@ import reactor.core.publisher.BaseSubscriber;
 import reactor.core.scheduler.Schedulers;
 
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
-import com.zdmj.aiService.api.ModelRequest;
-import com.zdmj.aiService.api.UserLlmConfigChecker;
+import com.zdmj.agentService.api.AgentEvent;
+import com.zdmj.agentService.api.AgentRequest;
+import com.zdmj.agentService.api.ToolCallRecord;
+import com.zdmj.agentService.enums.ToolCallStatus;
+import com.zdmj.agentService.api.AgentService;
 import com.zdmj.common.context.AiObservations;
 import com.zdmj.common.context.CurrentActor;
+import com.zdmj.common.context.TraceIdAccessor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.common.model.PageDTO;
@@ -21,9 +25,13 @@ import com.zdmj.conversationService.dto.MessageResponse;
 import com.zdmj.conversationService.entity.Conversation;
 import com.zdmj.conversationService.entity.Message;
 import com.zdmj.conversationService.enums.MessageGenerationStatusEnum;
+import com.zdmj.conversationService.enums.MessageRoleEnum;
 import com.zdmj.conversationService.mapper.ConversationMapper;
 import com.zdmj.conversationService.mapper.MessageMapper;
-import com.zdmj.knowledgeService.api.KnowledgeRagService;
+import com.zdmj.modelService.api.ModelHistoryMessage;
+import com.zdmj.modelService.api.ModelMessageRole;
+import com.zdmj.modelService.api.UserLlmConfigChecker;
+
 import io.micrometer.observation.Observation;
 import io.micrometer.observation.ObservationHandler;
 import io.micrometer.observation.ObservationRegistry;
@@ -51,7 +59,6 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
-import org.mockito.ArgumentMatchers;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -64,6 +71,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
+import org.springframework.http.ProblemDetail;
+import org.springframework.http.converter.json.ProblemDetailJacksonMixin;
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -74,7 +84,6 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
@@ -95,7 +104,7 @@ class MessageServiceImplTest {
     @Mock
     private ConversationMapper conversationMapper;
     @Mock
-    private KnowledgeRagService knowledgeRagService;
+    private AgentService agentService;
     @Mock
     private UserLlmConfigChecker configChecker;
     @Mock
@@ -123,8 +132,9 @@ class MessageServiceImplTest {
                 messageMapper,
                 conversationService,
                 conversationMapper,
-                knowledgeRagService,
-                transactionTemplate, Clock.system(ZoneId.of("Asia/Shanghai")), observationRegistry, aiObservations, configChecker);
+                agentService,
+                transactionTemplate, Clock.system(ZoneId.of("Asia/Shanghai")), observationRegistry, aiObservations, configChecker,
+                JsonMapper.builder().addMixIn(ProblemDetail.class, ProblemDetailJacksonMixin.class).build());
         lenient().doReturn(2).when(conversationMapper).incrementMessageCountAndGet(anyLong(), anyLong(), anyInt(), any(LocalDateTime.class));
         lenient().doReturn(1).when(conversationMapper).updateTitleByIdAndUserId(anyLong(), anyLong(), anyString(), any(LocalDateTime.class));
     }
@@ -144,7 +154,7 @@ class MessageServiceImplTest {
         var order = Mockito.inOrder(conversationService, configChecker);
         order.verify(conversationService).requireOwned(actor, 510L);
         order.verify(configChecker).requireConfig(actor);
-        Mockito.verifyNoInteractions(messageMapper, knowledgeRagService, transactionTemplate);
+        Mockito.verifyNoInteractions(messageMapper, agentService, transactionTemplate);
     }
 
     @Test
@@ -194,13 +204,14 @@ class MessageServiceImplTest {
         assertEquals(ErrorCode.MESSAGE_CREATE_FAILED.getCode(), ex.getCode());
         assertEquals(ErrorCode.MESSAGE_CREATE_FAILED.getMessage(), ex.getMessage());
         verify(messageMapper).insert(any(Message.class));
+        Mockito.verifyNoInteractions(agentService);
     }
 
     @Test
     void createStream_withoutSubscription_shouldNotReadWriteOrStartAnswer() {
         messageService.createStream(actor, new ChatStreamRequest(500L, "问题"));
         Mockito.verifyNoInteractions(conversationService, conversationMapper, messageMapper,
-                knowledgeRagService, transactionTemplate);
+                agentService, transactionTemplate);
     }
 
     @Test
@@ -215,8 +226,8 @@ class MessageServiceImplTest {
             Observation current = context.get(ObservationThreadLocalAccessor.KEY);
             active.set(current);
             Assertions.assertThat(current.getContextView().getParentObservation()).isNull();
-            return Flux.just("回复").delayElements(Duration.ofMillis(10));
-        })).when(knowledgeRagService).streamAnswer(eq(actor), eq(505L), any(), isNull(), eq(false));
+            return Flux.just("回复").map(AgentEvent::delta).delayElements(Duration.ofMillis(10));
+        })).when(agentService).streamAnswer(actor, expectedAgentRequest(request));
         try {
             var events = messageService.createStream(actor, request)
                     .contextWrite(context -> context.put(ObservationThreadLocalAccessor.KEY, securityObservation))
@@ -231,7 +242,7 @@ class MessageServiceImplTest {
             Assertions.assertThat(httpObservation.isNoop()).isTrue();
             Assertions.assertThat(securityObservation.isNoop()).isTrue();
             Assertions.assertThat(active.get().getContext()).isSameAs(stopped.getFirst());
-            verify(messageMapper).finishAssistant(anyLong(), eq(1L), eq(505L), eq("回复"), eq(2));
+            verify(messageMapper).finishAssistant(anyLong(), eq(1L), eq(505L), eq("回复"), eq(2), eq("[]"));
         } finally {
             securityObservation.stop();
             httpObservation.stop();
@@ -250,6 +261,7 @@ class MessageServiceImplTest {
         var transactions = new AtomicInteger();
         var sourceFailure = new IllegalStateException("模型异常");
         var receivedFailure = new AtomicReference<Throwable>();
+        var lastEvent = new AtomicReference<ServerSentEvent<String>>();
         Mockito.doAnswer(invocation -> {
             TransactionCallback<?> callback = invocation.getArgument(0);
             Object result = callback.doInTransaction(new SimpleTransactionStatus());
@@ -259,16 +271,19 @@ class MessageServiceImplTest {
             }
             return result;
         }).when(transactionTemplate).execute(any());
-        Flux<String> tail = switch (state) {
+        Flux<AgentEvent> tail = switch (state) {
             case COMPLETED -> Flux.empty();
             case FAILED -> Flux.error(sourceFailure);
             case CANCELLED -> Flux.never();
             default -> throw new IllegalArgumentException("不支持的终态");
         };
-        doReturn(Flux.just("部分内容").concatWith(tail)).when(knowledgeRagService)
-                .streamAnswer(eq(actor), eq(506L), any(), isNull(), eq(false));
+        doReturn(Flux.just("部分内容").map(AgentEvent::delta).concatWith(tail)).when(agentService)
+                .streamAnswer(actor, expectedAgentRequest(request));
         var subscription = messageService.createStream(actor, request)
-                .subscribe(event -> firstDelta.countDown(), receivedFailure::set);
+                .subscribe(event -> {
+                    lastEvent.set(event);
+                    firstDelta.countDown();
+                }, receivedFailure::set);
         try {
             assertTrue(firstDelta.await(5, TimeUnit.SECONDS));
             if (state == MessageGenerationStatusEnum.CANCELLED) subscription.dispose();
@@ -282,11 +297,12 @@ class MessageServiceImplTest {
             Assertions.assertThat(context.getParentObservation()).isNull();
             if (state == MessageGenerationStatusEnum.FAILED) {
                 Assertions.assertThat(context.getError()).isSameAs(sourceFailure);
-                Assertions.assertThat(receivedFailure.get()).isSameAs(sourceFailure);
+                await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertEquals("error", lastEvent.get().event()));
+                Assertions.assertThat(receivedFailure.get()).isNull();
             } else {
                 Assertions.assertThat(context.getError()).isNull();
             }
-            verify(messageMapper).finishAssistant(anyLong(), eq(1L), eq(506L), eq("部分内容"), eq(state.getCode()));
+            verify(messageMapper).finishAssistant(anyLong(), eq(1L), eq(506L), eq("部分内容"), eq(state.getCode()), eq("[]"));
         } finally {
             release.countDown();
             subscription.dispose();
@@ -316,15 +332,46 @@ class MessageServiceImplTest {
     }
 
     @Test
+    void createStream_preparationCommitFailure_shouldSkipAgentAndTerminalSaveAndAllowRetry() {
+        var request = prepareStream(508L);
+        var failure = new IllegalStateException("消息准备事务提交失败");
+        var firstCommit = new AtomicBoolean(true);
+        Mockito.doAnswer(invocation -> {
+            TransactionCallback<?> callback = invocation.getArgument(0);
+            Object result = callback.doInTransaction(new SimpleTransactionStatus());
+            if (firstCommit.getAndSet(false)) {
+                throw failure;
+            }
+            return result;
+        }).when(transactionTemplate).execute(any());
+
+        var actual = assertThrows(IllegalStateException.class, () -> messageService
+                .createStream(actor, request).collectList().block(Duration.ofSeconds(5)));
+
+        Assertions.assertThat(actual).isSameAs(failure);
+        verify(messageMapper, times(2)).insert(any(Message.class));
+        Mockito.verifyNoInteractions(agentService);
+        verify(messageMapper, never()).finishAssistant(anyLong(), anyLong(), anyLong(), anyString(), anyInt(), anyString());
+
+        doReturn(Flux.just("重试成功").map(AgentEvent::delta)).when(agentService).streamAnswer(actor, expectedAgentRequest(request));
+        messageService.createStream(actor, request).collectList().block(Duration.ofSeconds(5));
+        verify(messageMapper).finishAssistant(4L, actor.userId(), request.conversationId(), "重试成功",
+                MessageGenerationStatusEnum.COMPLETED.getCode(), "[]");
+    }
+
+    @Test
     void createStream_cancellation_shouldKeepPartialOutputOnTurnWithoutUpdatingEndedHttpObservation() throws Exception {
         var request = prepareStream(509L);
         var stopped = recordObservations();
         var http = Observation.start("http.server.requests", observationRegistry);
         var firstDelta = new CountDownLatch(1);
-        doReturn(Flux.just("部分回复").concatWith(Flux.never())).when(knowledgeRagService)
-                .streamAnswer(eq(actor), eq(509L), any(), isNull(), eq(false));
+        var running = new ToolCallRecord(1, "search_knowledge", Map.of("query", "Java 岗位"), ToolCallStatus.RUNNING, null);
+        doReturn(Flux.just(new AgentEvent(null, running), AgentEvent.delta("部分回复"))
+                .concatWith(Flux.never())).when(agentService)
+                .streamAnswer(actor, expectedAgentRequest(request));
         var subscription = messageService.createStream(actor, request)
                 .contextWrite(context -> context.put(ObservationThreadLocalAccessor.KEY, http))
+                .filter(event -> "delta".equals(event.event()))
                 .subscribe(event -> firstDelta.countDown());
         try {
             assertTrue(firstDelta.await(5, TimeUnit.SECONDS));
@@ -337,10 +384,51 @@ class MessageServiceImplTest {
             assertEquals("CANCELLED", turn.getHighCardinalityKeyValue("langfuse.observation.metadata.status").getValue());
             assertEquals("\"部分回复\"", turn.getHighCardinalityKeyValue("langfuse.observation.output").getValue());
             Assertions.assertThat(http.getContext().getHighCardinalityKeyValue("langfuse.observation.output")).isNull();
-            verify(messageMapper).finishAssistant(anyLong(), eq(1L), eq(509L), eq("部分回复"), eq(4));
+            verify(messageMapper).finishAssistant(anyLong(), eq(1L), eq(509L), eq("部分回复"), eq(4),
+                    eq(new ObjectMapper().writeValueAsString(List.of(running))));
         } finally {
             subscription.dispose();
         }
+    }
+
+    @Test
+    void 工具状态与正文交替发送_事件连续编号且每次调用只保存最新状态() {
+        var request = prepareStream(510L);
+        var params = Map.<String, Object>of("query", "Java 岗位");
+        var running = new ToolCallRecord(1, "search_knowledge", params, ToolCallStatus.RUNNING, null);
+        var success = new ToolCallRecord(1, "search_knowledge", params, ToolCallStatus.SUCCESS, 1250L);
+        doReturn(Flux.just(AgentEvent.delta("开始"), new AgentEvent(null, running),
+                new AgentEvent(null, success), AgentEvent.delta("完成"))).when(agentService)
+                .streamAnswer(actor, expectedAgentRequest(request));
+
+        var events = messageService.createStream(actor, request).collectList().block(Duration.ofSeconds(5));
+        Assertions.assertThat(events).extracting(ServerSentEvent::event)
+                .containsExactly("delta", "tool_start", "tool_end", "delta");
+        Assertions.assertThat(events).extracting(ServerSentEvent::id).containsExactly("1", "2", "3", "4");
+        var json = new ObjectMapper();
+        assertEquals(running, json.readValue(events.get(1).data(), ToolCallRecord.class));
+        assertEquals(success, json.readValue(events.get(2).data(), ToolCallRecord.class));
+        assertEquals("完成", json.readTree(events.getLast().data()).at("/choices/0/delta/content").asString());
+        verify(messageMapper).finishAssistant(anyLong(), eq(1L), eq(510L), eq("开始完成"), eq(2),
+                eq(json.writeValueAsString(List.of(success))));
+    }
+
+    @Test
+    void 工具事件后业务失败_保存失败终态后发送原业务码和请求编号() {
+        var request = prepareStream(511L);
+        var call = new ToolCallRecord(1, "read_resume", Map.of(), ToolCallStatus.FAILED, 20L);
+        doReturn(Flux.just(new AgentEvent(null, call)).concatWith(
+                Flux.error(new BusinessException(ErrorCode.NO_PERMISSION)))).when(agentService)
+                .streamAnswer(actor, expectedAgentRequest(request));
+        var events = messageService.createStream(actor, request)
+                .contextWrite(context -> context.put(TraceIdAccessor.KEY, "sse-business-failure"))
+                .collectList().block(Duration.ofSeconds(5));
+        Assertions.assertThat(events).extracting(ServerSentEvent::event).containsExactly("tool_end", "error");
+        var error = new ObjectMapper().readTree(events.getLast().data());
+        assertEquals(ErrorCode.NO_PERMISSION.getCode().intValue(), error.path("code").asInt());
+        assertEquals("sse-business-failure", error.path("traceId").asString());
+        verify(messageMapper).finishAssistant(anyLong(), eq(1L), eq(511L), eq(""), eq(3),
+                eq(new ObjectMapper().writeValueAsString(List.of(call))));
     }
 
     @Test
@@ -348,14 +436,13 @@ class MessageServiceImplTest {
         var request = prepareStream(508L);
         var stopped = recordObservations();
         var failure = new IllegalStateException("保存失败");
-        doReturn(Flux.just("回复")).when(knowledgeRagService)
-                .streamAnswer(eq(actor), eq(508L), any(), isNull(), eq(false));
-        doThrow(failure).when(messageMapper).finishAssistant(anyLong(), eq(1L), eq(508L), eq("回复"), eq(2));
+        doReturn(Flux.just("回复").map(AgentEvent::delta)).when(agentService)
+                .streamAnswer(actor, expectedAgentRequest(request));
+        doThrow(failure).when(messageMapper).finishAssistant(anyLong(), eq(1L), eq(508L), eq("回复"), eq(2), eq("[]"));
 
-        var actual = assertThrows(IllegalStateException.class, () -> messageService.createStream(actor, request)
-                .collectList().block(Duration.ofSeconds(5)));
+        var events = messageService.createStream(actor, request).collectList().block(Duration.ofSeconds(5));
 
-        Assertions.assertThat(actual).isSameAs(failure);
+        Assertions.assertThat(events).extracting(ServerSentEvent::event).containsExactly("delta", "error");
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> Assertions.assertThat(stopped).hasSize(1));
         Assertions.assertThat(stopped.getFirst().getError()).isSameAs(failure);
         assertEquals("PERSISTENCE_FAILED", stopped.getFirst().getHighCardinalityKeyValue("langfuse.observation.metadata.status").getValue());
@@ -368,9 +455,9 @@ class MessageServiceImplTest {
         var requested = new AtomicLong();
         var started = new CountDownLatch(1);
         var received = new CountDownLatch(1);
-        doReturn(Flux.range(1, 3).map(Object::toString).doOnNext(value -> produced.incrementAndGet())
+        doReturn(Flux.range(1, 3).map(Object::toString).map(AgentEvent::delta).doOnNext(value -> produced.incrementAndGet())
                 .doOnSubscribe(ignored -> started.countDown()).doOnRequest(requested::addAndGet))
-                .when(knowledgeRagService).streamAnswer(eq(actor), eq(501L), any(), isNull(), eq(false));
+                .when(agentService).streamAnswer(actor, expectedAgentRequest(request));
         var subscriber = new BaseSubscriber<ServerSentEvent<String>>() {
             @Override
             protected void hookOnSubscribe(Subscription subscription) { }
@@ -390,7 +477,7 @@ class MessageServiceImplTest {
             subscriber.cancel();
         }
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
-                verify(messageMapper).finishAssistant(anyLong(), eq(1L), eq(501L), eq("1"), eq(4)));
+                verify(messageMapper).finishAssistant(anyLong(), eq(1L), eq(501L), eq("1"), eq(4), eq("[]")));
     }
 
     @ParameterizedTest
@@ -405,16 +492,16 @@ class MessageServiceImplTest {
         Thread caller = Thread.currentThread();
         doReturn(Flux.defer(() -> {
             assertFalse(Thread.currentThread() == caller);
-            return Flux.just("he", "llo");
-        }).subscribeOn(Schedulers.boundedElastic())).when(knowledgeRagService)
-                .streamAnswer(same(actor), eq(302L), eq(new ModelRequest(message, null, null)), isNull(), eq(false));
+            return Flux.just("he", "llo").map(AgentEvent::delta);
+        }).subscribeOn(Schedulers.boundedElastic())).when(agentService)
+                .streamAnswer(same(actor), eq(expectedAgentRequest(dto)));
         AtomicInteger insertTimes = new AtomicInteger(0);
         Mockito.doAnswer(invocation -> {
             Message m = invocation.getArgument(0);
             m.setId((long) insertTimes.incrementAndGet());
             return 1;
         }).when(messageMapper).insert(any(Message.class));
-        doReturn(1).when(messageMapper).finishAssistant(anyLong(), anyLong(), anyLong(), anyString(), anyInt());
+        doReturn(1).when(messageMapper).finishAssistant(anyLong(), anyLong(), anyLong(), anyString(), anyInt(), anyString());
 
         List<ServerSentEvent<String>> events = messageService.createStream(actor, dto).collectList().block();
 
@@ -423,7 +510,7 @@ class MessageServiceImplTest {
         assertTrue(events.get(0).data().contains("\"he\""));
         assertEquals("delta", events.get(1).event());
         assertTrue(events.get(1).data().contains("\"llo\""));
-        verify(messageMapper).finishAssistant(anyLong(), eq(actor.userId()), eq(302L), eq("hello"), eq(2));
+        verify(messageMapper).finishAssistant(anyLong(), eq(actor.userId()), eq(302L), eq("hello"), eq(2), eq("[]"));
         verify(conversationMapper).updateTitleByIdAndUserId(eq(302L), eq(1L), eq(title), any(LocalDateTime.class));
     }
 
@@ -469,10 +556,11 @@ class MessageServiceImplTest {
         assertEquals(ErrorCode.CONVERSATION_GENERATING, assertThrows(BusinessException.class,
                 () -> messageService.createStream(actor, dto).collectList().block(Duration.ofSeconds(5))).getErrorCode());
         verify(messageMapper, never()).insert(any(Message.class));
+        Mockito.verifyNoInteractions(agentService);
     }
 
     @Test
-    void createStream_shouldUseConversationConfigForRag() {
+    void createStream_shouldPassHistoryAndKnowledgeScopeToAgent() {
         ChatStreamRequest dto = new ChatStreamRequest(306L, "ask");
 
         Conversation conversation = new Conversation();
@@ -482,18 +570,30 @@ class MessageServiceImplTest {
                 "ragDocumentIds", List.of(9L)));
         doReturn(conversation).when(conversationService).requireOwned(actor, 306L);
         doReturn(conversation).when(conversationMapper).selectOwnedForUpdate(306L, 1L);
+        Message question = new Message();
+        question.setRoleEnum(MessageRoleEnum.USER);
+        question.setContent("介绍项目");
+        Message partial = new Message();
+        partial.setRoleEnum(MessageRoleEnum.ASSISTANT);
+        partial.setGenerationStatus(MessageGenerationStatusEnum.CANCELLED.getCode());
+        partial.setContent("项目使用了");
+        doReturn(List.of(question, partial)).when(messageMapper).selectContextHistory(1L, 306L, 20);
         doReturn(4).when(conversationMapper).incrementMessageCountAndGet(eq(306L), anyLong(), eq(2), any(LocalDateTime.class));
         Mockito.doAnswer(invocation -> {
             Message m = invocation.getArgument(0);
             m.setId(m.getRole() == 2 ? 903L : 1L);
             return 1;
         }).when(messageMapper).insert(any(Message.class));
-        doReturn(1).when(messageMapper).finishAssistant(anyLong(), anyLong(), anyLong(), anyString(), anyInt());
-        doReturn(Flux.just("ok")).when(knowledgeRagService).streamAnswer(eq(new CurrentActor(1L)), eq(306L), eq(new ModelRequest("ask", null, null)), eq(List.of(9L)), eq(true));
+        doReturn(1).when(messageMapper).finishAssistant(anyLong(), anyLong(), anyLong(), anyString(), anyInt(), anyString());
+        var expected = new AgentRequest(306L, "ask", List.of(
+                new ModelHistoryMessage(ModelMessageRole.USER, "介绍项目"),
+                new ModelHistoryMessage(ModelMessageRole.ASSISTANT, "项目使用了")),
+                List.of(9L), true);
+        doReturn(Flux.just("ok").map(AgentEvent::delta)).when(agentService).streamAnswer(actor, expected);
 
-        messageService.createStream(actor, dto).collectList().block();
+        messageService.createStream(actor, dto).collectList().block(Duration.ofSeconds(5));
 
-        verify(knowledgeRagService).streamAnswer(eq(new CurrentActor(1L)), eq(306L), eq(new ModelRequest("ask", null, null)), eq(List.of(9L)), eq(true));
+        verify(agentService).streamAnswer(same(actor), eq(expected));
     }
 
     @Test
@@ -509,11 +609,11 @@ class MessageServiceImplTest {
             message.setId(message.getRole() == 2 ? 904L : 1L);
             return 1;
         }).when(messageMapper).insert(any(Message.class));
-        doReturn(1).when(messageMapper).finishAssistant(anyLong(), anyLong(), anyLong(), anyString(), anyInt());
+        doReturn(1).when(messageMapper).finishAssistant(anyLong(), anyLong(), anyLong(), anyString(), anyInt(), anyString());
         AtomicBoolean upstreamCancelled = new AtomicBoolean(false);
-        doReturn(Flux.concat(Flux.just("部分"), Flux.never()).doOnCancel(() -> upstreamCancelled.set(true)))
-                .when(knowledgeRagService)
-                .streamAnswer(eq(new CurrentActor(1L)), eq(307L), eq(new ModelRequest("wait", null, null)), isNull(), eq(false));
+        doReturn(Flux.concat(Flux.just("部分").map(AgentEvent::delta), Flux.never()).doOnCancel(() -> upstreamCancelled.set(true)))
+                .when(agentService)
+                .streamAnswer(actor, expectedAgentRequest(dto));
 
         var firstDelta = new CountDownLatch(1);
         Disposable subscription = messageService.createStream(actor, dto).subscribe(event -> firstDelta.countDown());
@@ -521,7 +621,7 @@ class MessageServiceImplTest {
         subscription.dispose();
 
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
-                verify(messageMapper).finishAssistant(eq(904L), eq(1L), eq(307L), eq("部分"), eq(4)));
+                verify(messageMapper).finishAssistant(eq(904L), eq(1L), eq(307L), eq("部分"), eq(4), eq("[]")));
         assertTrue(upstreamCancelled.get());
         verify(transactionTemplate, times(2)).execute(any());
     }
@@ -529,19 +629,19 @@ class MessageServiceImplTest {
     @Test
     void createStream_synchronousRetrievalFailure_shouldSaveFailedStateAndPropagate() {
         var request = prepareStream(401L);
-        doThrow(new IllegalStateException("检索服务不可用")).when(knowledgeRagService)
-                .streamAnswer(eq(actor), eq(401L), any(ModelRequest.class), isNull(), eq(false));
+        doThrow(new IllegalStateException("检索服务不可用")).when(agentService)
+                .streamAnswer(actor, expectedAgentRequest(request));
         assertThrows(IllegalStateException.class, () -> messageService.createStream(actor, request).collectList().block());
-        verify(messageMapper).finishAssistant(anyLong(), eq(1L), eq(401L), eq(""), eq(3));
+        verify(messageMapper).finishAssistant(anyLong(), eq(1L), eq(401L), eq(""), eq(3), eq("[]"));
     }
 
     @Test
     void createStream_modelAndPersistenceFail_shouldPropagateDatabaseCauseWithModelFailure() {
         var request = prepareStream(402L);
-        doReturn(Flux.error(new IllegalArgumentException("模型异常"))).when(knowledgeRagService)
-                .streamAnswer(eq(actor), eq(402L), any(ModelRequest.class), isNull(), eq(false));
+        doReturn(Flux.error(new IllegalArgumentException("模型异常"))).when(agentService)
+                .streamAnswer(actor, expectedAgentRequest(request));
         doThrow(new IllegalStateException("数据库异常")).when(messageMapper)
-                .finishAssistant(anyLong(), anyLong(), anyLong(), anyString(), anyInt());
+                .finishAssistant(anyLong(), anyLong(), anyLong(), anyString(), anyInt(), anyString());
         var error = assertThrows(IllegalStateException.class,
                 () -> messageService.createStream(actor, request).collectList().block());
         assertEquals("数据库异常", error.getMessage());
@@ -553,7 +653,7 @@ class MessageServiceImplTest {
         var request = prepareStream(403L);
         doReturn(1).when(messageMapper).insert(any(Message.class));
         assertThrows(IllegalStateException.class, () -> messageService.createStream(actor, request).collectList().block(Duration.ofSeconds(5)));
-        verify(knowledgeRagService, never()).streamAnswer(any(), any(), any(), any(), ArgumentMatchers.anyBoolean());
+        verify(agentService, never()).streamAnswer(any(), any());
     }
 
     @ParameterizedTest
@@ -575,10 +675,10 @@ class MessageServiceImplTest {
         };
         if (failureStage.equals("write")) {
             doThrow(failure).when(messageMapper)
-                    .finishAssistant(905L, 1L, 404L, "部分内容", state.getCode());
+                    .finishAssistant(905L, 1L, 404L, "部分内容", state.getCode(), "[]");
         } else if (failureStage.equals("zeroRows")) {
             doReturn(0).when(messageMapper)
-                    .finishAssistant(905L, 1L, 404L, "部分内容", state.getCode());
+                    .finishAssistant(905L, 1L, 404L, "部分内容", state.getCode(), "[]");
         }
         AtomicInteger transactions = new AtomicInteger();
         Mockito.doAnswer(invocation -> {
@@ -591,14 +691,14 @@ class MessageServiceImplTest {
             if (failureStage.equals("commit")) throw failure;
             return result;
         }).when(transactionTemplate).execute(any());
-        Flux<String> tail = switch (state) {
+        Flux<AgentEvent> tail = switch (state) {
             case COMPLETED -> Flux.empty();
             case FAILED -> Flux.error(new IllegalArgumentException("模型异常"));
             case CANCELLED -> Flux.never();
             default -> throw new IllegalArgumentException("不支持的终态");
         };
-        doReturn(Flux.just("部分内容").concatWith(tail)).when(knowledgeRagService)
-                .streamAnswer(eq(actor), eq(404L), any(), isNull(), eq(false));
+        doReturn(Flux.just("部分内容").map(AgentEvent::delta).concatWith(tail)).when(agentService)
+                .streamAnswer(actor, expectedAgentRequest(request));
         var logger = (Logger) LoggerFactory.getLogger(MessageServiceImpl.class);
         var appender = new ListAppender<ILoggingEvent>();
         appender.list = new CopyOnWriteArrayList<>();
@@ -612,9 +712,9 @@ class MessageServiceImplTest {
                 assertTrue(firstDelta.await(5, TimeUnit.SECONDS));
                 subscription.dispose();
             } else {
-                var error = assertThrows(IllegalStateException.class,
-                        () -> stream.collectList().block(Duration.ofSeconds(5)));
-                assertEquals(expectedMessage, error.getMessage());
+                var events = stream.collectList().block(Duration.ofSeconds(5));
+                Assertions.assertThat(events).extracting(ServerSentEvent::event).containsExactly("delta", "error");
+                Assertions.assertThat(events.getLast().data()).contains(ErrorCode.SYSTEM_EXCEPTION.getMessage());
             }
             await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
                     assertTrue(appender.list.stream().anyMatch(event -> event.getFormattedMessage()
@@ -625,7 +725,7 @@ class MessageServiceImplTest {
                     () -> messageService.createStream(actor, request).collectList().block(Duration.ofSeconds(5)))
                     .getErrorCode());
             verify(messageMapper, times(2)).insert(any(Message.class));
-            verify(messageMapper).finishAssistant(905L, 1L, 404L, "部分内容", state.getCode());
+            verify(messageMapper).finishAssistant(905L, 1L, 404L, "部分内容", state.getCode(), "[]");
             assertEquals(2, transactions.get());
         } finally {
             logger.detachAppender(appender);
@@ -651,10 +751,10 @@ class MessageServiceImplTest {
             assertEquals(1, answer.get().getGenerationStatus());
             return result;
         }).when(transactionTemplate).execute(any());
-        Flux<String> tail = state == MessageGenerationStatusEnum.COMPLETED ? Flux.empty()
+        Flux<AgentEvent> tail = state == MessageGenerationStatusEnum.COMPLETED ? Flux.empty()
                 : state == MessageGenerationStatusEnum.FAILED ? Flux.error(new IllegalStateException("模型异常")) : Flux.never();
-        doReturn(Flux.just("部分内容").concatWith(tail)).when(knowledgeRagService)
-                .streamAnswer(eq(actor), eq(405L), any(), isNull(), eq(false));
+        doReturn(Flux.just("部分内容").map(AgentEvent::delta).concatWith(tail)).when(agentService)
+                .streamAnswer(actor, expectedAgentRequest(request));
         var firstDelta = new CountDownLatch(1);
         var stream = messageService.createStream(actor, request).doOnNext(event -> firstDelta.countDown());
         if (state == MessageGenerationStatusEnum.CANCELLED) {
@@ -662,12 +762,12 @@ class MessageServiceImplTest {
             assertTrue(firstDelta.await(5, TimeUnit.SECONDS));
             subscription.dispose();
         } else if (state == MessageGenerationStatusEnum.FAILED) {
-            assertThrows(IllegalStateException.class, () -> stream.collectList().block(Duration.ofSeconds(5)));
+            assertEquals("error", stream.blockLast(Duration.ofSeconds(5)).event());
         } else {
             stream.collectList().block(Duration.ofSeconds(5));
         }
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertEquals(state.getCode(), answer.get().getGenerationStatus()));
-        verify(messageMapper).finishAssistant(906L, 1L, 405L, "部分内容", state.getCode());
+        verify(messageMapper).finishAssistant(906L, 1L, 405L, "部分内容", state.getCode(), "[]");
     }
 
     @ParameterizedTest
@@ -695,17 +795,17 @@ class MessageServiceImplTest {
             }
             return result;
         }).when(transactionTemplate).execute(any());
-        Flux<String> tail = state == MessageGenerationStatusEnum.COMPLETED ? Flux.empty()
+        Flux<AgentEvent> tail = state == MessageGenerationStatusEnum.COMPLETED ? Flux.empty()
                 : Flux.error(new IllegalArgumentException("模型异常"));
-        doReturn(Flux.just("部分内容").concatWith(tail)).when(knowledgeRagService)
-                .streamAnswer(eq(actor), eq(406L), any(), isNull(), eq(false));
+        doReturn(Flux.just("部分内容").map(AgentEvent::delta).concatWith(tail)).when(agentService)
+                .streamAnswer(actor, expectedAgentRequest(request));
         var subscription = messageService.createStream(actor, request).subscribe(ignored -> { }, ignored -> { });
         try {
             assertTrue(saving.await(5, TimeUnit.SECONDS));
             subscription.dispose();
             release.countDown();
             await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertEquals(state.getCode(), saved.get().getGenerationStatus()));
-            verify(messageMapper).finishAssistant(907L, 1L, 406L, "部分内容", state.getCode());
+            verify(messageMapper).finishAssistant(907L, 1L, 406L, "部分内容", state.getCode(), "[]");
             assertEquals(2, transactions.get());
         } finally {
             release.countDown();
@@ -721,8 +821,8 @@ class MessageServiceImplTest {
                 .when(conversationService).requireOwned(otherActor, 502L);
         var received = new CountDownLatch(1);
         var cancelled = new AtomicBoolean();
-        doReturn(Flux.just("内容").concatWith(Flux.never()).doOnCancel(() -> cancelled.set(true)))
-                .when(knowledgeRagService).streamAnswer(eq(actor), eq(502L), any(), isNull(), eq(false));
+        doReturn(Flux.just("内容").map(AgentEvent::delta).concatWith(Flux.never()).doOnCancel(() -> cancelled.set(true)))
+                .when(agentService).streamAnswer(actor, expectedAgentRequest(request));
         var completed = messageService.createStream(actor, request).doOnNext(event -> received.countDown())
                 .collectList().toFuture();
         try {
@@ -730,7 +830,7 @@ class MessageServiceImplTest {
             assertEquals(ErrorCode.NO_PERMISSION, assertThrows(BusinessException.class,
                     () -> messageService.createStream(otherActor, request).collectList()
                             .block(Duration.ofSeconds(5))).getErrorCode());
-            verify(knowledgeRagService, never()).streamAnswer(eq(otherActor), anyLong(), any(), any(), eq(false));
+            verify(agentService, never()).streamAnswer(eq(otherActor), any());
             messageService.cancelDeletedConversation(new ConversationDeletedEvent(actor, 999L));
             assertFalse(cancelled.get());
             assertFalse(completed.isDone());
@@ -739,7 +839,7 @@ class MessageServiceImplTest {
             messageService.cancelDeletedConversation(new ConversationDeletedEvent(actor, 502L));
             assertEquals(1, completed.get(5, TimeUnit.SECONDS).size());
             assertTrue(cancelled.get());
-            verify(messageMapper, never()).finishAssistant(anyLong(), anyLong(), anyLong(), anyString(), anyInt());
+            verify(messageMapper, never()).finishAssistant(anyLong(), anyLong(), anyLong(), anyString(), anyInt(), anyString());
         } finally {
             completed.cancel(true);
         }
@@ -761,8 +861,8 @@ class MessageServiceImplTest {
             }
             return result;
         }).when(transactionTemplate).execute(any());
-        doReturn(Flux.just("第一轮"), Flux.just("第二轮").concatWith(Flux.never()))
-                .when(knowledgeRagService).streamAnswer(eq(actor), eq(503L), any(), isNull(), eq(false));
+        doReturn(Flux.just("第一轮").map(AgentEvent::delta), Flux.just("第二轮").map(AgentEvent::delta).concatWith(Flux.never()))
+                .when(agentService).streamAnswer(actor, expectedAgentRequest(request));
         var first = messageService.createStream(actor, request).collectList().toFuture();
         Disposable second = null;
         try {
@@ -780,7 +880,7 @@ class MessageServiceImplTest {
             if (second != null) second.dispose();
         }
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
-                verify(messageMapper).finishAssistant(4L, 1L, 503L, "第二轮", 4));
+                verify(messageMapper).finishAssistant(4L, 1L, 503L, "第二轮", 4, "[]"));
     }
 
     @Test
@@ -789,8 +889,8 @@ class MessageServiceImplTest {
         var conversation = new Conversation();
         conversation.setId(504L);
         doReturn(conversation, (Object) null).when(conversationMapper).selectOwnedForUpdate(504L, 1L);
-        doReturn(Flux.just("回复")).when(knowledgeRagService)
-                .streamAnswer(eq(actor), eq(504L), any(), isNull(), eq(false));
+        doReturn(Flux.just("回复").map(AgentEvent::delta)).when(agentService)
+                .streamAnswer(actor, expectedAgentRequest(request));
         var logger = (Logger) LoggerFactory.getLogger(MessageServiceImpl.class);
         var appender = new ListAppender<ILoggingEvent>();
         appender.list = new CopyOnWriteArrayList<>();
@@ -798,7 +898,7 @@ class MessageServiceImplTest {
         logger.addAppender(appender);
         try {
             assertEquals(1, messageService.createStream(actor, request).collectList().block(Duration.ofSeconds(5)).size());
-            verify(messageMapper, never()).finishAssistant(anyLong(), anyLong(), anyLong(), anyString(), anyInt());
+            verify(messageMapper, never()).finishAssistant(anyLong(), anyLong(), anyLong(), anyString(), anyInt(), anyString());
             Assertions.assertThat(appender.list)
                     .anyMatch(event -> event.getFormattedMessage().contains("conversationId=504 reason=DELETED"))
                     .noneMatch(event -> event.getFormattedMessage().contains("会话生成保存完成"));
@@ -815,6 +915,16 @@ class MessageServiceImplTest {
                         .map(stage -> Arguments.of(state, stage)));
     }
 
+    /**
+     * 构造无历史、使用默认检索范围时预期交给 Agent 的输入。
+     *
+     * @param request 本次发送的会话及问题
+     * @return 对应的 Agent 请求
+     */
+    private AgentRequest expectedAgentRequest(ChatStreamRequest request) {
+        return new AgentRequest(request.conversationId(), request.message(), List.of(), null, false);
+    }
+
     private ChatStreamRequest prepareStream(long id) {
         var conversation = new Conversation();
         conversation.setId(id);
@@ -825,7 +935,7 @@ class MessageServiceImplTest {
             message.setId((long) ids.incrementAndGet());
             return 1;
         }).when(messageMapper).insert(any(Message.class));
-        lenient().doReturn(1).when(messageMapper).finishAssistant(anyLong(), anyLong(), anyLong(), anyString(), anyInt());
+        lenient().doReturn(1).when(messageMapper).finishAssistant(anyLong(), anyLong(), anyLong(), anyString(), anyInt(), anyString());
         var request = new ChatStreamRequest(id, "任务");
 
         return request;

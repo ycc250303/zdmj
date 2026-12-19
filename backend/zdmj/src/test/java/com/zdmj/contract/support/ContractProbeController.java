@@ -7,7 +7,6 @@ import com.zdmj.common.model.PageDTO;
 import com.zdmj.common.model.Result;
 import com.zdmj.conversationService.dto.ConversationResponse;
 import com.zdmj.knowledgeService.dto.KnowledgeDocumentRequest;
-import com.zdmj.resumeService.dto.EducationResponse;
 import com.zdmj.resumeService.dto.ResumeContentSaveRequest;
 import com.zdmj.resumeService.enums.EducationDegreeEnum;
 import com.zdmj.userAuthService.dto.UserLoginRequest;
@@ -110,11 +109,11 @@ public class ContractProbeController {
 
     @GetMapping("/enums")
     Result<EnumSample> enums() {
-        EducationResponse legal = new EducationResponse(null, null, null, null,
+        EducationSerializationSample legal = new EducationSerializationSample(null, null, null, null,
                 EducationDegreeEnum.BACHELOR.getCode(), null, null, null);
 
-        EducationResponse empty = new EducationResponse(null, null, null, null, null, null, null, null);
-        EducationResponse unknown = new EducationResponse(null, null, null, null, 99, null, null, null);
+        EducationSerializationSample empty = new EducationSerializationSample(null, null, null, null, null, null, null, null);
+        EducationSerializationSample unknown = new EducationSerializationSample(null, null, null, null, 99, null, null, null);
 
         EnumSample sample = new EnumSample();
         sample.setLegal(legal);
@@ -138,8 +137,8 @@ public class ContractProbeController {
 
     @Data
     public static class EnumSample {
-        private EducationResponse legal;
-        private EducationResponse empty;
-        private EducationResponse unknown;
+        private EducationSerializationSample legal;
+        private EducationSerializationSample empty;
+        private EducationSerializationSample unknown;
     }
 }

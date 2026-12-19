@@ -1,7 +1,7 @@
 package com.zdmj.resumeService.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
-import com.zdmj.resumeService.dto.CareerRequest;
+import com.zdmj.resumeService.dto.ResumeCareer;
 import com.zdmj.resumeService.entity.Career;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -18,8 +18,16 @@ public interface CareerMapper extends BaseMapper<Career> {
      * 根据用户 ID 查询全部工作经历
      */
     List<Career> selectByUserId(@Param("userId") Long userId);
-    /** 按用户归属完整写入可编辑字段；可选字段为空时写入 SQL NULL，保留创建时间与内部状态。 */
+    /**
+     * 按用户归属完整写入可编辑字段，保留创建时间与内部状态。
+     * 可选字段为空时写入 SQL NULL。
+     *
+     * @param userId 当前用户编号
+     * @param dto 完整栏目条目
+     * @param updatedAt 本次修改时间
+     * @return 实际修改行数
+     */
     int replaceOwned(@Param("userId") Long userId,
-            @Param("dto") CareerRequest dto,
+            @Param("dto") ResumeCareer dto,
             @Param("updatedAt") LocalDateTime updatedAt);
 }

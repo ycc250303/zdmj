@@ -1,7 +1,7 @@
 package com.zdmj.resumeService.service;
 
 import com.zdmj.common.context.CurrentActor;
-import com.zdmj.resumeService.dto.SkillRequest;
+import com.zdmj.resumeService.dto.ResumeSkill;
 import java.util.List;
 
 /** 当前用户的技能栏目业务。 */
@@ -16,5 +16,5 @@ public interface SkillService {
      * @throws com.zdmj.common.exception.BusinessException 字段、日期或编号无效，记录不存在或归属不符
      * @throws IllegalStateException 单条写入数量异常或新增编号未回填
      */
-    void replaceAll(CurrentActor actor, List<SkillRequest> items);
+    void replaceAll(CurrentActor actor, List<ResumeSkill> items);
 }

@@ -38,8 +38,10 @@ import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.test.util.ReflectionTestUtils;
 
-import com.zdmj.aiService.enums.ModelCode;
 import com.zdmj.common.config.OpenAiClientResources;
+import com.zdmj.modelService.enums.ModelCode;
+import com.zdmj.modelService.support.ModelClient;
+import com.zdmj.modelService.support.ModelClientFactory;
 
 import io.netty.buffer.Unpooled;
 import reactor.core.Disposable;
@@ -98,8 +100,9 @@ class ModelClientFactoryTest {
         }
     }
 
-    @Test
-    void stream_whenCompleted_shouldReturnContentAndAllowNextRequest() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void stream_whenCompletedOrCancelled_shouldAllowNextRequest(boolean cancelFirstStream) throws Exception {
         var requests = new AtomicInteger();
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/v1/chat/completions", exchange -> {
@@ -116,8 +119,12 @@ class ModelClientFactoryTest {
         try {
             var client = localClient(server.getAddress().getPort(), 1000);
             for (int index = 0; index < 2; index++) {
-                assertEquals(List.of("hello"), client.stream(new Prompt("hi"))
-                        .map(response -> response.getResult().getOutput().getText())
+                var response = client.stream(new Prompt("hi"));
+                if (index == 0 && cancelFirstStream) {
+                    response = response.take(1);
+                }
+                assertEquals(List.of("hello"), response
+                        .map(chunk -> chunk.getResult().getOutput().getText())
                         .collectList().block(Duration.ofSeconds(5)));
             }
             assertEquals(2, requests.get());
@@ -154,7 +161,7 @@ class ModelClientFactoryTest {
     }
 
     @Test
-    void stream_whenCancelled_shouldCloseProviderConnection() throws Exception {
+    void agentStream_whenCancelled_shouldCloseProviderConnection() throws Exception {
         CountDownLatch received = new CountDownLatch(1);
         CountDownLatch closed = new CountDownLatch(1);
         DisposableServer server = create()
@@ -169,7 +176,17 @@ class ModelClientFactoryTest {
         try {
             var client = factory.buildUserModel(ModelCode.DEEPSEEK_FLASH, "sk-test");
             redirect(client, server.port());
-            subscription = client.stream(new Prompt("hi"))
+            var gateway = org.mockito.Mockito.mock(com.zdmj.modelService.api.ModelGateway.class);
+            var prompts = org.mockito.Mockito.mock(com.zdmj.modelService.api.PromptService.class);
+            var actor = new com.zdmj.common.context.CurrentActor(7L);
+            org.mockito.Mockito.when(gateway.getChatModel(actor)).thenReturn(client);
+            org.mockito.Mockito.when(prompts.getAgentSystemPrompt()).thenReturn(
+                    new com.zdmj.modelService.dto.PromptTemplate("system", 5, "回答用户问题", null));
+            var agent = new com.zdmj.agentService.service.impl.AgentServiceImpl(gateway, prompts, List.of(),
+                    ObservationRegistry.NOOP,
+                    new com.zdmj.common.context.AiObservations(new tools.jackson.databind.ObjectMapper(), false, "test", 1000));
+            subscription = agent.streamAnswer(actor,
+                    new com.zdmj.agentService.api.AgentRequest(42L, "hi", List.of(), List.of(), false))
                     .subscribe(response -> received.countDown());
             assertTrue(received.await(5, TimeUnit.SECONDS));
             subscription.dispose();
@@ -219,6 +236,9 @@ class ModelClientFactoryTest {
     /** 仅改为隔离 HTTP 地址，保留生产模型的参数、鉴权、超时和重试设置。 */
     private static void redirect(ChatModel clientModel, int port) {
         OpenAiChatModel model = sdkModel(clientModel);
+        var options = (ClientOptions) ReflectionTestUtils.getField(clientModel, "clientOptions");
+        ReflectionTestUtils.setField(clientModel, "clientOptions",
+                options.toBuilder().baseUrl("http://127.0.0.1:" + port + "/v1").build());
         var client = (OpenAIClient) ReflectionTestUtils.getField(model, "openAiClient");
         var async = (OpenAIClientAsync) ReflectionTestUtils.getField(model, "openAiClientAsync");
         ReflectionTestUtils.setField(model, "openAiClient",

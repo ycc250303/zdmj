@@ -7,7 +7,22 @@ import com.zdmj.jobService.dto.JobPageQueryDTO;
 import com.zdmj.jobService.dto.JobRequest;
 import com.zdmj.jobService.dto.JobResponse;
 
+/** 管理共享岗位，并为匹配和报告提供岗位分析输入及事务内锁定读取。 */
 public interface JobService {
+
+    /**
+     * 从数据库读取岗位分析输入，不使用详情缓存。
+     * @param id 岗位编号
+     * @return 岗位及公司信息，不存在时返回 null
+     */
+    JobListItemResponse findAnalysisInput(Long id);
+
+    /**
+     * 在调用方事务中共享锁定岗位及公司，锁保持至事务结束。
+     * @param id 岗位编号
+     * @return 岗位及公司信息，不存在时返回 null
+     */
+    JobListItemResponse lockAnalysisInput(Long id);
 
     /**
      * 读取岗位详情，命中缓存直接返回；未命中时读取数据库并按缓存失效版本回填。
