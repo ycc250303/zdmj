@@ -231,16 +231,6 @@ class AgentToolTest extends AgentTool {
     }
 
     @Test
-    void 超时和业务异常均记录终态并继续抛出() {
-        var round = round(this, tool);
-        assertThatThrownBy(() -> call(round, "slow_tool", "{}")).hasRootCauseInstanceOf(TimeoutException.class);
-        when(resumes.getMyResumeContent(actor)).thenThrow(new IllegalStateException("读取失败"));
-        assertThatThrownBy(() -> call(round, "read_resume", "{}")).hasRootCauseMessage("读取失败");
-        assertThat(events).extracting(ToolCallRecord::status).containsExactly(
-                ToolCallStatus.RUNNING, ToolCallStatus.TIMEOUT, ToolCallStatus.RUNNING, ToolCallStatus.FAILED);
-    }
-
-    @Test
     void 框架返回错误响应时立即失败且只记录失败终态() {
         var round = round(tool);
         var request = new ToolCallRequest("read_resume", "{}", "id", Map.of());
@@ -310,14 +300,19 @@ class AgentToolTest extends AgentTool {
         assertThat(logs.list.getFirst().getFormattedMessage()).contains("status=FAILED");
     }
 
+    /** 验证超时中断、额度消耗及同轮其他工具失败的事件顺序，无参数，无返回值。 */
     @Test
     void 超时后中断业务调用并消耗额度() throws InterruptedException {
-        var round = round(this);
+        var round = round(this, tool);
         long start = System.nanoTime();
         assertThatThrownBy(() -> call(round, "slow_tool", "{}")).hasRootCauseInstanceOf(TimeoutException.class);
         assertThat(interrupted.await(1, TimeUnit.SECONDS)).isTrue();
         assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(2));
         assertThat(logs.list.getFirst().getFormattedMessage()).contains("tool=slow_tool userId=7 attempt=1 status=TIMEOUT");
+        when(resumes.getMyResumeContent(actor)).thenThrow(new IllegalStateException("读取失败"));
+        assertThatThrownBy(() -> call(round, "read_resume", "{}")).hasRootCauseMessage("读取失败");
+        assertThat(events).extracting(ToolCallRecord::status).containsExactly(
+                ToolCallStatus.RUNNING, ToolCallStatus.TIMEOUT, ToolCallStatus.RUNNING, ToolCallStatus.FAILED);
         assertThatThrownBy(() -> call(round, "slow_tool", "{}")).hasMessage("工具本轮调用次数已达上限：slow_tool");
     }
 }
