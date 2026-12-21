@@ -9,6 +9,14 @@ import java.util.List;
 public interface KnowledgeRagService {
 
     /**
+     * 提供本轮允许检索的个人文档标题，供模型判断资料相关性。
+     * @param actor 已认证操作者
+     * @param ragDocumentIds 个人文档范围，null 为全部，空集合为关闭
+     * @return 按文档编号升序排列的只读标题列表
+     */
+    List<String> listSearchablePersonalTitles(CurrentActor actor, List<Long> ragDocumentIds);
+
+    /**
      * 检索并排序本人及系统知识，统一提供查询改写、范围过滤和数量限制。
      * 对话资料整理与本方法共用排序逻辑，两类来源均关闭时返回无命中的检索结果。
      *

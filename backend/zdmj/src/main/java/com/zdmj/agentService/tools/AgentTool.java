@@ -6,6 +6,7 @@ import com.networknt.schema.Schema;
 import com.networknt.schema.SchemaRegistry;
 import com.networknt.schema.SpecificationVersion;
 import com.zdmj.agentService.api.AgentRequest;
+import com.zdmj.agentService.dto.ToolPreparation;
 import com.zdmj.common.context.CurrentActor;
 import java.time.Duration;
 import java.util.Collections;
@@ -48,12 +49,13 @@ public abstract class AgentTool {
     }
 
     /**
-     * 判断本轮是否允许开放工具，子类按自身业务所需的范围覆盖。
+     * 准备本轮工具和环境信息，默认直接开放工具，需要额外资料的子类负责按权限读取。
+     * @param actor 已认证操作者
      * @param request 本轮会话输入
-     * @return 默认开放，受范围约束的工具按会话配置判断
+     * @return 仅本轮生效的工具可用性和环境信息
      */
-    public boolean isAvailable(AgentRequest request) {
-        return true;
+    public ToolPreparation prepareContext(CurrentActor actor, AgentRequest request) {
+        return new ToolPreparation(true, "");
     }
 
     /**

@@ -148,6 +148,40 @@ class ConversationFlowIT extends IntegrationTestBase {
     @MockitoSpyBean
     private ResumeService resumes;
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void 个人目录仅向系统提示词提供本人授权且可检索的标题_历史与消息事件不包含目录(boolean selected) throws Exception {
+        var pair = testUsers.createPair();
+        var user = pair.userA();
+        String token = testJwt.authorize(user);
+        jdbc.update("""
+                INSERT INTO knowledge_documents(id,scope,user_id,content,title,file_status,embedding_status,metadata)
+                VALUES (11,1,?,'private-a.md','项目复盘',1,3,'{"docCategory":"内部分类"}'),
+                       (12,1,?,'private-b.md','面试笔记',1,3,'{}'),
+                       (13,1,?,'private-c.md','范围外资料',1,3,'{}'),
+                       (14,1,?,'pending.md','等待向量化',1,1,'{}'),
+                       (15,1,?,'deleted.md','正在删除',3,3,'{}'),
+                       (16,1,?,'other.md','他人文档',1,3,'{}'),
+                       (17,2,NULL,'system.md','系统文档标题',1,3,'{}')
+                """, user.getId(), user.getId(), user.getId(), user.getId(), user.getId(), pair.userB().getId());
+        String ids = selected ? "[16,15,14,12,11,11]" : "null";
+        long id = ApiClient.dataId(api.post(token, "/conversations", """
+                {"config":{"useSystemKnowledge":true,"ragDocumentIds":%s}}
+                """.formatted(ids)));
+        String stream = send(token, id, "给我学习建议");
+        assertThat(stream).contains("固定回复").doesNotContain("event:tool_", "项目复盘");
+        var calls = ArgumentCaptor.forClass(Prompt.class);
+        Mockito.verify(model).stream(calls.capture());
+        var prompt = calls.getValue();
+        String expected = selected ? "[\"项目复盘\",\"面试笔记\"]" : "[\"项目复盘\",\"面试笔记\",\"范围外资料\"]";
+        assertThat(prompt.getSystemMessage().getText()).startsWith("求职助手\n\n【本轮知识库范围】")
+                .contains("系统知识库覆盖").endsWith(expected)
+                .doesNotContain("private-a.md", "内部分类", "他人文档", "等待向量化", "正在删除", "系统文档标题");
+        assertThat(prompt.getInstructions().getLast().getText()).isEqualTo("给我学习建议");
+        assertThat(jdbc.queryForList("SELECT content FROM messages WHERE conversation_id=? ORDER BY sequence",
+                String.class, id)).containsExactly("给我学习建议", ExternalAiStubConfig.FIXED_REPLY);
+    }
+
     @Test
     @ExtendWith(OutputCaptureExtension.class)
     void 简历提问只读取本人技能并保存回答_后续普通问题不重复调用(CapturedOutput output) throws Exception {

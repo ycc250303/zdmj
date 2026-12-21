@@ -15,6 +15,14 @@ import org.apache.ibatis.annotations.Param;
 public interface KnowledgeDocumentMapper extends BaseMapper<KnowledgeDocument> {
 
     /**
+     * 按文档编号升序读取本人可检索的文档标题。
+     * @param userId 认证用户编号
+     * @param ids 个人文档范围，null 为全部，空集合为关闭
+     * @return 符合范围和发布状态的标题列表
+     */
+    List<String> listSearchablePersonalTitles(@Param("userId") Long userId, @Param("ids") List<Long> ids);
+
+    /**
      * 查询授权范围内有可用文档的资料库，供检索前筛选。
      * @param userId 认证用户编号
      * @param ids 私有文档范围，null 为全部，空集合关闭私有检索

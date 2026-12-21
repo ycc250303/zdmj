@@ -92,8 +92,18 @@ public class AgentServiceImpl implements AgentService {
         var model = modelGateway.getChatModel(actor);
         var prompt = prompts.getAgentSystemPrompt();
         observations.associatePrompt(observation, prompt.name(), prompt.version());
-        // 2.检查工具是否适用于本次对话
-        var available = tools.stream().filter(tool -> tool.isAvailable(request)).toList();
+        // 2.每轮只准备一次工具和环境信息，保留原始系统模板供其他会话复用
+        var available = new ArrayList<AgentTool>();
+        var systemPrompt = new StringBuilder(prompt.system());
+        for (var tool : tools) {
+            var preparation = tool.prepareContext(actor, request);
+            if (preparation.available()) {
+                available.add(tool);
+            }
+            if (!preparation.context().isEmpty()) {
+                systemPrompt.append("\n\n").append(preparation.context());
+            }
+        }
         var progress = Sinks.many().unicast().<AgentEvent>onBackpressureBuffer();
         // 3.创建本轮工具执行控制与状态事件
         var round = new AgentToolInterceptor(actor, request, available,
@@ -106,7 +116,7 @@ public class AgentServiceImpl implements AgentService {
 
         // 4.配置由 ReactAgent 驱动的模型与工具循环
         var agent = ReactAgent.builder().name("career_agent").model(model)
-                .systemPrompt(prompt.system())
+                .systemPrompt(systemPrompt.toString())
                 .templateRenderer(new NoOpTemplateRenderer())
                 .observationRegistry(registry)
                 .hooks(ModelCallLimitHook.builder().runLimit(8).exitBehavior(ModelCallLimitHook.ExitBehavior.ERROR)

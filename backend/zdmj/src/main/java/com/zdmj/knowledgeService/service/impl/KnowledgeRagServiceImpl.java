@@ -61,6 +61,17 @@ public class KnowledgeRagServiceImpl implements KnowledgeRagService {
     private final AiObservations aiObservations;
 
     /**
+     * 在当前用户与会话授权范围内读取已发布的个人文档标题。
+     * @param actor 已认证操作者
+     * @param ragDocumentIds 个人文档范围，null 为全部，空集合为关闭
+     * @return 按文档编号升序排列的只读标题列表
+     */
+    @Override
+    public List<String> listSearchablePersonalTitles(CurrentActor actor, List<Long> ragDocumentIds) {
+        return List.copyOf(knowledgeDocumentMapper.listSearchablePersonalTitles(actor.userId(), ragDocumentIds));
+    }
+
+    /**
      * 按授权范围检索知识，按原文顺序拼接片段并限制上下文长度。
      *
      * @param actor 已认证操作者

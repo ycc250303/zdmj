@@ -186,6 +186,10 @@ class ConversationConfigIT extends IntegrationTestBase {
         holdNextLock(acquired, release, holder);
         var patch = Map.<String, Object>of("ragDocumentIds", List.of(2L, 2L));
         if (configFirst) {
+            jdbc.update("""
+                    INSERT INTO knowledge_documents(id,scope,user_id,content,title,embedding_status)
+                    VALUES (2,1,?,'selected.md','已选资料',3)
+                    """, actor.userId());
             var call = new AssistantMessage.ToolCall("search", "function", "search_knowledge", "{\"query\":\"测试问题\"}");
             doReturn(Flux.just(new ChatResponse(List.of(new Generation(
                     AssistantMessage.builder().content("").toolCalls(List.of(call)).build())))))

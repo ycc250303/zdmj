@@ -85,6 +85,10 @@ class AgentServiceImplTest {
             selected.add(99L);
         }
         when(model.stream(any(Prompt.class))).thenReturn(search("1", "项目"), reply("回答"));
+        boolean personal = ids == null || !ids.isEmpty();
+        if (personal) {
+            when(knowledge.listSearchablePersonalTitles(eq(actor), eq(ids))).thenReturn(List.of("项目复盘"));
+        }
         when(knowledge.retrieveAgentContext(actor, 42L, "项目", ids, system)).thenReturn("项目资料");
         var answer = agent.streamAnswer(actor, input);
         verifyNoInteractions(knowledge, gateway);
@@ -95,8 +99,18 @@ class AgentServiceImplTest {
         assertThat(events.getLast()).isEqualTo(AgentEvent.delta("回答"));
         var calls = ArgumentCaptor.forClass(Prompt.class);
         verify(model, times(2)).stream(calls.capture());
-        assertThat(calls.getAllValues().getFirst().getInstructions()).extracting(m -> m.getText())
-                .containsExactly("按需使用工具", "介绍项目", "项目使用了", "继续");
+        var first = calls.getAllValues().getFirst();
+        String context = first.getSystemMessage().getText();
+        assertThat(context).startsWith("按需使用工具\n\n【本轮知识库范围】");
+        assertThat(context.contains("系统知识库覆盖")).isEqualTo(system);
+        assertThat(context.contains("个人文档标题")).isEqualTo(personal);
+        if (personal) {
+            assertThat(context).endsWith("[\"项目复盘\"]");
+            verify(knowledge).listSearchablePersonalTitles(eq(actor), eq(ids));
+        }
+        assertThat(first.getInstructions()).extracting(m -> m.getText())
+                .containsExactly(context, "介绍项目", "项目使用了", "继续");
+        assertThat(calls.getValue().getSystemMessage().getText()).isEqualTo(context);
         assertThat(result(calls.getValue())).contains("项目资料");
         verify(knowledge).retrieveAgentContext(actor, 42L, "项目", ids, system);
         verifyNoMoreInteractions(knowledge);
@@ -114,13 +128,43 @@ class AgentServiceImplTest {
         verify(gateway, times(2)).getChatModel(actor);
         var calls = ArgumentCaptor.forClass(Prompt.class);
         verify(model, times(2)).stream(calls.capture());
+        assertThat(calls.getValue().getSystemMessage().getText()).isEqualTo("按需使用工具");
         var options = (OpenAiChatOptions) calls.getValue().getOptions();
         assertThat(options.getToolCallbacks()).extracting(t -> t.getToolDefinition().name()).containsExactly("read_resume");
         verifyNoInteractions(knowledge, resumes);
     }
 
     @Test
+    void 个人目录为空时关闭检索_下一轮重新读取且不污染模板() {
+        when(knowledge.listSearchablePersonalTitles(eq(actor), eq(List.of(8L))))
+                .thenReturn(List.of(), List.of("更新后的标题"));
+        when(model.stream(any(Prompt.class))).thenReturn(reply("回答"));
+        for (int i = 0; i < 2; i++) {
+            assertThat(agent.streamAnswer(actor, request).collectList().block(Duration.ofSeconds(5)))
+                    .containsExactly(AgentEvent.delta("回答"));
+        }
+        var calls = ArgumentCaptor.forClass(Prompt.class);
+        verify(model, times(2)).stream(calls.capture());
+        var first = calls.getAllValues().getFirst();
+        assertThat(first.getSystemMessage().getText()).contains("没有可检索的文档").doesNotContain("更新后的标题");
+        assertThat(((OpenAiChatOptions) first.getOptions()).getToolCallbacks())
+                .extracting(t -> t.getToolDefinition().name()).containsExactly("read_resume");
+        assertThat(calls.getValue().getSystemMessage().getText())
+                .endsWith("[\"更新后的标题\"]").doesNotContain("没有可检索的文档");
+        assertThat(prompts.getAgentSystemPrompt().system()).isEqualTo("按需使用工具");
+    }
+
+    @Test
+    void 目录查询失败时直接传播异常且不发起模型调用() {
+        var failure = new IllegalStateException("目录查询失败");
+        when(knowledge.listSearchablePersonalTitles(eq(actor), eq(List.of(8L)))).thenThrow(failure);
+        assertThatThrownBy(() -> agent.streamAnswer(actor, request).blockLast(Duration.ofSeconds(5))).isSameAs(failure);
+        verify(model, never()).stream(any(Prompt.class));
+    }
+
+    @Test
     void 连续读取简历和两次检索并将每次结果交回模型() {
+        when(knowledge.listSearchablePersonalTitles(eq(actor), eq(List.of(8L)))).thenReturn(List.of("岗位资料"));
         when(resumes.getMyResumeContent(actor)).thenReturn(new ResumeContentResponse(List.of(), List.of(), List.of(),
                 List.of(), List.of(), new ResumePersonalInfo("张三", "", "", "")));
         when(knowledge.retrieveAgentContext(actor, 42L, "后端", List.of(8L), false)).thenReturn("Java");
@@ -132,6 +176,9 @@ class AgentServiceImplTest {
         assertThat(events.getLast()).isEqualTo(AgentEvent.delta("匹配"));
         var calls = ArgumentCaptor.forClass(Prompt.class);
         verify(model, times(4)).stream(calls.capture());
+        verify(knowledge).listSearchablePersonalTitles(eq(actor), eq(List.of(8L)));
+        assertThat(calls.getAllValues()).allSatisfy(call ->
+                assertThat(call.getSystemMessage().getText()).endsWith("[\"岗位资料\"]"));
         assertThat(result(calls.getAllValues().get(1))).contains("张三");
         assertThat(result(calls.getAllValues().get(2))).contains("Java");
         assertThat(result(calls.getValue())).contains("岗位要求");
@@ -140,6 +187,7 @@ class AgentServiceImplTest {
 
     @Test
     void 工具失败后立即终止并保留失败事件() {
+        when(knowledge.listSearchablePersonalTitles(eq(actor), eq(List.of(8L)))).thenReturn(List.of("岗位资料"));
         when(model.stream(any(Prompt.class))).thenReturn(search("1", "Java"));
         when(knowledge.retrieveAgentContext(actor, 42L, "Java", List.of(8L), false))
                 .thenThrow(new IllegalStateException("检索失败"));
@@ -150,34 +198,20 @@ class AgentServiceImplTest {
         verify(model).stream(any(Prompt.class));
     }
 
-    @Test
-    void 取消回答应取消模型订阅() throws Exception {
-        var started = new CountDownLatch(1);
-        var cancelled = new CountDownLatch(1);
-        when(model.stream(any(Prompt.class))).thenReturn(Flux.<ChatResponse>never()
-                .doOnSubscribe(s -> started.countDown()).doOnCancel(cancelled::countDown));
-        var subscription = agent.streamAnswer(actor, request).subscribe();
-        try {
-            assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
-        } finally {
-            subscription.dispose();
-        }
-        assertThat(cancelled.await(3, TimeUnit.SECONDS)).isTrue();
-    }
-
     @ParameterizedTest
     @EnumSource(value = SignalType.class, names = {"ON_COMPLETE", "ON_ERROR", "CANCEL"})
     void 执行结束后保留实际回复与状态并关闭观测(SignalType signal) throws Exception {
         var stopped = new CopyOnWriteArrayList<Observation.Context>();
         var service = observedAgent(stopped);
         var failure = new IllegalStateException("模型失败");
+        var cancelled = new CountDownLatch(1);
         var source = switch (signal) {
             case ON_COMPLETE -> reply("部分回复");
             case ON_ERROR -> reply("部分回复").concatWith(Flux.error(failure));
             case CANCEL -> reply("部分回复").concatWith(Flux.never());
             default -> throw new AssertionError("未定义的结束方式");
         };
-        when(model.stream(any(Prompt.class))).thenReturn(source);
+        when(model.stream(any(Prompt.class))).thenReturn(source.doOnCancel(cancelled::countDown));
         var received = new CountDownLatch(1);
         var error = new AtomicReference<Throwable>();
         var subscription = service.streamAnswer(actor, request)
@@ -186,6 +220,7 @@ class AgentServiceImplTest {
             assertThat(received.await(3, TimeUnit.SECONDS)).isTrue();
             if (signal == SignalType.CANCEL) {
                 subscription.dispose();
+                assertThat(cancelled.await(3, TimeUnit.SECONDS)).isTrue();
             }
             org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(3))
                     .untilAsserted(() -> assertThat(stopped).hasSize(1));
