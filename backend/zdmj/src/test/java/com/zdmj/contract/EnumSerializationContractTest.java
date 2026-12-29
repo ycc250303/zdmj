@@ -16,9 +16,9 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import com.zdmj.common.config.WebMvcConfig;
 import com.zdmj.common.exception.GlobalExceptionHandler;
-import com.zdmj.contract.support.ContractProbeController;
 import com.zdmj.conversationService.enums.MessageRoleEnum;
 import com.zdmj.resumeService.enums.EducationDegreeEnum;
+import com.zdmj.contract.support.ContractProbeController;
 
 @WebMvcTest(controllers = ContractProbeController.class, useDefaultFilters = false)
 @Import({ContractProbeController.class, GlobalExceptionHandler.class, WebMvcConfig.class})
