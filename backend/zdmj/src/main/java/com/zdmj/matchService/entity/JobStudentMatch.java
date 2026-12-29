@@ -6,7 +6,7 @@ import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler;
 import com.zdmj.common.model.BaseEntity;
-import com.zdmj.common.typehandler.JsonbStringTypeHandler;
+import com.zdmj.common.config.JsonbStringTypeHandler;
 import java.math.BigDecimal;
 import java.util.List;
 import lombok.Data;

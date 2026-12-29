@@ -1,4 +1,4 @@
-package com.zdmj.common.aspect;
+package com.zdmj.common.ratelimit;
 
 import java.lang.reflect.Method;
 import java.util.Collections;
@@ -15,8 +15,6 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
-import com.zdmj.common.annotation.RateLimit;
-import com.zdmj.common.annotation.RateLimitDimension;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
@@ -44,8 +42,8 @@ public class RateLimitAspect {
         return script;
     }
 
-    @Around("@annotation(com.zdmj.common.annotation.RateLimit) || "
-            + "@annotation(com.zdmj.common.annotation.RateLimit.List)")
+    @Around("@annotation(com.zdmj.common.ratelimit.RateLimit) || "
+            + "@annotation(com.zdmj.common.ratelimit.RateLimit.List)")
     public Object around(ProceedingJoinPoint joinPoint) throws Throwable {
         MethodSignature signature = (MethodSignature) joinPoint.getSignature();
         Method method = signature.getMethod();

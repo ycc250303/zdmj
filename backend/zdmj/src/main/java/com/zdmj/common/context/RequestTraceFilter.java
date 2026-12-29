@@ -1,8 +1,7 @@
-package com.zdmj.common.config;
+package com.zdmj.common.context;
 
 import java.io.IOException;
 import java.util.UUID;
-import com.zdmj.common.context.TraceIdAccessor;
 
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;

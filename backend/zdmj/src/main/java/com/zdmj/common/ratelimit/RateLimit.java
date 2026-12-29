@@ -1,4 +1,4 @@
-package com.zdmj.common.annotation;
+package com.zdmj.common.ratelimit;
 
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Repeatable;

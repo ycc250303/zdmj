@@ -1,4 +1,4 @@
-package com.zdmj.common.config;
+package com.zdmj.common.security;
 
 import java.io.IOException;
 

@@ -1,6 +1,7 @@
 package com.zdmj.common.config;
 
-import com.zdmj.common.web.CurrentActorArgumentResolver;
+import com.zdmj.common.security.CurrentActorArgumentResolver;
+import com.zdmj.common.context.RequestTraceFilter;
 import jakarta.servlet.DispatcherType;
 import java.util.List;
 import lombok.RequiredArgsConstructor;

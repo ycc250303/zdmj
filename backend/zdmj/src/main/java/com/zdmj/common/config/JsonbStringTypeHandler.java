@@ -1,4 +1,4 @@
-package com.zdmj.common.typehandler;
+package com.zdmj.common.config;
 
 import org.apache.ibatis.type.BaseTypeHandler;
 import org.apache.ibatis.type.JdbcType;

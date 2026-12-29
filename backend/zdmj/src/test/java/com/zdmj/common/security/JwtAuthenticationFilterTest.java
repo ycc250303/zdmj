@@ -1,4 +1,4 @@
-package com.zdmj.common.config;
+package com.zdmj.common.security;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -22,8 +22,6 @@ import org.springframework.security.core.context.SecurityContextHolder;
 
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.ProblemDetailHttpWriter;
-import com.zdmj.common.security.JwtSessionStore;
-import com.zdmj.common.security.JwtTokenService;
 
 @ExtendWith(MockitoExtension.class)
 class JwtAuthenticationFilterTest {

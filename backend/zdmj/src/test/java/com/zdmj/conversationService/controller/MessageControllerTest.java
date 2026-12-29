@@ -1,6 +1,6 @@
 package com.zdmj.conversationService.controller;
 
-import com.zdmj.common.config.RequestTraceFilter;
+import com.zdmj.common.context.RequestTraceFilter;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.context.TraceIdAccessor;
 import com.zdmj.conversationService.dto.ChatStreamRequest;

@@ -1,4 +1,4 @@
-package com.zdmj.common.annotation;
+package com.zdmj.common.ratelimit;
 
 /**
  * 方法级限流的计数维度，名称用于生成 Redis 计数键。

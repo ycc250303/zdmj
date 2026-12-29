@@ -5,7 +5,7 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
-import com.zdmj.common.typehandler.JsonbStringTypeHandler;
+import com.zdmj.common.config.JsonbStringTypeHandler;
 import com.zdmj.conversationService.enums.MessageRoleEnum;
 import lombok.Data;
 

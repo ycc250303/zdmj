@@ -1,4 +1,4 @@
-package com.zdmj.common.web;
+package com.zdmj.common.security;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;

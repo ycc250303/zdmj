@@ -1,4 +1,4 @@
-package com.zdmj.common.typehandler;
+package com.zdmj.common.config;
 
 import org.junit.jupiter.api.Test;
 import org.postgresql.util.PGobject;

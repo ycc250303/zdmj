@@ -1,4 +1,4 @@
-package com.zdmj.common.config;
+package com.zdmj.common.security;
 
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;

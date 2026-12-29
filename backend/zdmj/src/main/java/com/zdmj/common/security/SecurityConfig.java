@@ -1,7 +1,8 @@
-package com.zdmj.common.config;
+package com.zdmj.common.security;
 
 import jakarta.servlet.DispatcherType;
 
+import com.zdmj.common.context.RequestTraceFilter;
 import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.common.exception.ProblemDetailHttpWriter;
 import org.springframework.context.annotation.Bean;
