@@ -5,7 +5,7 @@ import com.networknt.schema.InputFormat;
 import com.networknt.schema.Schema;
 import com.networknt.schema.SchemaRegistry;
 import com.networknt.schema.SpecificationVersion;
-import com.zdmj.agentService.api.AgentRequest;
+import com.zdmj.agentService.dto.AgentRequest;
 import com.zdmj.agentService.dto.ToolPreparation;
 import com.zdmj.common.context.CurrentActor;
 import java.time.Duration;

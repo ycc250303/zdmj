@@ -29,10 +29,10 @@ import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.openai.OpenAiChatModel.ResponseFormat;
 
 import com.zdmj.common.context.CurrentActor;
-import com.zdmj.modelService.api.ModelRequest;
-import com.zdmj.modelService.api.PromptSpec;
+import com.zdmj.modelService.dto.ModelRequest;
+import com.zdmj.modelService.dto.PromptSpec;
 import com.zdmj.modelService.dto.PromptTemplate;
-import com.zdmj.modelService.api.PromptService;
+import com.zdmj.modelService.service.PromptService;
 import com.zdmj.modelService.service.UserLlmConfigService;
 import com.zdmj.modelService.service.impl.ModelGatewayImpl;
 import com.zdmj.modelService.support.ModelClientFactory;

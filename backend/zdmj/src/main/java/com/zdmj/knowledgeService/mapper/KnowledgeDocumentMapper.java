@@ -2,7 +2,7 @@ package com.zdmj.knowledgeService.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
-import com.zdmj.knowledgeService.api.KnowledgeReference;
+import com.zdmj.knowledgeService.dto.KnowledgeReference;
 import com.zdmj.knowledgeService.entity.KnowledgeDocument;
 import java.time.LocalDateTime;
 import java.util.List;

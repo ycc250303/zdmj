@@ -1,6 +1,6 @@
 package com.zdmj.conversationService.dto;
 
-import com.zdmj.agentService.api.ToolCallRecord;
+import com.zdmj.agentService.dto.ToolCallRecord;
 import com.zdmj.conversationService.enums.MessageRoleEnum;
 
 import java.time.LocalDateTime;

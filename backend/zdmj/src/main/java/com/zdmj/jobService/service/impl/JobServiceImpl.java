@@ -8,7 +8,7 @@ import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.common.model.PageDTO;
 import com.zdmj.common.model.PageParameters;
 import com.zdmj.common.model.PageRequests;
-import com.zdmj.jobService.api.JobListItemResponse;
+import com.zdmj.jobService.dto.JobListItemResponse;
 import com.zdmj.jobService.service.JobService;
 import com.zdmj.jobService.dto.JobPageQueryDTO;
 import com.zdmj.jobService.dto.JobRequest;

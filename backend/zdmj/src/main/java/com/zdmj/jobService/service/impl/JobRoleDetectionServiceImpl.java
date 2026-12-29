@@ -1,15 +1,15 @@
 package com.zdmj.jobService.service.impl;
 
 import com.zdmj.common.context.CurrentActor;
-import com.zdmj.jobService.api.JobRole;
-import com.zdmj.jobService.api.JobRoleDetectionResult;
-import com.zdmj.jobService.api.JobRoleDetectionService;
+import com.zdmj.jobService.enums.JobRole;
+import com.zdmj.jobService.dto.JobRoleDetectionResult;
+import com.zdmj.jobService.service.JobRoleDetectionService;
 import com.zdmj.jobService.dto.JobRoleModelResponse;
 import com.zdmj.jobService.dto.JobRoleScore;
-import com.zdmj.modelService.api.ModelGateway;
-import com.zdmj.modelService.api.ModelRequest;
-import com.zdmj.modelService.api.PromptName;
-import com.zdmj.modelService.api.PromptSpec;
+import com.zdmj.modelService.service.ModelGateway;
+import com.zdmj.modelService.dto.ModelRequest;
+import com.zdmj.modelService.enums.PromptName;
+import com.zdmj.modelService.dto.PromptSpec;
 
 import java.util.Locale;
 import java.util.Objects;

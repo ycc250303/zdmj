@@ -1,10 +1,10 @@
 package com.zdmj.agentService.tools;
 
 import com.alibaba.cloud.ai.graph.agent.tools.ToolContextHelper;
-import com.zdmj.agentService.api.AgentRequest;
+import com.zdmj.agentService.dto.AgentRequest;
 import com.zdmj.agentService.dto.ToolPreparation;
 import com.zdmj.common.context.CurrentActor;
-import com.zdmj.knowledgeService.api.KnowledgeRagService;
+import com.zdmj.knowledgeService.service.KnowledgeRagService;
 import java.time.Duration;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.annotation.Tool;

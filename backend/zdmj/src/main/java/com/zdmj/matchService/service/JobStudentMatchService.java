@@ -1,7 +1,7 @@
 package com.zdmj.matchService.service;
 
 import com.zdmj.common.context.CurrentActor;
-import com.zdmj.matchService.api.MatchReportInput;
+import com.zdmj.matchService.dto.MatchReportInput;
 import com.zdmj.common.model.PageDTO;
 import com.zdmj.matchService.dto.JobStudentMatchResponse;
 import com.zdmj.matchService.dto.JobStudentMatchGenerateRequest;

@@ -4,10 +4,10 @@ import java.util.HashMap;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
-import com.zdmj.modelService.api.ModelHistoryMessage;
-import com.zdmj.modelService.api.ModelMessageRole;
-import com.zdmj.modelService.api.ModelRequest;
-import com.zdmj.modelService.api.PromptSpec;
+import com.zdmj.modelService.dto.ModelHistoryMessage;
+import com.zdmj.modelService.enums.ModelMessageRole;
+import com.zdmj.modelService.dto.ModelRequest;
+import com.zdmj.modelService.dto.PromptSpec;
 
 import static org.junit.jupiter.api.Assertions.*;
 

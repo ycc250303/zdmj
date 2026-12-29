@@ -2,7 +2,7 @@ package com.zdmj.resumeService.service;
 
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.jobService.service.JobService;
-import com.zdmj.jobService.api.JobListItemResponse;
+import com.zdmj.jobService.dto.JobListItemResponse;
 import com.zdmj.jobService.dto.JobRequest;
 import com.zdmj.jobService.enums.JobEmploymentEnum;
 

@@ -1,7 +1,7 @@
 package com.zdmj.resumeService.service;
 
 import com.zdmj.common.context.CurrentActor;
-import com.zdmj.resumeService.api.VersionedStudentProfile;
+import com.zdmj.resumeService.dto.VersionedStudentProfile;
 import com.zdmj.resumeService.dto.ResumeTextRequest;
 import com.zdmj.resumeService.dto.StudentCapabilityProfileResponse;
 import org.springframework.web.multipart.MultipartFile;

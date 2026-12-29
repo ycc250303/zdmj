@@ -15,7 +15,7 @@ import org.junit.jupiter.api.Test;
 import tools.jackson.databind.ObjectMapper;
 import com.zdmj.conversationService.dto.ConversationRequest;
 import com.zdmj.jobService.dto.JobRoleModelResponse;
-import com.zdmj.knowledgeService.api.KnowledgeHit;
+import com.zdmj.knowledgeService.dto.KnowledgeHit;
 import com.zdmj.knowledgeService.dto.KnowledgeRetrievalRequest;
 import com.zdmj.matchService.dto.JobStudentMatchResponse;
 import com.zdmj.matchService.dto.KeywordMatchResult;

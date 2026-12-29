@@ -1,6 +1,6 @@
 package com.zdmj.conversationService.dto;
 
-import com.zdmj.agentService.api.ToolCallRecord;
+import com.zdmj.agentService.dto.ToolCallRecord;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.conversationService.entity.Message;
 import java.util.Map;

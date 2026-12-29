@@ -176,8 +176,8 @@ class ModelClientFactoryTest {
         try {
             var client = factory.buildUserModel(ModelCode.DEEPSEEK_FLASH, "sk-test");
             redirect(client, server.port());
-            var gateway = org.mockito.Mockito.mock(com.zdmj.modelService.api.ModelGateway.class);
-            var prompts = org.mockito.Mockito.mock(com.zdmj.modelService.api.PromptService.class);
+            var gateway = org.mockito.Mockito.mock(com.zdmj.modelService.service.ModelGateway.class);
+            var prompts = org.mockito.Mockito.mock(com.zdmj.modelService.service.PromptService.class);
             var actor = new com.zdmj.common.context.CurrentActor(7L);
             org.mockito.Mockito.when(gateway.getChatModel(actor)).thenReturn(client);
             org.mockito.Mockito.when(prompts.getAgentSystemPrompt()).thenReturn(
@@ -186,7 +186,7 @@ class ModelClientFactoryTest {
                     ObservationRegistry.NOOP,
                     new com.zdmj.common.context.AiObservations(new tools.jackson.databind.ObjectMapper(), false, "test", 1000));
             subscription = agent.streamAnswer(actor,
-                    new com.zdmj.agentService.api.AgentRequest(42L, "hi", List.of(), List.of(), false))
+                    new com.zdmj.agentService.dto.AgentRequest(42L, "hi", List.of(), List.of(), false))
                     .subscribe(response -> received.countDown());
             assertTrue(received.await(5, TimeUnit.SECONDS));
             subscription.dispose();

@@ -1,8 +1,8 @@
 package com.zdmj.aiService.service.impl;
 
 import com.sun.net.httpserver.HttpServer;
-import com.zdmj.modelService.api.ModelRequest;
-import com.zdmj.modelService.api.PromptSpec;
+import com.zdmj.modelService.dto.ModelRequest;
+import com.zdmj.modelService.dto.PromptSpec;
 import com.zdmj.modelService.service.impl.PromptServiceImpl;
 import com.zdmj.testsupport.MutableClock;
 import java.net.InetSocketAddress;

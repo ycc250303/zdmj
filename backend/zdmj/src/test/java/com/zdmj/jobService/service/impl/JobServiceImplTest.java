@@ -9,7 +9,7 @@ import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.common.model.PageDTO;
 import com.zdmj.jobService.dto.JobRequest;
-import com.zdmj.jobService.api.JobListItemResponse;
+import com.zdmj.jobService.dto.JobListItemResponse;
 import com.zdmj.jobService.dto.JobPageQueryDTO;
 import com.zdmj.jobService.dto.JobResponse;
 import com.zdmj.jobService.entity.Company;

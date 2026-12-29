@@ -8,11 +8,11 @@ import reactor.core.publisher.BaseSubscriber;
 import reactor.core.scheduler.Schedulers;
 
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
-import com.zdmj.agentService.api.AgentEvent;
-import com.zdmj.agentService.api.AgentRequest;
-import com.zdmj.agentService.api.ToolCallRecord;
+import com.zdmj.agentService.dto.AgentEvent;
+import com.zdmj.agentService.dto.AgentRequest;
+import com.zdmj.agentService.dto.ToolCallRecord;
 import com.zdmj.agentService.enums.ToolCallStatus;
-import com.zdmj.agentService.api.AgentService;
+import com.zdmj.agentService.service.AgentService;
 import com.zdmj.common.context.AiObservations;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.context.TraceIdAccessor;
@@ -28,9 +28,9 @@ import com.zdmj.conversationService.enums.MessageGenerationStatusEnum;
 import com.zdmj.conversationService.enums.MessageRoleEnum;
 import com.zdmj.conversationService.mapper.ConversationMapper;
 import com.zdmj.conversationService.mapper.MessageMapper;
-import com.zdmj.modelService.api.ModelHistoryMessage;
-import com.zdmj.modelService.api.ModelMessageRole;
-import com.zdmj.modelService.api.UserLlmConfigChecker;
+import com.zdmj.modelService.dto.ModelHistoryMessage;
+import com.zdmj.modelService.enums.ModelMessageRole;
+import com.zdmj.modelService.service.UserLlmConfigChecker;
 
 import io.micrometer.observation.Observation;
 import io.micrometer.observation.ObservationHandler;

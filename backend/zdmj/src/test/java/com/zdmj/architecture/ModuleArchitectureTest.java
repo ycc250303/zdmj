@@ -21,8 +21,12 @@ class ModuleArchitectureTest {
     @ArchTest
     static final ArchRule agent_orchestration_uses_public_contracts_and_local_tools = noClasses()
             .that().haveFullyQualifiedName("com.zdmj.agentService.service.impl.AgentServiceImpl")
-            .should().dependOnClassesThat().resideInAnyPackage(
-                    "com.zdmj.modelService.service..", "com.zdmj.knowledgeService..", "com.zdmj.resumeService..");
+            .should().dependOnClassesThat(DescribedPredicate.describe("业务模块或模型内部服务", target ->
+                    target.getPackageName().startsWith("com.zdmj.knowledgeService.")
+                            || target.getPackageName().startsWith("com.zdmj.resumeService.")
+                            || (target.getPackageName().startsWith("com.zdmj.modelService.service")
+                                    && !Set.of("ModelGateway", "PromptService", "UserLlmConfigChecker")
+                                            .contains(target.getSimpleName()))));
 
     @ArchTest
     static final ArchRule application_clock_has_no_static_state = noFields()
@@ -159,15 +163,15 @@ class ModuleArchitectureTest {
     static final ArchRule knowledge_uses_gateway_only_for_query_rewriting = noClasses()
             .that().resideInAPackage("com.zdmj.knowledgeService..")
             .should().callMethodWhere(DescribedPredicate.describe("在查询改写之外调用对话模型",
-                    call -> call.getTargetOwner().getName().equals("com.zdmj.modelService.api.ModelGateway")
+                    call -> call.getTargetOwner().getName().equals("com.zdmj.modelService.service.ModelGateway")
                             && !(call.getOrigin().getName().equals("rewriteQuery")
                                     && call.getName().equals("generate"))));
 
     @ArchTest
     static final ArchRule messages_use_agent_for_answers = noClasses()
             .that().haveFullyQualifiedName("com.zdmj.conversationService.service.impl.MessageServiceImpl")
-            .should().dependOnClassesThat().haveFullyQualifiedName("com.zdmj.knowledgeService.api.KnowledgeRagService")
-            .orShould().dependOnClassesThat().haveFullyQualifiedName("com.zdmj.modelService.api.ModelGateway")
+            .should().dependOnClassesThat().haveFullyQualifiedName("com.zdmj.knowledgeService.service.KnowledgeRagService")
+            .orShould().dependOnClassesThat().haveFullyQualifiedName("com.zdmj.modelService.service.ModelGateway")
             .as("消息服务通过 Agent 发起对话");
 
     @ArchTest

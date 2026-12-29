@@ -255,7 +255,7 @@
                 AND (metadata->'pendingFile' IS NULL OR metadata->>'pendingRunning' = 'true')))
     </update>
 
-    <resultMap id="ReferenceMap" type="com.zdmj.knowledgeService.api.KnowledgeReference">
+    <resultMap id="ReferenceMap" type="com.zdmj.knowledgeService.dto.KnowledgeReference">
         <constructor>
             <idArg name="documentId" column="id" javaType="java.lang.Long" />
             <arg name="chunkIndex" column="chunk_index" javaType="java.lang.Integer" />

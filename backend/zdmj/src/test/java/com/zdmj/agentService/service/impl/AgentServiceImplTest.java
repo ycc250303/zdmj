@@ -1,18 +1,18 @@
 package com.zdmj.agentService.service.impl;
 
-import com.zdmj.agentService.api.AgentEvent;
-import com.zdmj.agentService.api.AgentRequest;
+import com.zdmj.agentService.dto.AgentEvent;
+import com.zdmj.agentService.dto.AgentRequest;
 import com.zdmj.agentService.enums.ToolCallStatus;
 import com.zdmj.agentService.tools.ReadResumeTool;
 import com.zdmj.agentService.tools.SearchKnowledgeTool;
 import com.zdmj.common.context.AiObservations;
 import com.zdmj.common.context.CurrentActor;
-import com.zdmj.knowledgeService.api.KnowledgeRagService;
-import com.zdmj.modelService.api.ModelGateway;
-import com.zdmj.modelService.api.ModelHistoryMessage;
-import com.zdmj.modelService.api.ModelMessageRole;
+import com.zdmj.knowledgeService.service.KnowledgeRagService;
+import com.zdmj.modelService.service.ModelGateway;
+import com.zdmj.modelService.dto.ModelHistoryMessage;
+import com.zdmj.modelService.enums.ModelMessageRole;
 import com.zdmj.modelService.dto.PromptTemplate;
-import com.zdmj.modelService.api.PromptService;
+import com.zdmj.modelService.service.PromptService;
 import com.zdmj.resumeService.dto.ResumeContentResponse;
 import com.zdmj.resumeService.dto.ResumePersonalInfo;
 import com.zdmj.resumeService.service.ResumeService;
