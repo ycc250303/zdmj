@@ -306,17 +306,6 @@ class AgentToolTest extends AgentTool {
         assertThat(logs.list.toString()).doesNotContain("张三", "13800138000", "https://example.com");
     }
 
-    @Test
-    void 业务失败时保留原因并消耗额度() {
-        var failure = new IllegalStateException("读取失败");
-        when(resumes.getMyResumeContent(actor)).thenThrow(failure);
-        var round = round(tool);
-        assertThatThrownBy(() -> call(round, "read_resume", "{}")).isInstanceOf(ToolExecutionException.class).hasCause(failure);
-        assertThatThrownBy(() -> call(round, "read_resume", "{}")).hasMessage("工具本轮调用次数已达上限：read_resume");
-        verify(resumes).getMyResumeContent(actor);
-        assertThat(logs.list.getFirst().getFormattedMessage()).contains("status=FAILED");
-    }
-
     /** 验证超时中断、额度消耗及同轮其他工具失败的事件顺序，无参数，无返回值。 */
     @Test
     void 超时后中断业务调用并消耗额度() throws InterruptedException {
@@ -326,10 +315,15 @@ class AgentToolTest extends AgentTool {
         assertThat(interrupted.await(1, TimeUnit.SECONDS)).isTrue();
         assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(2));
         assertThat(logs.list.getFirst().getFormattedMessage()).contains("tool=slow_tool userId=7 attempt=1 status=TIMEOUT");
-        when(resumes.getMyResumeContent(actor)).thenThrow(new IllegalStateException("读取失败"));
-        assertThatThrownBy(() -> call(round, "read_resume", "{}")).hasRootCauseMessage("读取失败");
+        var failure = new IllegalStateException("读取失败");
+        when(resumes.getMyResumeContent(actor)).thenThrow(failure);
+        assertThatThrownBy(() -> call(round, "read_resume", "{}")).isInstanceOf(ToolExecutionException.class)
+                .hasCause(failure).hasRootCauseMessage("读取失败");
+        assertThat(logs.list.getLast().getFormattedMessage()).contains("status=FAILED");
         assertThat(events).extracting(ToolCallRecord::status).containsExactly(
                 ToolCallStatus.RUNNING, ToolCallStatus.TIMEOUT, ToolCallStatus.RUNNING, ToolCallStatus.FAILED);
         assertThatThrownBy(() -> call(round, "slow_tool", "{}")).hasMessage("工具本轮调用次数已达上限：slow_tool");
+        assertThatThrownBy(() -> call(round, "read_resume", "{}")).hasMessage("工具本轮调用次数已达上限：read_resume");
+        verify(resumes).getMyResumeContent(actor);
     }
 }
