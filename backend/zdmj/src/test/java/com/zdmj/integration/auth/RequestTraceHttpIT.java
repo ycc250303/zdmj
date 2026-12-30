@@ -49,9 +49,9 @@ class RequestTraceHttpIT extends IntegrationTestBase {
         Long companyId = jdbcTemplate.queryForObject(
                 "INSERT INTO companies (name) VALUES (?) RETURNING id", Long.class, "追踪测试公司");
         Long jobId = jdbcTemplate.queryForObject("""
-                INSERT INTO jobs (job_name, company_id, company_name, description, location,
+                INSERT INTO jobs (user_id, job_name, company_id, company_name, description, location,
                     salary_min, salary_max, salary_type, link)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
+                VALUES (0, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
                 """, Long.class, "追踪测试岗位", companyId, "追踪测试公司", "验证请求与 SQL 日志关联",
                 "上海", 10000, 20000, 2, "https://example.com/jobs/trace");
 

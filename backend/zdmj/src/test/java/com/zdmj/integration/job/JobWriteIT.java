@@ -6,7 +6,9 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.doAnswer;
 
+import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.jayway.jsonpath.JsonPath;
+import com.zdmj.common.context.CurrentActor;
 import com.zdmj.jobService.entity.Job;
 import com.zdmj.jobService.entity.Company;
 import com.zdmj.jobService.mapper.CompanyMapper;
@@ -157,6 +159,71 @@ class JobWriteIT extends IntegrationTestBase {
         }
     }
 
+    @Test
+    void 岗位归属_创建取当前用户_系统岗位和他人岗位不可修改或删除() throws Exception {
+        var pair = users.createPair();
+        String ownerToken = jwt.authorize(pair.userA());
+        String otherToken = jwt.authorize(pair.userB());
+
+        String created = ApiClient.requireOk(api.post(ownerToken, "/jobs", request(null, "归属岗位")));
+        long job = JsonPath.<Number>read(created, "$.data.id").longValue();
+        assertThat(JsonPath.<Number>read(created, "$.data.userId").longValue()).isEqualTo(pair.userA().getId());
+        assertThat(jdbc.queryForObject("SELECT user_id FROM jobs WHERE id = ?", Long.class, job))
+                .isEqualTo(pair.userA().getId());
+
+        ApiClient.assertProblem(api.put(otherToken, "/jobs", request(job, "他人修改")), 403, 1003);
+        ApiClient.assertProblem(api.delete(otherToken, "/jobs/" + job), 403, 1003);
+        assertThat(jdbc.queryForObject("SELECT job_name FROM jobs WHERE id = ?", String.class, job))
+                .isEqualTo("归属岗位");
+
+        jdbc.update("UPDATE jobs SET user_id = 0 WHERE id = ?", job);
+        ApiClient.assertProblem(api.put(ownerToken, "/jobs", request(job, "系统修改")), 403, 1003);
+        ApiClient.assertProblem(api.delete(ownerToken, "/jobs/" + job), 403, 1003);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM jobs WHERE id = ?", Integer.class, job)).isEqualTo(1);
+        ApiClient.requireOk(api.get(otherToken, "/jobs/" + job));
+
+        jdbc.update("UPDATE jobs SET user_id = ? WHERE id = ?", pair.userA().getId(), job);
+        String updated = ApiClient.requireOk(api.put(ownerToken, "/jobs", request(job, "本人修改")));
+        assertThat(JsonPath.<Number>read(updated, "$.data.userId").longValue()).isEqualTo(pair.userA().getId());
+        assertThat(jdbc.queryForObject("SELECT user_id FROM jobs WHERE id = ?", Long.class, job))
+                .isEqualTo(pair.userA().getId());
+        ApiClient.requireOk(api.delete(ownerToken, "/jobs/" + job));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM jobs WHERE id = ?", Integer.class, job)).isZero();
+    }
+
+    @Test
+    void 岗位归属迁移_已有岗位归零_新岗位必须显式写入归属() throws Exception {
+        var postgres = TestContainers.POSTGRES;
+        String migration = Files.readString(Path.of(System.getProperty("zdmj.repo.root"))
+                .resolve("sql/migrations/20261230_add_jobs_user_id.sql"));
+        try (var connection = DriverManager.getConnection(postgres.getJdbcUrl(), postgres.getUsername(),
+                postgres.getPassword());
+                var statement = connection.createStatement()) {
+            statement.execute("SET search_path TO pg_temp");
+            statement.execute("CREATE TEMP TABLE jobs (id BIGINT, updated_at TIMESTAMP)");
+            statement.execute("INSERT INTO jobs VALUES (1, now()), (2, now())");
+            for (String sql : migration.split(";")) {
+                String statementText = sql.replaceAll("(?m)^\\s*--.*\\R?", "").trim();
+                if (!statementText.isEmpty()) statement.execute(statementText);
+            }
+            try (var result = statement.executeQuery("SELECT user_id FROM jobs ORDER BY id")) {
+                assertThat(result.next()).isTrue();
+                assertThat(result.getLong(1)).isZero();
+                assertThat(result.next()).isTrue();
+                assertThat(result.getLong(1)).isZero();
+            }
+            SQLException missingOwner = assertThrows(SQLException.class,
+                    () -> statement.execute("INSERT INTO jobs (id, updated_at) VALUES (3, now())"));
+            assertThat(missingOwner.getSQLState()).isEqualTo("23502");
+            statement.execute("INSERT INTO jobs (id, user_id, updated_at) VALUES (3, 0, now())");
+            try (var result = statement.executeQuery(
+                    "SELECT to_regclass('pg_temp.idx_jobs_user_id_updated_at') IS NOT NULL")) {
+                assertThat(result.next()).isTrue();
+                assertThat(result.getBoolean(1)).isTrue();
+            }
+        }
+    }
+
     /** 在独立临时表上验证迁移成功和重复数据拒绝，不修改测试公共表结构。 */
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
@@ -296,14 +363,17 @@ class JobWriteIT extends IntegrationTestBase {
             }).when(jobs).insert(any(Job.class));
         } else if (operation.equals("update")) {
             doAnswer(call -> {
-                sessions.getMapper(JobMapper.class).updateById((Job) call.getArgument(0));
+                Job entity = call.getArgument(0);
+                Wrapper<Job> wrapper = call.getArgument(1);
+                sessions.getMapper(JobMapper.class).update(entity, wrapper);
                 return count;
-            }).when(jobs).updateById(any(Job.class));
+            }).when(jobs).update(any(Job.class), any());
         } else {
             doAnswer(call -> {
-                sessions.getMapper(JobMapper.class).deleteById(job);
+                Wrapper<Job> wrapper = call.getArgument(0);
+                sessions.getMapper(JobMapper.class).delete(wrapper);
                 return count;
-            }).when(jobs).deleteById(job);
+            }).when(jobs).delete(any());
         }
 
         var result = write(token, job, operation);
@@ -397,11 +467,12 @@ class JobWriteIT extends IntegrationTestBase {
     @ParameterizedTest
     @ValueSource(strings = {"create", "update", "delete", "detail"})
     void 缓存相关入口拒绝外层事务_避免提前清除或缓存未提交内容(String operation) {
+        CurrentActor actor = new CurrentActor(1L);
         assertThrows(IllegalTransactionStateException.class, () -> transactions.executeWithoutResult(status -> {
             switch (operation) {
-                case "create" -> service.create(null);
-                case "update" -> service.update(null);
-                case "delete" -> service.delete(1L);
+                case "create" -> service.create(actor, null);
+                case "update" -> service.update(actor, null);
+                case "delete" -> service.delete(actor, 1L);
                 case "detail" -> service.getDetail(1L);
                 default -> throw new IllegalArgumentException(operation);
             }

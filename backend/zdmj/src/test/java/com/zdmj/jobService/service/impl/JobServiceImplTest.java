@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
+import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.common.model.PageDTO;
@@ -23,6 +24,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -33,7 +35,6 @@ import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
 
@@ -44,6 +45,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.never;
@@ -66,6 +68,7 @@ class JobServiceImplTest {
     private JobMapper jobMapper;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
+    private final CurrentActor actor = new CurrentActor(42L);
     private JobServiceImpl jobService;
     private static boolean tableInfoInitialized;
 
@@ -112,7 +115,7 @@ class JobServiceImplTest {
     @Test
     void getDetail_cache_hit_shouldReturnCachedAndSkipDb() throws JacksonException {
         Long jobId = 103L;
-        JobListItemResponse cached = new JobListItemResponse(null, "cached-java", null, null, null, null, null,
+        JobListItemResponse cached = new JobListItemResponse(null, null, "cached-java", null, null, null, null, null,
                 null, null, null, null, null, null, null, null);
 
         when(redisTemplate.hasKey(nullMarkerKey(jobId))).thenReturn(false);
@@ -128,7 +131,7 @@ class JobServiceImplTest {
     @Test
     void getDetail_db_hit_shouldCacheAndReturnDbValue() throws JacksonException {
         Long jobId = 104L;
-        JobListItemResponse dbValue = new JobListItemResponse(null, "db-java", null, "ACME", null, null, null, null,
+        JobListItemResponse dbValue = new JobListItemResponse(null, null, "db-java", null, "ACME", null, null, null, null,
                 null, null, null, null, null, null, null);
 
         when(redisTemplate.hasKey(nullMarkerKey(jobId))).thenReturn(false);
@@ -191,22 +194,30 @@ class JobServiceImplTest {
             return 1;
         }).when(jobMapper).insert(any(Job.class));
 
-        JobResponse created = jobService.create(dto);
+        JobResponse created = jobService.create(actor, dto);
 
         assertEquals(88L, created.companyId());
         assertEquals("desc", created.description());
         assertNotNull(created.keywords());
         assertEquals(expectedLink, created.link());
-        verify(jobMapper).insert(any(Job.class));
+        assertEquals(actor.userId(), created.userId());
+        ArgumentCaptor<Job> jobCaptor = ArgumentCaptor.forClass(Job.class);
+        verify(jobMapper).insert(jobCaptor.capture());
+        assertEquals(actor.userId(), jobCaptor.getValue().getUserId());
     }
 
     @Test
     void delete_whenSuccess_shouldDeleteCacheAndNullMarker() {
         Long jobId = 501L;
-        doReturn(1).when(jobMapper).deleteById(jobId);
+        Job existing = new Job();
+        existing.setId(jobId);
+        existing.setUserId(actor.userId());
+        doReturn(existing).when(jobMapper).selectById(jobId);
+        doReturn(1).when(jobMapper).delete(any());
 
-        jobService.delete(jobId);
+        jobService.delete(actor, jobId);
 
+        verify(jobMapper).delete(any());
         verify(redisTemplate).execute(any(RedisScript.class),
                 eq(List.of("job:detail:version", detailKey(jobId), nullMarkerKey(jobId))));
     }
@@ -228,7 +239,7 @@ class JobServiceImplTest {
             return 1;
         }).when(jobMapper).insert(any(Job.class));
 
-        JobResponse created = jobService.create(dto);
+        JobResponse created = jobService.create(actor, dto);
 
         assertEquals(900L, created.companyId());
         verify(companyMapper).insertIfAbsent(any(Company.class));
@@ -245,7 +256,7 @@ class JobServiceImplTest {
             throw new RuntimeException("insert fail");
         }).when(companyMapper).insertIfAbsent(any(Company.class));
 
-        RuntimeException ex = assertThrows(RuntimeException.class, () -> jobService.create(dto));
+        RuntimeException ex = assertThrows(RuntimeException.class, () -> jobService.create(actor, dto));
 
         assertEquals("insert fail", ex.getMessage());
         verify(companyMapper).insertIfAbsent(any(Company.class));
@@ -265,7 +276,7 @@ class JobServiceImplTest {
             return 1;
         }).when(jobMapper).insert(any(Job.class));
 
-        assertEquals(88L, jobService.create(dto).companyId());
+        assertEquals(88L, jobService.create(actor, dto).companyId());
         verify(companyMapper).insertIfAbsent(any(Company.class));
     }
 
@@ -276,7 +287,7 @@ class JobServiceImplTest {
         doReturn(null).when(companyMapper).selectOne(any());
         doReturn(0).when(companyMapper).insertIfAbsent(any(Company.class));
 
-        assertThrows(IllegalStateException.class, () -> jobService.create(dto));
+        assertThrows(IllegalStateException.class, () -> jobService.create(actor, dto));
         verify(jobMapper, never()).insert(any(Job.class));
     }
 
@@ -287,23 +298,98 @@ class JobServiceImplTest {
 
         doReturn(null).when(jobMapper).selectById(405L);
 
-        BusinessException ex = assertThrows(BusinessException.class, () -> jobService.update(dto));
+        BusinessException ex = assertThrows(BusinessException.class, () -> jobService.update(actor, dto));
 
         assertEquals(ErrorCode.JOB_NOT_FOUND.getCode(), ex.getCode());
-        verify(jobMapper, never()).updateById(any(Job.class));
+        verify(jobMapper, never()).update(any(Job.class), any());
         verify(redisTemplate, never()).delete(anyString());
     }
 
     @Test
     void delete_notFound_shouldThrow10001AndSkipCacheEvict() {
         Long jobId = 502L;
-        doReturn(0).when(jobMapper).deleteById(jobId);
+        doReturn(null).when(jobMapper).selectById(jobId);
 
-        BusinessException ex = assertThrows(BusinessException.class, () -> jobService.delete(jobId));
+        BusinessException ex = assertThrows(BusinessException.class, () -> jobService.delete(actor, jobId));
 
         assertEquals(ErrorCode.JOB_NOT_FOUND.getCode(), ex.getCode());
+        verify(jobMapper, never()).delete(any());
         verify(redisTemplate, never()).delete(detailKey(jobId));
         verify(redisTemplate, never()).delete(nullMarkerKey(jobId));
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = {0L, 99L})
+    void update_系统岗位或他人岗位_拒绝且不写入(long ownerId) {
+        JobRequest dto = new JobRequest(405L, "新岗位", "ZDMJ", null, null, null, null, null, null, null, null,
+                null, null, null);
+        Job existing = new Job();
+        existing.setId(405L);
+        existing.setUserId(ownerId);
+        doReturn(existing).when(jobMapper).selectById(405L);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> jobService.update(actor, dto));
+
+        assertEquals(ErrorCode.NO_PERMISSION.getCode(), ex.getCode());
+        verify(jobMapper, never()).update(any(Job.class), any());
+        verify(companyMapper, never()).selectOne(any());
+        verify(redisTemplate, never()).execute(any(RedisScript.class), any(List.class));
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = {0L, 99L})
+    void delete_系统岗位或他人岗位_拒绝且不删除(long ownerId) {
+        Long jobId = 503L;
+        Job existing = new Job();
+        existing.setId(jobId);
+        existing.setUserId(ownerId);
+        doReturn(existing).when(jobMapper).selectById(jobId);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> jobService.delete(actor, jobId));
+
+        assertEquals(ErrorCode.NO_PERMISSION.getCode(), ex.getCode());
+        verify(jobMapper, never()).delete(any());
+        verify(redisTemplate, never()).execute(any(RedisScript.class), any(List.class));
+    }
+
+    @Test
+    void update_ownJob_shouldKeepOwnerAndUpdate() {
+        JobRequest dto = new JobRequest(405L, "新岗位", "ZDMJ", null, null, null, null, "新描述", "上海", 10000,
+                20000, 2, null, null);
+        Job existing = new Job();
+        existing.setId(405L);
+        existing.setUserId(actor.userId());
+        existing.setJobName("旧岗位");
+        Company company = new Company();
+        company.setId(88L);
+        company.setName("ZDMJ");
+        doReturn(existing).when(jobMapper).selectById(405L);
+        doReturn(company).when(companyMapper).selectOne(any());
+        doReturn(1).when(jobMapper).update(any(Job.class), any());
+
+        JobResponse updated = jobService.update(actor, dto);
+
+        assertEquals(actor.userId(), updated.userId());
+        assertEquals("新岗位", updated.jobName());
+        verify(jobMapper).update(eq(existing), any());
+        assertEquals(actor.userId(), existing.getUserId());
+    }
+
+    @Test
+    void getMyPage_shouldFilterByCurrentUserAndNormalizeQuery() {
+        JobPageQueryDTO query = new JobPageQueryDTO();
+        query.setJobName("  Java  ");
+        Page<JobListItemResponse> mpPage = new Page<>(1, 20);
+        mpPage.setRecords(List.of());
+        mpPage.setTotal(0);
+        doReturn(mpPage).when(jobMapper).selectJobPage(any(Page.class), any(JobPageQueryDTO.class),
+                eq(actor.userId()));
+
+        jobService.getMyPage(actor, query);
+
+        ArgumentCaptor<JobPageQueryDTO> queryCaptor = ArgumentCaptor.forClass(JobPageQueryDTO.class);
+        verify(jobMapper).selectJobPage(any(Page.class), queryCaptor.capture(), eq(actor.userId()));
+        assertEquals("Java", queryCaptor.getValue().getJobName());
     }
 
     @Test
@@ -316,13 +402,13 @@ class JobServiceImplTest {
         query.setCompanySizes(List.of());
         query.setIndustries(List.of());
         query.setFundingTypes(List.of());
-        JobListItemResponse row = new JobListItemResponse(null, "Java工程师", null, null, null, null, null, null, null,
+        JobListItemResponse row = new JobListItemResponse(null, null, "Java工程师", null, null, null, null, null, null, null,
                 null, null, null, null, null, null);
 
         Page<JobListItemResponse> mpPage = new Page<>(1, 100);
         mpPage.setRecords(List.of(row));
         mpPage.setTotal(1);
-        doReturn(mpPage).when(jobMapper).selectJobPage(any(Page.class), any(JobPageQueryDTO.class));
+        doReturn(mpPage).when(jobMapper).selectJobPage(any(Page.class), any(JobPageQueryDTO.class), any());
 
         PageDTO<JobListItemResponse> page = jobService.getPage(query);
 
@@ -330,18 +416,18 @@ class JobServiceImplTest {
         assertEquals(100, page.getLimit());
         assertEquals(1L, page.getTotal());
         assertEquals("Java工程师", page.getList().get(0).jobName());
-        verify(jobMapper).selectJobPage(any(Page.class), any(JobPageQueryDTO.class));
+        verify(jobMapper).selectJobPage(any(Page.class), any(JobPageQueryDTO.class), any());
     }
 
     @Test
     void getDetail_getPage_whenQueryNull_shouldUseDefaultPageAndLimit() {
-        JobListItemResponse row = new JobListItemResponse(null, "默认分页岗位", null, null, null, null, null, null, null,
+        JobListItemResponse row = new JobListItemResponse(null, null, "默认分页岗位", null, null, null, null, null, null, null,
                 null, null, null, null, null, null);
 
         Page<JobListItemResponse> mpPage = new Page<>(1, 20);
         mpPage.setRecords(List.of(row));
         mpPage.setTotal(0);
-        doReturn(mpPage).when(jobMapper).selectJobPage(any(Page.class), any(JobPageQueryDTO.class));
+        doReturn(mpPage).when(jobMapper).selectJobPage(any(Page.class), any(JobPageQueryDTO.class), any());
 
         PageDTO<JobListItemResponse> page = jobService.getPage(null);
 
@@ -349,7 +435,7 @@ class JobServiceImplTest {
         assertEquals(20, page.getLimit());
         assertEquals(0L, page.getTotal());
         assertEquals("默认分页岗位", page.getList().get(0).jobName());
-        verify(jobMapper).selectJobPage(any(Page.class), any(JobPageQueryDTO.class));
+        verify(jobMapper).selectJobPage(any(Page.class), any(JobPageQueryDTO.class), any());
     }
 
     @Test
@@ -365,13 +451,13 @@ class JobServiceImplTest {
         Page<JobListItemResponse> mpPage = new Page<>(2, 10);
         mpPage.setRecords(List.of());
         mpPage.setTotal(0);
-        doReturn(mpPage).when(jobMapper).selectJobPage(any(Page.class), any(JobPageQueryDTO.class));
+        doReturn(mpPage).when(jobMapper).selectJobPage(any(Page.class), any(JobPageQueryDTO.class), any());
 
         jobService.getPage(query);
 
         ArgumentCaptor<JobPageQueryDTO> captor = ArgumentCaptor.forClass(JobPageQueryDTO.class);
         ArgumentCaptor<Page> pageCaptor = ArgumentCaptor.forClass(Page.class);
-        verify(jobMapper).selectJobPage(pageCaptor.capture(), captor.capture());
+        verify(jobMapper).selectJobPage(pageCaptor.capture(), captor.capture(), isNull());
         assertEquals(2, pageCaptor.getValue().getCurrent());
         assertEquals(10, pageCaptor.getValue().getSize());
         JobPageQueryDTO normalized = captor.getValue();
@@ -391,12 +477,12 @@ class JobServiceImplTest {
         Page<JobListItemResponse> mpPage = new Page<>(1, 20);
         mpPage.setRecords(List.of());
         mpPage.setTotal(0);
-        doReturn(mpPage).when(jobMapper).selectJobPage(any(Page.class), any(JobPageQueryDTO.class));
+        doReturn(mpPage).when(jobMapper).selectJobPage(any(Page.class), any(JobPageQueryDTO.class), any());
 
         jobService.getPage(query);
 
         ArgumentCaptor<JobPageQueryDTO> captor = ArgumentCaptor.forClass(JobPageQueryDTO.class);
-        verify(jobMapper).selectJobPage(any(Page.class), captor.capture());
+        verify(jobMapper).selectJobPage(any(Page.class), captor.capture(), isNull());
         JobPageQueryDTO normalized = captor.getValue();
         assertNull(normalized.getEmployment());
         assertEquals(3, normalized.getResolvedSalaryType());
@@ -414,12 +500,12 @@ class JobServiceImplTest {
         Page<JobListItemResponse> mpPage = new Page<>(1, 20);
         mpPage.setRecords(List.of());
         mpPage.setTotal(0);
-        doReturn(mpPage).when(jobMapper).selectJobPage(any(Page.class), any(JobPageQueryDTO.class));
+        doReturn(mpPage).when(jobMapper).selectJobPage(any(Page.class), any(JobPageQueryDTO.class), any());
 
         jobService.getPage(query);
 
         ArgumentCaptor<JobPageQueryDTO> captor = ArgumentCaptor.forClass(JobPageQueryDTO.class);
-        verify(jobMapper).selectJobPage(any(Page.class), captor.capture());
+        verify(jobMapper).selectJobPage(any(Page.class), captor.capture(), isNull());
         JobPageQueryDTO normalized = captor.getValue();
         assertEquals(JobEmploymentEnum.FULL_TIME, normalized.getEmployment());
         assertNull(normalized.getResolvedSalaryType());
@@ -435,12 +521,12 @@ class JobServiceImplTest {
         Page<JobListItemResponse> mpPage = new Page<>(1, 20);
         mpPage.setRecords(List.of());
         mpPage.setTotal(0);
-        doReturn(mpPage).when(jobMapper).selectJobPage(any(Page.class), any(JobPageQueryDTO.class));
+        doReturn(mpPage).when(jobMapper).selectJobPage(any(Page.class), any(JobPageQueryDTO.class), any());
 
         jobService.getPage(query);
 
         ArgumentCaptor<JobPageQueryDTO> captor = ArgumentCaptor.forClass(JobPageQueryDTO.class);
-        verify(jobMapper).selectJobPage(any(Page.class), captor.capture());
+        verify(jobMapper).selectJobPage(any(Page.class), captor.capture(), isNull());
         JobPageQueryDTO normalized = captor.getValue();
         assertEquals(JobEmploymentEnum.INTERN, normalized.getEmployment());
         assertEquals(1, normalized.getResolvedSalaryType());
@@ -455,12 +541,12 @@ class JobServiceImplTest {
         Page<JobListItemResponse> mpPage = new Page<>(1, 20);
         mpPage.setRecords(List.of());
         mpPage.setTotal(0);
-        doReturn(mpPage).when(jobMapper).selectJobPage(any(Page.class), any(JobPageQueryDTO.class));
+        doReturn(mpPage).when(jobMapper).selectJobPage(any(Page.class), any(JobPageQueryDTO.class), any());
 
         jobService.getPage(query);
 
         ArgumentCaptor<JobPageQueryDTO> captor = ArgumentCaptor.forClass(JobPageQueryDTO.class);
-        verify(jobMapper).selectJobPage(any(Page.class), captor.capture());
+        verify(jobMapper).selectJobPage(any(Page.class), captor.capture(), isNull());
         JobPageQueryDTO normalized = captor.getValue();
         assertNull(normalized.getEmployment());
         assertNull(normalized.getResolvedSalaryType());
@@ -478,7 +564,7 @@ class JobServiceImplTest {
         BusinessException ex = assertThrows(BusinessException.class, () -> jobService.getPage(query));
         assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), ex.getCode());
         assertEquals("最低薪资不能大于最高薪资", ex.getMessage());
-        verify(jobMapper, never()).selectJobPage(any(Page.class), any(JobPageQueryDTO.class));
+        verify(jobMapper, never()).selectJobPage(any(Page.class), any(JobPageQueryDTO.class), any());
     }
 
     private static String detailKey(Long jobId) {
@@ -495,6 +581,7 @@ class JobServiceImplTest {
         }
         MapperBuilderAssistant assistant = new MapperBuilderAssistant(new MybatisConfiguration(), "");
         TableInfoHelper.initTableInfo(assistant, Company.class);
+        TableInfoHelper.initTableInfo(assistant, Job.class);
         tableInfoInitialized = true;
     }
 }

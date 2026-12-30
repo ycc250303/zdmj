@@ -1,8 +1,10 @@
 package com.zdmj.jobService.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
+import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.common.model.PageDTO;
@@ -33,6 +35,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 
+/** 实现岗位查询、创建和归属校验，并维护岗位详情缓存。 */
 @Service
 @RequiredArgsConstructor
 public class JobServiceImpl implements JobService {
@@ -140,6 +143,29 @@ public class JobServiceImpl implements JobService {
      */
     @Override
     public PageDTO<JobListItemResponse> getPage(JobPageQueryDTO query) {
+        return selectPage(null, query);
+    }
+
+    /**
+     * 分页查询当前用户创建的岗位
+     *
+     * @param actor 已认证操作者
+     * @param query 查询条件
+     * @return 当前用户创建的岗位分页结果
+     */
+    @Override
+    public PageDTO<JobListItemResponse> getMyPage(CurrentActor actor, JobPageQueryDTO query) {
+        return selectPage(actor.userId(), query);
+    }
+
+    /**
+     * 归一化岗位查询条件，并按可选的创建者范围读取分页岗位。
+     *
+     * @param userId 创建者编号；为 null 时查询全部岗位
+     * @param query 查询条件
+     * @return 岗位分页结果
+     */
+    private PageDTO<JobListItemResponse> selectPage(Long userId, JobPageQueryDTO query) {
         // 1. 读取查询条件
         JobPageQueryDTO q = query != null ? query : new JobPageQueryDTO();
         PageParameters paging = PageRequests.normalize(q.getPage(), q.getLimit());
@@ -151,7 +177,7 @@ public class JobServiceImpl implements JobService {
         q.setJobName(StringUtils.hasText(q.getJobName()) ? q.getJobName().trim() : null);
         resolveSalaryQuery(q);
 
-        return PageDTO.from(jobMapper.selectJobPage(PageRequests.toPage(paging), q));
+        return PageDTO.from(jobMapper.selectJobPage(PageRequests.toPage(paging), q, userId));
     }
 
     /**
@@ -195,17 +221,19 @@ public class JobServiceImpl implements JobService {
     }
 
     /**
-     * 创建岗位
-     * 
+     * 创建当前用户的岗位
+     *
+     * @param actor 已认证操作者，岗位归属取该用户编号
      * @param dto 岗位请求
      * @return 岗位响应
      */
     @Override
     @Transactional(propagation = Propagation.NEVER)
-    public JobResponse create(JobRequest dto) {
+    public JobResponse create(CurrentActor actor, JobRequest dto) {
         JobResponse response = Objects.requireNonNull(transactionTemplate.execute(status -> {
             Company company = resolveCompanyByName(dto);
             Job job = new Job();
+            job.setUserId(actor.userId());
             fillJobFromDto(job, dto, company);
             if (jobMapper.insert(job) != 1 || job.getId() == null) {
                 throw new IllegalStateException("新增岗位必须写入一条记录并回填编号");
@@ -217,21 +245,22 @@ public class JobServiceImpl implements JobService {
     }
 
     /**
-     * 更新岗位
+     * 更新当前用户创建的岗位
+     *
+     * @param actor 已认证操作者
      * @param dto 岗位请求
      * @return 岗位响应
      */
     @Override
     @Transactional(propagation = Propagation.NEVER)
-    public JobResponse update(JobRequest dto) {
+    public JobResponse update(CurrentActor actor, JobRequest dto) {
         JobResponse response = Objects.requireNonNull(transactionTemplate.execute(status -> {
-            Job existing = jobMapper.selectById(dto.id());
-            if (existing == null) {
-                throw new BusinessException(ErrorCode.JOB_NOT_FOUND);
-            }
+            Job existing = requireOwnedJob(actor, dto.id());
             Company company = resolveCompanyByName(dto);
             fillJobFromDto(existing, dto, company);
-            int rows = jobMapper.updateById(existing);
+            int rows = jobMapper.update(existing, new LambdaUpdateWrapper<Job>()
+                    .eq(Job::getId, dto.id())
+                    .eq(Job::getUserId, actor.userId()));
             if (rows == 0) {
                 throw new BusinessException(ErrorCode.JOB_NOT_FOUND);
             }
@@ -244,11 +273,20 @@ public class JobServiceImpl implements JobService {
         return response;
     }
 
+    /**
+     * 删除当前用户创建的岗位
+     *
+     * @param actor 已认证操作者
+     * @param id 岗位编号
+     */
     @Override
     @Transactional(propagation = Propagation.NEVER)
-    public void delete(Long id) {
+    public void delete(CurrentActor actor, Long id) {
         transactionTemplate.executeWithoutResult(status -> {
-            int rows = jobMapper.deleteById(id);
+            requireOwnedJob(actor, id);
+            int rows = jobMapper.delete(new LambdaQueryWrapper<Job>()
+                    .eq(Job::getId, id)
+                    .eq(Job::getUserId, actor.userId()));
             if (rows == 0) {
                 throw new BusinessException(ErrorCode.JOB_NOT_FOUND);
             }
@@ -257,6 +295,25 @@ public class JobServiceImpl implements JobService {
             }
         });
         deleteDetailCache(id);
+    }
+
+    /**
+     * 查询岗位并确认当前用户是创建者；系统岗位和其他用户的岗位立即拒绝。
+     *
+     * @param actor 已认证操作者
+     * @param id 岗位编号
+     * @return 当前用户创建的岗位
+     * @throws BusinessException 岗位不存在时返回 10001，非创建者返回 1003
+     */
+    private Job requireOwnedJob(CurrentActor actor, Long id) {
+        Job job = jobMapper.selectById(id);
+        if (job == null) {
+            throw new BusinessException(ErrorCode.JOB_NOT_FOUND);
+        }
+        if (!actor.userId().equals(job.getUserId())) {
+            throw new BusinessException(ErrorCode.NO_PERMISSION);
+        }
+        return job;
     }
 
     private void fillJobFromDto(Job job, JobRequest dto, Company company) {
@@ -369,8 +426,14 @@ public class JobServiceImpl implements JobService {
         }
     }
 
+    /**
+     * 将岗位实体转换为创建或更新响应，包含创建者归属。
+     *
+     * @param job 已保存的岗位
+     * @return 岗位响应
+     */
     private JobResponse convertToResponse(Job job) {
-        return new JobResponse(job.getId(), job.getJobName(), job.getCompanyId(), job.getCompanyName(),
+        return new JobResponse(job.getId(), job.getUserId(), job.getJobName(), job.getCompanyId(), job.getCompanyName(),
                 job.getDescription(), job.getLocation(), job.getSalaryMin(), job.getSalaryMax(),
                 job.getSalaryType(), job.getKeywords(), job.getLink());
     }

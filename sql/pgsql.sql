@@ -262,6 +262,8 @@ COMMENT ON COLUMN student_capability_profiles.summary IS '整体能力评价，�
 CREATE TABLE IF NOT EXISTS jobs (
     id BIGSERIAL PRIMARY KEY,
     -- 岗位ID
+    user_id BIGINT NOT NULL,
+    -- 创建岗位的用户ID（0=系统自带岗位）
     job_name VARCHAR(255) NOT NULL,
     -- 岗位名称
     company_id BIGINT NOT NULL,
@@ -294,6 +296,7 @@ CREATE TABLE IF NOT EXISTS jobs (
 );
 CREATE INDEX IF NOT EXISTS idx_jobs_company_id ON jobs(company_id);
 CREATE INDEX IF NOT EXISTS idx_jobs_updated_at ON jobs(updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_jobs_user_id_updated_at ON jobs(user_id, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_jobs_job_name_trgm ON jobs USING GIN (job_name gin_trgm_ops);
 -- 3.2 公司表
 CREATE TABLE IF NOT EXISTS companies (

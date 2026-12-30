@@ -14,6 +14,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 import static org.assertj.core.api.Assertions.assertThat;
 
 @AutoConfigureMockMvc
@@ -88,6 +89,37 @@ class JobQueryFlowIT extends IntegrationTestBase {
         assertThat(JsonPath.<List<String>>read(page1, "$.data.list[0].keywords")).containsExactly("Java");
         assertThat(JsonPath.<List<String>>read(page1, "$.data.list[0].companyIndustries"))
                 .containsExactly("互联网");
+    }
+
+    @Test
+    void 我的岗位_只返回当前用户岗位_全量列表继续展示全部岗位() throws Exception {
+        var pair = testUsers.createPair();
+        String tokenA = testJwt.authorize(pair.userA());
+        String tokenB = testJwt.authorize(pair.userB());
+        long first = createJob(tokenA, "后端工程师", "星云科技", "互联网", 2, 20000, 30000);
+        long second = createJob(tokenA, "测试工程师", "青禾数据", "企业服务", 2, 15000, 25000);
+        long other = createJob(tokenB, "前端工程师", "北海科技", "互联网", 2, 18000, 28000);
+
+        String mine = ApiClient.requireOk(api.get(tokenA, "/jobs/me?page=1&limit=10"));
+        assertThat(JsonPath.<Integer>read(mine, "$.data.total")).isEqualTo(2);
+        assertThat(JsonPath.<List<Integer>>read(mine, "$.data.list[*].id"))
+                .containsExactlyInAnyOrder((int) first, (int) second);
+        assertThat(JsonPath.<List<Number>>read(mine, "$.data.list[*].userId"))
+                .allMatch(value -> value.longValue() == pair.userA().getId());
+
+        String filtered = ApiClient.requireOk(api.get(tokenA, "/jobs/me?jobName=后端&limit=10"));
+        assertThat(JsonPath.<List<Integer>>read(filtered, "$.data.list[*].id")).containsExactly((int) first);
+
+        String all = ApiClient.requireOk(api.get(tokenA, "/jobs?limit=10"));
+        assertThat(JsonPath.<Integer>read(all, "$.data.total")).isEqualTo(3);
+        assertThat(JsonPath.<List<Integer>>read(all, "$.data.list[*].id"))
+                .containsExactlyInAnyOrder((int) first, (int) second, (int) other);
+
+        String detail = ApiClient.requireOk(api.get(tokenB, "/jobs/" + first));
+        assertThat(JsonPath.<Number>read(detail, "$.data.userId").longValue()).isEqualTo(pair.userA().getId());
+
+        var unauthorized = api.perform(MockMvcRequestBuilders.get(ApiClient.PREFIX + "/jobs/me")).andReturn();
+        ApiClient.assertProblem(unauthorized, 401, 1002);
     }
 
     @Test

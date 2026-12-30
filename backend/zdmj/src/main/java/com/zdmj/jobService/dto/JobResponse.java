@@ -8,6 +8,7 @@ import java.util.List;
  * 岗位创建/更新响应（镜像当前 Job Entity JSON）
  *
  * @param id 岗位编号，对应 jobs.id
+ * @param userId 创建岗位的用户编号，对应 jobs.user_id；0 表示系统自带岗位
  * @param jobName 岗位名称
  * @param companyId 公司编号
  * @param companyName 公司名称
@@ -21,6 +22,7 @@ import java.util.List;
  */
 public record JobResponse(
         Long id,
+        Long userId,
         String jobName,
         Long companyId,
         String companyName,

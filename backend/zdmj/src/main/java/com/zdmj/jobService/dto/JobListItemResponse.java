@@ -8,6 +8,7 @@ import java.util.List;
  * 岗位列表/详情响应
  *
  * @param id 岗位ID
+ * @param userId 创建岗位的用户编号，对应 jobs.user_id；0 表示系统自带岗位
  * @param jobName 岗位名称
  * @param companyId 公司ID
  * @param companyName 公司名称
@@ -25,6 +26,7 @@ import java.util.List;
  */
 public record JobListItemResponse(
         Long id,
+        Long userId,
         String jobName,
         Long companyId,
         String companyName,

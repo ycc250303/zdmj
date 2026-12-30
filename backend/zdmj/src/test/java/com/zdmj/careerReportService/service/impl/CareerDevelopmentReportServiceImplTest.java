@@ -432,7 +432,7 @@ class CareerDevelopmentReportServiceImplTest {
     }
 
     private static JobListItemResponse buildJob() {
-        JobListItemResponse dto = new JobListItemResponse(10L, "Java后端", null, "示例公司", "负责后端开发", null, null, null,
+        JobListItemResponse dto = new JobListItemResponse(10L, null, "Java后端", null, "示例公司", "负责后端开发", null, null, null,
                 null, null, null, List.of("Java", "Spring"), null, null, null);
 
         return dto;

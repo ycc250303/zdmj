@@ -543,7 +543,7 @@ class JobStudentMatchServiceImplTest {
     }
 
     private static JobListItemResponse buildJobDetail() {
-        JobListItemResponse dto = new JobListItemResponse(null, "Java 后端开发", null, "ZDMJ",
+        JobListItemResponse dto = new JobListItemResponse(null, null, "Java 后端开发", null, "ZDMJ",
                 "Java + Spring + MySQL + Redis\n开发业务接口\n维护线上服务\n熟悉 Spring Boot\n熟悉 MySQL 索引", "深圳", null, null,
                 null, null, null, List.of("Java", "Spring", "MySQL", "Redis"), null, null, null);
 

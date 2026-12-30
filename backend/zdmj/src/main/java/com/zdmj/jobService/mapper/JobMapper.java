@@ -22,7 +22,13 @@ public interface JobMapper extends BaseMapper<Job> {
     JobListItemResponse selectAnalysisInputForShare(@Param("id") Long id);
 
     /**
-     * 分页查询岗位列表（分页由 MyBatis-Plus 插件处理，勿在 SQL 中手写 LIMIT）。
+     * 分页查询岗位列表，传入用户编号时只查询该用户创建的岗位（分页由 MyBatis-Plus 插件处理，勿在 SQL 中手写 LIMIT）。
+     *
+     * @param page 分页参数
+     * @param q 筛选条件
+     * @param userId 创建者编号；为 null 时不限制创建者
+     * @return 岗位分页结果
      */
-    IPage<JobListItemResponse> selectJobPage(IPage<JobListItemResponse> page, @Param("q") JobPageQueryDTO q);
+    IPage<JobListItemResponse> selectJobPage(IPage<JobListItemResponse> page, @Param("q") JobPageQueryDTO q,
+            @Param("userId") Long userId);
 }

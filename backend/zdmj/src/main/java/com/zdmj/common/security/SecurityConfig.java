@@ -64,6 +64,7 @@ public class SecurityConfig {
                                 "/actuator/health", // 健康检查
                                 "/actuator/info" // 应用信息
                         ).permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/zdmj/jobs/me").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/zdmj/jobs/**").permitAll()
 
                         // 对于异步分发（ASYNC dispatcher），允许所有请求

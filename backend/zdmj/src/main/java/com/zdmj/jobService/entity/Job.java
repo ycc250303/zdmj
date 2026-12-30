@@ -1,5 +1,6 @@
 package com.zdmj.jobService.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
@@ -24,6 +25,12 @@ public class Job extends BaseEntity {
      */     
     @TableId(type = IdType.AUTO)
     private Long id;
+
+    /**
+     * 创建岗位的用户编号，对应 jobs.user_id；0 表示系统自带岗位。
+     */
+    @TableField(updateStrategy = FieldStrategy.NEVER)
+    private Long userId;
 
     /**
      * 岗位名称

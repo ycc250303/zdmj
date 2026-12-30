@@ -79,8 +79,8 @@ class LogicalReferenceIntegrityIT extends IntegrationTestBase {
     void 一致性检查_预先构造的孤立记录_能够被发现且合法引用不在结果中() {
         TestUsers.Pair pair = testUsers.createPair();
         jdbcTemplate.update("""
-                INSERT INTO jobs (job_name, company_id, company_name, description, location, salary_min, salary_max, salary_type, link)
-                VALUES ('孤立岗位', 888888888, '不存在的公司', '描述', '上海', 1, 2, 2, '')
+                INSERT INTO jobs (user_id, job_name, company_id, company_name, description, location, salary_min, salary_max, salary_type, link)
+                VALUES (0, '孤立岗位', 888888888, '不存在的公司', '描述', '上海', 1, 2, 2, '')
                 """);
         jdbcTemplate.update("""
                 INSERT INTO knowledge_documents (scope, user_id, content)

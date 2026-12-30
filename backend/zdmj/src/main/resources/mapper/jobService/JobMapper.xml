@@ -13,6 +13,7 @@
     <resultMap id="JobDetailDTOMap" type="com.zdmj.jobService.dto.JobListItemResponse">
         <constructor>
             <idArg name="id" column="id" javaType="java.lang.Long" />
+            <arg name="userId" column="user_id" javaType="java.lang.Long" />
             <arg name="jobName" column="job_name" javaType="java.lang.String" />
             <arg name="companyId" column="company_id" javaType="java.lang.Long" />
             <arg name="companyName" column="company_name" javaType="java.lang.String" />
@@ -35,6 +36,7 @@
     <resultMap id="JobListItemResponseMap" type="com.zdmj.jobService.dto.JobListItemResponse">
         <constructor>
             <idArg name="id" column="id" javaType="java.lang.Long" />
+            <arg name="userId" column="user_id" javaType="java.lang.Long" />
             <arg name="jobName" column="job_name" javaType="java.lang.String" />
             <arg name="companyId" column="company_id" javaType="java.lang.Long" />
             <arg name="companyName" column="company_name" javaType="java.lang.String" />
@@ -56,6 +58,7 @@
 
     <sql id="Job_Company_From_Where"> FROM jobs j INNER JOIN companies c ON j.company_id = c.id
         WHERE 1 = 1
+        <if test="userId != null"> AND j.user_id = #{userId} </if>
         <if test="q.companySizes != null and q.companySizes.size() &gt; 0"> AND c.size IN <foreach
                 collection="q.companySizes" item="s" open="(" separator="," close=")">#{s}</foreach>
         </if>
@@ -74,7 +77,7 @@
     </sql>
 
     <select id="selectDetailById" resultMap="JobDetailDTOMap">
-        SELECT j.id, j.job_name, j.company_id, j.company_name, j.description, j.location,
+        SELECT j.id, j.user_id, j.job_name, j.company_id, j.company_name, j.description, j.location,
             j.salary_min, j.salary_max, j.salary_type,
             <include refid="Job_Salary_Label_Expr" /> AS salary,
             j.link,
@@ -86,7 +89,7 @@
     </select>
 
     <select id="selectAnalysisInputForShare" resultMap="JobDetailDTOMap">
-        SELECT j.id, j.job_name, j.company_id, j.company_name, j.description, j.location,
+        SELECT j.id, j.user_id, j.job_name, j.company_id, j.company_name, j.description, j.location,
             j.salary_min, j.salary_max, j.salary_type,
             <include refid="Job_Salary_Label_Expr" /> AS salary,
             j.link,
@@ -99,7 +102,7 @@
     </select>
 
     <select id="selectJobPage" resultMap="JobListItemResponseMap">
-        SELECT j.id, j.job_name, j.company_id, j.company_name, j.description, j.location,
+        SELECT j.id, j.user_id, j.job_name, j.company_id, j.company_name, j.description, j.location,
             j.salary_min, j.salary_max, j.salary_type,
             <include refid="Job_Salary_Label_Expr" /> AS salary,
             j.link,

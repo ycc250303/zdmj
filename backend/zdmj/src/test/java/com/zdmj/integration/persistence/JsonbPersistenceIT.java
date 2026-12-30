@@ -53,6 +53,7 @@ class JsonbPersistenceIT extends IntegrationTestBase {
         companyMapper.insert(company);
 
         Job job = new Job();
+        job.setUserId(user.getId());
         job.setJobName("后端工程师");
         job.setCompanyId(company.getId());
         job.setCompanyName(company.getName());
