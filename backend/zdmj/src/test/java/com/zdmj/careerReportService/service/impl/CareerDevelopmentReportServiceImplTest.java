@@ -39,7 +39,7 @@ import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.jobService.dto.JobListItemResponse;
 import com.zdmj.knowledgeService.service.KnowledgeRagService;
 import com.zdmj.matchService.service.JobStudentMatchService;
-import com.zdmj.matchService.dto.JobMatchSnapshot;
+import com.zdmj.matchService.dto.JobStudentMatchResponse;
 import com.zdmj.matchService.dto.MatchReportInput;
 import com.zdmj.modelService.service.ModelGateway;
 import com.zdmj.modelService.dto.ModelRequest;
@@ -443,8 +443,8 @@ class CareerDevelopmentReportServiceImplTest {
                 null, null, null, null, null);
     }
 
-    private static JobMatchSnapshot buildMatch() {
-        JobMatchSnapshot dto = new JobMatchSnapshot(300L, null, null, 78, null, null, null, null,
+    private static JobStudentMatchResponse buildMatch() {
+        JobStudentMatchResponse dto = new JobStudentMatchResponse(300L, null, null, 78, null, null, null, null,
                 null, null, null, null);
 
         return dto;

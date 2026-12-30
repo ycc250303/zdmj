@@ -46,74 +46,60 @@ public final class MatchWeightResolver {
             Map.entry(JobRole.CYBERSECURITY, of("0.25", "0.40", "0.20", "0.15")));
 
     /**
-     * 取该岗位类型的默认权重（拷贝返回，避免外部修改静态常量）。
+     * 查询岗位方向对应的不可变默认权重。
+     *
+     * @param role 岗位方向，缺省或未知时采用通用权重
+     * @return 四个维度的默认权重
      */
     public static MatchWeightConfigResponse defaultFor(JobRole role) {
-        MatchWeightConfigResponse base = role == null ? DEFAULT : ROLE_WEIGHTS.getOrDefault(role, DEFAULT);
-        return copy(base);
+        return role == null ? DEFAULT : ROLE_WEIGHTS.getOrDefault(role, DEFAULT);
     }
 
     /**
-     * 解析最终生效的权重：若 override 不为空，先用 override 覆盖默认值，再归一化；否则直接返回默认。
+     * 合并用户指定的权重和岗位默认权重，并按四个维度的总和归一化。
      *
-     * @param role     岗位角色
-     * @param override 前端传入的自定义权重（可能为 null 或部分字段为 null）
-     * @return 归一化后的权重（总和 = 1.00），保留 4 位小数
+     * @param role 岗位方向
+     * @param override 自定义权重，允许省略整个配置或其中的部分字段
+     * @return 各项按四位小数归一化后的权重，总和为零时采用岗位默认权重
      */
     public static MatchWeightConfigResponse resolve(JobRole role, MatchWeightConfigResponse override) {
         MatchWeightConfigResponse base = defaultFor(role);
-        if (override == null) {
-            return normalize(base, role);
-        }
+        MatchWeightConfigResponse weights = override == null ? base : new MatchWeightConfigResponse(
+                override.basic() == null ? base.basic() : override.basic(),
+                override.professionalSkill() == null ? base.professionalSkill() : override.professionalSkill(),
+                override.professionalQuality() == null ? base.professionalQuality() : override.professionalQuality(),
+                override.developmentPotential() == null ? base.developmentPotential() : override.developmentPotential());
 
-        if (override.getBasic() != null) {
-            base.setBasic(override.getBasic());
+        BigDecimal basic = nonNegative(weights.basic());
+        BigDecimal skill = nonNegative(weights.professionalSkill());
+        BigDecimal quality = nonNegative(weights.professionalQuality());
+        BigDecimal potential = nonNegative(weights.developmentPotential());
+        BigDecimal sum = basic.add(skill).add(quality).add(potential);
+        if (sum.signum() == 0) {
+            return base;
         }
-        if (override.getProfessionalSkill() != null) {
-            base.setProfessionalSkill(override.getProfessionalSkill());
-        }
-        if (override.getProfessionalQuality() != null) {
-            base.setProfessionalQuality(override.getProfessionalQuality());
-        }
-        if (override.getDevelopmentPotential() != null) {
-            base.setDevelopmentPotential(override.getDevelopmentPotential());
-        }
-
-        return normalize(base, role);
-    }
-
-    /**
-     * 归一化：总和归到 1.00；负值置 0；若总和仍为 0 则回退到该岗位类型的默认权重。
-     *
-     * <p>「全零回退」选择回退到 {@code role} 的默认而非全局默认 —— 因为请求已经显式指定了岗位，
-     * 全零是用户的误用，但岗位路由信息仍应当被尊重。</p>
-     */
-    private static MatchWeightConfigResponse normalize(MatchWeightConfigResponse w, JobRole role) {
-        BigDecimal a = nonNegative(w.getBasic());
-        BigDecimal b = nonNegative(w.getProfessionalSkill());
-        BigDecimal c = nonNegative(w.getProfessionalQuality());
-        BigDecimal d = nonNegative(w.getDevelopmentPotential());
-        BigDecimal sum = a.add(b).add(c).add(d);
-
-        if (sum.compareTo(BigDecimal.ZERO) == 0) {
-            return defaultFor(role);
-        }
-
         return new MatchWeightConfigResponse(
-                a.divide(sum, 4, RoundingMode.HALF_UP),
-                b.divide(sum, 4, RoundingMode.HALF_UP),
-                c.divide(sum, 4, RoundingMode.HALF_UP),
-                d.divide(sum, 4, RoundingMode.HALF_UP));
+                basic.divide(sum, 4, RoundingMode.HALF_UP),
+                skill.divide(sum, 4, RoundingMode.HALF_UP),
+                quality.divide(sum, 4, RoundingMode.HALF_UP),
+                potential.divide(sum, 4, RoundingMode.HALF_UP));
     }
 
     /**
-     * 按权重把四维度评分加权为综合分（0~100，整数）。
+     * 计算四个维度的加权综合分。
+     *
+     * @param weights 本次匹配生效的权重
+     * @param basic 基础要求评分
+     * @param skill 职业技能评分
+     * @param quality 职业素养评分
+     * @param potential 发展潜力评分
+     * @return 四舍五入后的综合分，范围为 0～100
      */
     public static int weightedOverall(MatchWeightConfigResponse weights, int basic, int skill, int quality, int potential) {
-        BigDecimal score = BigDecimal.valueOf(basic).multiply(nonNegative(weights.getBasic()))
-                .add(BigDecimal.valueOf(skill).multiply(nonNegative(weights.getProfessionalSkill())))
-                .add(BigDecimal.valueOf(quality).multiply(nonNegative(weights.getProfessionalQuality())))
-                .add(BigDecimal.valueOf(potential).multiply(nonNegative(weights.getDevelopmentPotential())));
+        BigDecimal score = BigDecimal.valueOf(basic).multiply(nonNegative(weights.basic()))
+                .add(BigDecimal.valueOf(skill).multiply(nonNegative(weights.professionalSkill())))
+                .add(BigDecimal.valueOf(quality).multiply(nonNegative(weights.professionalQuality())))
+                .add(BigDecimal.valueOf(potential).multiply(nonNegative(weights.developmentPotential())));
         int rounded = score.setScale(0, RoundingMode.HALF_UP).intValue();
         return Math.max(0, Math.min(100, rounded));
     }
@@ -131,13 +117,5 @@ public final class MatchWeightResolver {
                 new BigDecimal(skill),
                 new BigDecimal(quality),
                 new BigDecimal(potential));
-    }
-
-    private static MatchWeightConfigResponse copy(MatchWeightConfigResponse w) {
-        return new MatchWeightConfigResponse(
-                w.getBasic(),
-                w.getProfessionalSkill(),
-                w.getProfessionalQuality(),
-                w.getDevelopmentPotential());
     }
 }

@@ -22,7 +22,7 @@ import com.zdmj.knowledgeService.dto.KnowledgeHit;
 import com.zdmj.knowledgeService.service.KnowledgeRagService;
 import com.zdmj.knowledgeService.dto.KnowledgeReference;
 import com.zdmj.matchService.service.JobStudentMatchService;
-import com.zdmj.matchService.dto.JobMatchSnapshot;
+import com.zdmj.matchService.dto.JobStudentMatchResponse;
 import com.zdmj.matchService.dto.MatchReportInput;
 import com.zdmj.modelService.service.ModelGateway;
 import com.zdmj.modelService.dto.ModelRequest;
@@ -115,7 +115,7 @@ public class CareerDevelopmentReportServiceImpl
         MatchReportInput input = prepareInput(actor, jobId);
         JobListItemResponse jobDetail = input.job();
         StudentProfileSnapshot studentProfile = input.profile().profile();
-        JobMatchSnapshot match = input.match();
+        JobStudentMatchResponse match = input.match();
         // 知识检索与模型调用均在事务外完成。
         List<KnowledgeHit> ragHits;
         try {
@@ -218,7 +218,7 @@ public class CareerDevelopmentReportServiceImpl
     private Map<String, Object> generateStructuredReport(CurrentActor actor,
                                                          JobListItemResponse jobDetail,
                                                          StudentProfileSnapshot studentProfile,
-                                                         JobMatchSnapshot match,
+                                                         JobStudentMatchResponse match,
                                                          List<KnowledgeHit> ragHits,
                                                          CareerReportGenerateRequest req) {
         Map<String, Object> vars = new LinkedHashMap<>();

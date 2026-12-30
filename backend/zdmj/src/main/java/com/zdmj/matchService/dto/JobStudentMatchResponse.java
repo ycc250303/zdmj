@@ -9,15 +9,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 人岗匹配分析结果 DTO。
- *
- * <p>该 DTO 同时承担两个角色：</p>
- * <ol>
- *   <li>作为 LLM 结构化输出的目标 POJO；</li>
- *   <li>作为前端展示的接口响应。</li>
- * </ol>
- *
- * <p>因此各字段定义需要与 Prompt 中要求的 JSON Schema 严格一致。</p>
+ * 表示不可变的人岗匹配结果，供模型输出解析、接口响应和职业报告生成共用。
+ * 已保存结果的字段同时对应职业报告的 match_snapshot。
  *
  * @param id 匹配记录编号，对应 {@code job_student_matches.id}。模型不输出该字段，保存后由数据库编号回填。
  * @param jobId 岗位ID（接口出参，便于前端复用；LLM 不必输出）。

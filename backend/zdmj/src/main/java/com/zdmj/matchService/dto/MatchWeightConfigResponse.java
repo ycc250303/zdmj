@@ -4,47 +4,26 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import java.math.BigDecimal;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import lombok.AllArgsConstructor;
-import lombok.Data;
-import lombok.NoArgsConstructor;
 
 /**
- * 四维度权重配置。
+ * 表示四项匹配权重，对应 job_student_matches.weights。请求中未指定的项沿用岗位默认值。
  *
- * <p>综合分按各维度权重加权。本对象既支持后端按 {@code targetRoleType} 路由出默认权重，
- * 也支持前端通过请求体覆盖。
- * 字段类型用 {@link BigDecimal} 保证序列化精度。</p>
- *
- * <p>默认权重与请求覆盖项通过属性赋值合并，因此保留可变字段。</p>
+ * @param basic 基础要求权重
+ * @param professionalSkill 职业技能权重
+ * @param professionalQuality 职业素养权重
+ * @param developmentPotential 发展潜力权重
  */
-@Data
-@NoArgsConstructor
-@AllArgsConstructor
 @JsonIgnoreProperties(ignoreUnknown = true)
-public class MatchWeightConfigResponse {
+public record MatchWeightConfigResponse(
+        BigDecimal basic,
+        BigDecimal professionalSkill,
+        BigDecimal professionalQuality,
+        BigDecimal developmentPotential) {
 
     /**
-     * 基础要求权重（学历 / 证书 / 硬性资质门槛）。
-     */
-    private BigDecimal basic;
-
-    /**
-     * 职业技能权重（专业技能 / 关键词命中）。
-     */
-    private BigDecimal professionalSkill;
-
-    /**
-     * 职业素养权重（沟通 / 抗压等通用素质）。
-     */
-    private BigDecimal professionalQuality;
-
-    /**
-     * 发展潜力权重（创新 / 学习 / 实习/实践能力）。
-     */
-    private BigDecimal developmentPotential;
-
-    /**
-     * 转 Map 视图，便于按维度 code 取值（用于落库 / Prompt 拼装）。
+     * 按维度代码导出权重，无参数。
+     *
+     * @return 按基础要求、职业技能、职业素养和发展潜力排列的独立映射
      */
     public Map<String, BigDecimal> toMap() {
         Map<String, BigDecimal> map = new LinkedHashMap<>();

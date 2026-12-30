@@ -1,4 +1,4 @@
-package com.zdmj.aiService.api;
+package com.zdmj.aiService.dto;
 
 import java.util.HashMap;
 import java.util.Map;

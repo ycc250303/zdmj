@@ -116,29 +116,29 @@ class JobStudentMatchServiceImplTest {
     }
 
     @Test
-    void 报告输入读取_保留完整JSON并复制可变维度与权重() throws Exception {
+    void 报告输入读取_保留完整JSON并隔离维度与证据集合() throws Exception {
         var modelResult = buildAiResult();
         var weights = new MatchWeightConfigResponse(
                 new BigDecimal("0.20"), new BigDecimal("0.45"), new BigDecimal("0.15"), new BigDecimal("0.20"));
         var dimensions = new LinkedHashMap<>(modelResult.dimensions());
+        var evidence = new ArrayList<>(Arrays.asList("原始证据", null));
+        dimensions.put("basic", new DimensionMatchResponse("岗位", "学生", 70, "差距", evidence));
         dimensions.put("reserved", null);
         var source = new JobStudentMatchResponse(modelResult.id(), modelResult.jobId(), modelResult.targetRoleType(),
                 modelResult.overallScore(), dimensions, weights, modelResult.matchedHighlights(), modelResult.criticalGaps(),
                 modelResult.matchedKeywords(), modelResult.missingKeywords(), modelResult.keySkillMatchRate(), modelResult.summary());
-        var dimension = source.dimensions().get("basic");
-        dimension.setEvidence(new ArrayList<>(Arrays.asList("原始证据", null)));
+        evidence.clear();
+        dimensions.clear();
+        Assertions.assertThat(source.dimensions().get("basic").evidence()).containsExactly("原始证据", null);
+        assertThrows(UnsupportedOperationException.class, () -> source.dimensions().get("basic").evidence().clear());
         doReturn(source).when(matchService).getOrNull(actor, 12L);
         prepareReportRecord(12L, source);
         var snapshot = matchService.prepareReportInput(actor, 12L).match();
         var json = new ObjectMapper();
         Assertions.assertThat(json.<JsonNode>valueToTree(snapshot)).isEqualTo(json.<JsonNode>valueToTree(source));
-        var savedScore = snapshot.dimensions().get("basic").score();
-        dimension.setScore(1);
-        dimension.getEvidence().clear();
-        weights.setBasic(BigDecimal.ONE);
         assertEquals(new BigDecimal("0.20"), snapshot.weights().basic());
         Assertions.assertThat(snapshot.dimensions()).containsEntry("reserved", null);
-        assertEquals(savedScore, snapshot.dimensions().get("basic").score());
+        assertEquals(70, snapshot.dimensions().get("basic").score());
         Assertions.assertThat(snapshot.dimensions().get("basic").evidence())
                 .containsExactly("原始证据", null);
         assertThrows(UnsupportedOperationException.class, () -> snapshot.dimensions().clear());
@@ -164,6 +164,38 @@ class JobStudentMatchServiceImplTest {
         assertEquals(10L, input.match().id());
         assertEquals(1L, input.matchRevision());
         verify(matchService).generate(actor, 12L, null);
+    }
+
+    @Test
+    void 生成匹配_缺少评分与维度_保留已有证据并按零分计算() throws Exception {
+        var modelResult = new ObjectMapper().readValue("""
+                {"dimensions":{"basic":{"jobSide":"岗位","studentSide":"学生","gap":"差距","evidence":["证据",null]},
+                               "professionalSkill":{"score":80},"extra":{"score":100}}}
+                """, JobStudentMatchResponse.class);
+        wireHappyPath(12L, "java-backend", modelResult);
+
+        var result = matchService.generate(actor, 12L, null);
+
+        assertNull(modelResult.dimensions().get("basic").score());
+        Assertions.assertThat(result.dimensions()).containsOnlyKeys(
+                "basic", "professionalSkill", "professionalQuality", "developmentPotential");
+        assertEquals(new DimensionMatchResponse("岗位", "学生", 0, "差距", Arrays.asList("证据", null)),
+                result.dimensions().get("basic"));
+        assertEquals(new DimensionMatchResponse(null, null, 0, null, List.of()),
+                result.dimensions().get("professionalQuality"));
+        assertEquals(36, result.overallScore());
+    }
+
+    @Test
+    void 匹配权重_仅覆盖基础要求_其余维度按岗位默认值参与归一化() {
+        var override = new MatchWeightConfigResponse(new BigDecimal("0.45"), null, null, null);
+
+        var resolved = MatchWeightResolver.resolve(JobRole.JAVA, override);
+
+        assertEquals(new MatchWeightConfigResponse(new BigDecimal("0.3600"), new BigDecimal("0.3600"),
+                new BigDecimal("0.1200"), new BigDecimal("0.1600")), resolved);
+        assertEquals(new BigDecimal("0.20"), MatchWeightResolver.defaultFor(JobRole.JAVA).basic());
+        assertNull(override.professionalSkill());
     }
 
     @Test
@@ -345,7 +377,7 @@ class JobStudentMatchServiceImplTest {
         var weights = matchService.getDefaultWeights(actor, jobId);
 
         // FRONTEND 默认 0.20 / 0.45 / 0.15 / 0.20，总和 1.0
-        assertEquals(0, weights.getProfessionalSkill().compareTo(new BigDecimal("0.45")));
+        assertEquals(0, weights.professionalSkill().compareTo(new BigDecimal("0.45")));
     }
 
     @Test
@@ -460,7 +492,7 @@ class JobStudentMatchServiceImplTest {
     }
 
     /**
-     * 准备已保存的匹配与对应输入，供公开报告入口校验来源和复制快照。
+     * 准备已保存的匹配与对应输入，供公开报告入口校验来源和读取匹配结果。
      * @param jobId 岗位编号
      * @param source 已保存结果的字段
      */
@@ -529,13 +561,8 @@ class JobStudentMatchServiceImplTest {
 
         Map<String, DimensionMatchResponse> dims = new LinkedHashMap<>();
         for (MatchDimension d : MatchDimension.values()) {
-            DimensionMatchResponse dim = new DimensionMatchResponse();
-            dim.setJobSide("job-" + d.getCode());
-            dim.setStudentSide("stu-" + d.getCode());
-            dim.setScore(70);
-            dim.setGap("gap-" + d.getCode());
-            dim.setEvidence(List.of("e1", "e2"));
-            dims.put(d.getCode(), dim);
+            dims.put(d.getCode(), new DimensionMatchResponse("job-" + d.getCode(), "stu-" + d.getCode(),
+                    70, "gap-" + d.getCode(), List.of("e1", "e2")));
         }
         return new JobStudentMatchResponse(null, null, "java-backend", null, dims, null, List.of("Java 基础扎实"),
                 List.of("缺少消息队列经验"), List.of("Java", "Spring", "MySQL"), List.of("Redis"), null, "整体可投递");

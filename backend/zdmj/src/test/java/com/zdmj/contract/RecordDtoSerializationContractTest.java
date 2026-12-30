@@ -148,16 +148,22 @@ class RecordDtoSerializationContractTest {
     }
 
     @Test
-    void 匹配模型输出_缺少后端字段_允许解析并保留维度对象的处理能力() throws Exception {
+    void 匹配模型输出_缺少后端字段_保留评分和证据并忽略未知字段() throws Exception {
         var result = mapper.readValue("""
-                {"targetRoleType":"java-backend","dimensions":{"basic":{"score":70}},"extra":true}
+                {"targetRoleType":"java-backend","dimensions":{"basic":{"score":70,"evidence":["示例",null],"extra":true}},
+                 "weights":{"basic":0.20,"professionalSkill":0.45,"professionalQuality":0.15,"developmentPotential":0.20},
+                 "extra":true}
                 """, JobStudentMatchResponse.class);
         assertThat(result.id()).isNull();
         assertThat(result.jobId()).isNull();
         assertThat(result.overallScore()).isNull();
-        assertThat(result.dimensions().get("basic").getScore()).isEqualTo(70);
-        result.dimensions().get("basic").setScore(80);
-        assertThat(result.dimensions().get("basic").getScore()).isEqualTo(80);
+        var basic = result.dimensions().get("basic");
+        assertThat(basic.score()).isEqualTo(70);
+        assertThat(basic.evidence()).containsExactly("示例", null);
+        assertThatThrownBy(() -> basic.evidence().clear()).isInstanceOf(UnsupportedOperationException.class);
+        assertThat(mapper.writeValueAsString(result.weights())).isEqualTo(
+                """
+                {"basic":0.20,"professionalSkill":0.45,"professionalQuality":0.15,"developmentPotential":0.20}""");
     }
 
     @Test

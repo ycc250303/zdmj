@@ -18,10 +18,7 @@ import com.zdmj.jobService.enums.JobRole;
 import com.zdmj.jobService.dto.JobRoleDetectionResult;
 import com.zdmj.jobService.service.JobRoleDetectionService;
 import com.zdmj.matchService.service.JobStudentMatchService;
-import com.zdmj.matchService.dto.JobMatchSnapshot;
 import com.zdmj.matchService.dto.MatchReportInput;
-import com.zdmj.matchService.dto.MatchDimensionSnapshot;
-import com.zdmj.matchService.dto.MatchWeightsSnapshot;
 import com.zdmj.matchService.dto.DimensionMatchResponse;
 import com.zdmj.matchService.dto.JobStudentMatchGenerateRequest;
 import com.zdmj.matchService.dto.JobStudentMatchListItemResponse;
@@ -141,30 +138,7 @@ public class JobStudentMatchServiceImpl implements JobStudentMatchService {
                 || !fingerprint(job, profile, weights).equals(match.getInputFingerprint())) {
             throw new BusinessException(ErrorCode.MATCH_GENERATION_CONFLICT);
         }
-        return new MatchReportInput(job, profile, toSnapshot(result), match.getRevision());
-    }
-
-    /**
-     * 固定已保存匹配内容，隔离可变权重、维度及证据集合。
-     * @param result 已保存的匹配结果
-     * @return 不可变匹配快照
-     */
-    private JobMatchSnapshot toSnapshot(JobStudentMatchResponse result) {
-        Map<String, MatchDimensionSnapshot> dimensions = null;
-        if (result.dimensions() != null) {
-            dimensions = new LinkedHashMap<>();
-            for (var entry : result.dimensions().entrySet()) {
-                DimensionMatchResponse value = entry.getValue();
-                dimensions.put(entry.getKey(), value == null ? null : new MatchDimensionSnapshot(
-                        value.getJobSide(), value.getStudentSide(), value.getScore(), value.getGap(), value.getEvidence()));
-            }
-        }
-        MatchWeightConfigResponse weights = result.weights();
-        return new JobMatchSnapshot(result.id(), result.jobId(), result.targetRoleType(),
-                result.overallScore(), dimensions, weights == null ? null : new MatchWeightsSnapshot(
-                        weights.getBasic(), weights.getProfessionalSkill(), weights.getProfessionalQuality(), weights.getDevelopmentPotential()),
-                result.matchedHighlights(), result.criticalGaps(), result.matchedKeywords(), result.missingKeywords(),
-                result.keySkillMatchRate(), result.summary());
+        return new MatchReportInput(job, profile, result, match.getRevision());
     }
 
     @Override
@@ -256,10 +230,10 @@ public class JobStudentMatchServiceImpl implements JobStudentMatchService {
         // 5. 重算关键词匹配率与综合分
         Map<String, DimensionMatchResponse> dims = sanitizeDimensions(aiResult.dimensions());
         KeywordMatchResult kw = recomputeKeywordMatch(jobKeywords, aiResult.matchedKeywords(), studentProfile);
-        int basicScore = clamp(getDimensionScore(dims, MatchDimension.BASIC));
-        int skillScore = clamp(getDimensionScore(dims, MatchDimension.PROFESSIONAL_SKILL));
-        int qualityScore = clamp(getDimensionScore(dims, MatchDimension.PROFESSIONAL_QUALITY));
-        int potentialScore = clamp(getDimensionScore(dims, MatchDimension.DEVELOPMENT_POTENTIAL));
+        int basicScore = clamp(dims.get(MatchDimension.BASIC.getCode()).score());
+        int skillScore = clamp(dims.get(MatchDimension.PROFESSIONAL_SKILL.getCode()).score());
+        int qualityScore = clamp(dims.get(MatchDimension.PROFESSIONAL_QUALITY.getCode()).score());
+        int potentialScore = clamp(dims.get(MatchDimension.DEVELOPMENT_POTENTIAL.getCode()).score());
         int overall = MatchWeightResolver.weightedOverall(weights, basicScore, skillScore, qualityScore, potentialScore);
 
         JobStudentMatch entity = buildMatch(userId, jobId, role, promptName, weights,
@@ -409,31 +383,25 @@ public class JobStudentMatchServiceImpl implements JobStudentMatchService {
     }
 
     /**
-     * LLM 输出的 dimensions 可能缺维或多维，这里把它统一成 4 维。
+     * 按四个业务维度整理模型结果，缺少维度或评分时按零分计入。
+     *
+     * @param raw 已校验非空的模型维度明细
+     * @return 按业务顺序排列、每项均有评分的维度明细
      */
     private Map<String, DimensionMatchResponse> sanitizeDimensions(Map<String, DimensionMatchResponse> raw) {
-        Map<String, DimensionMatchResponse> out = new LinkedHashMap<>();
-        for (MatchDimension d : MatchDimension.values()) {
-            DimensionMatchResponse got = raw == null ? null : raw.get(d.getCode());
-            if (got == null) {
-                got = new DimensionMatchResponse();
-                got.setScore(0);
-                got.setEvidence(List.of());
+        Map<String, DimensionMatchResponse> dimensions = new LinkedHashMap<>();
+        for (MatchDimension dimension : MatchDimension.values()) {
+            String code = dimension.getCode();
+            DimensionMatchResponse detail = raw.get(code);
+            if (detail == null) {
+                detail = new DimensionMatchResponse(null, null, 0, null, List.of());
+            } else if (detail.score() == null) {
+                detail = new DimensionMatchResponse(detail.jobSide(), detail.studentSide(), 0,
+                        detail.gap(), detail.evidence());
             }
-            if (got.getScore() == null) {
-                got.setScore(0);
-            }
-            out.put(d.getCode(), got);
+            dimensions.put(code, detail);
         }
-        return out;
-    }
-
-    private static int getDimensionScore(Map<String, DimensionMatchResponse> dims, MatchDimension d) {
-        DimensionMatchResponse got = dims.get(d.getCode());
-        if (got == null || got.getScore() == null) {
-            return 0;
-        }
-        return got.getScore();
+        return dimensions;
     }
 
     private static int clamp(int v) {

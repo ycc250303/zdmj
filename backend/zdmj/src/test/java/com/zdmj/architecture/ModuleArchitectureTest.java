@@ -2,7 +2,6 @@ package com.zdmj.architecture;
 
 import com.tngtech.archunit.base.DescribedPredicate;
 import com.tngtech.archunit.core.domain.JavaClass;
-import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.junit.AnalyzeClasses;
 import com.tngtech.archunit.junit.ArchTest;
@@ -206,13 +205,6 @@ class ModuleArchitectureTest {
             .should().beFreeOfCycles()
             .as("模块之间不存在循环依赖");
 
-    @ArchTest
-    static void public_interfaces_hide_internal_types(JavaClasses classes) {
-        for (String module : MODULES) {
-            publicInterfaceRule(module).check(classes);
-        }
-    }
-
     static ArchRule foreignInternalsRule(String module) {
         return noClasses()
                 .that().resideInAPackage("com.zdmj." + module + "..")
@@ -224,21 +216,11 @@ class ModuleArchitectureTest {
                     }
                     return false;
                 }))
-                .as(module + " 通过其他模块的业务接口、DTO、枚举或独立 API 协作");
-    }
-
-    /** 尚无公开能力的模块允许不存在 api 类型；一旦存在即检查全部公开类型。 */
-    static ArchRule publicInterfaceRule(String module) {
-        return noClasses()
-                .that().resideInAPackage("com.zdmj." + module + ".api..")
-                .should().dependOnClassesThat(DescribedPredicate.describe("本模块的内部类型",
-                        target -> isInternal(target, module)))
-                .allowEmptyShould(true)
-                .as(module + " 的 api 不泄漏内部类型");
+                .as(module + " 通过其他模块的业务接口、DTO 或枚举协作");
     }
 
     /**
-     * 判断类型是否属于受保护的模块实现，业务接口、DTO、枚举及独立 API 可公开复用。
+     * 判断类型是否属于受保护的模块实现，业务接口、DTO 及枚举可公开复用。
      * @param target 被依赖类型
      * @param module 所属模块名称
      * @return 属于该模块且未公开时返回 true
@@ -247,8 +229,7 @@ class ModuleArchitectureTest {
         String prefix = "com.zdmj." + module + ".";
         String packageName = target.getPackageName();
         boolean belongsToModule = packageName.equals("com.zdmj." + module) || packageName.startsWith(prefix);
-        boolean publicType = packageName.equals(prefix + "api") || packageName.startsWith(prefix + "api.")
-                || packageName.equals(prefix + "dto") || packageName.startsWith(prefix + "dto.")
+        boolean publicType = packageName.equals(prefix + "dto") || packageName.startsWith(prefix + "dto.")
                 || packageName.equals(prefix + "enums") || packageName.startsWith(prefix + "enums.")
                 || (packageName.equals(prefix + "service") && target.isInterface());
         return belongsToModule && !publicType;
