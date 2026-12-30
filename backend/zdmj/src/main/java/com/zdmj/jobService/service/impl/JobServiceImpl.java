@@ -7,9 +7,11 @@ import tools.jackson.databind.ObjectMapper;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
+import com.zdmj.common.model.CreateGroup;
 import com.zdmj.common.model.PageDTO;
 import com.zdmj.common.model.PageParameters;
 import com.zdmj.common.model.PageRequests;
+import com.zdmj.common.model.UpdateGroup;
 import com.zdmj.jobService.dto.JobListItemResponse;
 import com.zdmj.jobService.service.JobService;
 import com.zdmj.jobService.dto.JobPageQueryDTO;
@@ -20,9 +22,14 @@ import com.zdmj.jobService.entity.Job;
 import com.zdmj.jobService.enums.JobEmploymentEnum;
 import com.zdmj.jobService.mapper.CompanyMapper;
 import com.zdmj.jobService.mapper.JobMapper;
+import jakarta.validation.ConstraintViolation;
+import jakarta.validation.Validator;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.dao.DataAccessException;
@@ -66,6 +73,7 @@ public class JobServiceImpl implements JobService {
     private final StringRedisTemplate redisTemplate;
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transactionTemplate;
+    private final Validator validator;
 
     private static RedisScript<Long> loadScript(String path) {
         DefaultRedisScript<Long> script = new DefaultRedisScript<>();
@@ -226,10 +234,12 @@ public class JobServiceImpl implements JobService {
      * @param actor 已认证操作者，岗位归属取该用户编号
      * @param dto 岗位请求
      * @return 岗位响应
+     * @throws BusinessException 创建参数违反约束时返回 1001
      */
     @Override
     @Transactional(propagation = Propagation.NEVER)
     public JobResponse create(CurrentActor actor, JobRequest dto) {
+        validate(dto, CreateGroup.class);
         JobResponse response = Objects.requireNonNull(transactionTemplate.execute(status -> {
             Company company = resolveCompanyByName(dto);
             Job job = new Job();
@@ -250,10 +260,12 @@ public class JobServiceImpl implements JobService {
      * @param actor 已认证操作者
      * @param dto 岗位请求
      * @return 岗位响应
+     * @throws BusinessException 更新参数违反约束时返回 1001
      */
     @Override
     @Transactional(propagation = Propagation.NEVER)
     public JobResponse update(CurrentActor actor, JobRequest dto) {
+        validate(dto, UpdateGroup.class);
         JobResponse response = Objects.requireNonNull(transactionTemplate.execute(status -> {
             Job existing = requireOwnedJob(actor, dto.id());
             Company company = resolveCompanyByName(dto);
@@ -295,6 +307,24 @@ public class JobServiceImpl implements JobService {
             }
         });
         deleteDetailCache(id);
+    }
+
+    /**
+     * 按指定校验分组校验岗位请求，任意约束不满足时立即拒绝。
+     *
+     * @param request 待校验的岗位请求
+     * @param group 创建或更新校验分组
+     * @throws BusinessException 请求违反对应分组的字段约束
+     */
+    private void validate(JobRequest request, Class<?> group) {
+        Set<ConstraintViolation<JobRequest>> violations = validator.validate(request, group);
+        if (!violations.isEmpty()) {
+            String detail = violations.stream()
+                    .sorted(Comparator.comparing(violation -> violation.getPropertyPath().toString()))
+                    .map(violation -> violation.getPropertyPath() + ": " + violation.getMessage())
+                    .collect(Collectors.joining("; "));
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, detail);
+        }
     }
 
     /**

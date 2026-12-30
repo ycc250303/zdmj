@@ -57,7 +57,7 @@ public interface JobService {
      * @param actor 已认证操作者，岗位归属取该用户编号
      * @param request 岗位导入内容
      * @return 已保存的岗位
-     * @throws BusinessException 提交后缓存失效失败时返回 10002，数据库保留已提交内容
+     * @throws BusinessException 创建参数违反约束时返回 1001；提交后缓存失效失败时返回 10002，数据库保留已提交内容
      */
     JobResponse create(CurrentActor actor, JobRequest request);
 
@@ -67,7 +67,7 @@ public interface JobService {
      * @param actor 已认证操作者
      * @param request 包含岗位编号的更新内容
      * @return 本次写入的岗位
-     * @throws BusinessException 岗位不存在时返回 10001；非本人岗位返回 1003；
+     * @throws BusinessException 更新参数违反约束时返回 1001；岗位不存在时返回 10001；非本人岗位返回 1003；
      *         提交后缓存失效失败时返回 10002
      */
     JobResponse update(CurrentActor actor, JobRequest request);

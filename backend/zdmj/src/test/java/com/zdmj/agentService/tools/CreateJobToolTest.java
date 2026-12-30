@@ -10,13 +10,9 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.zdmj.common.context.CurrentActor;
-import com.zdmj.common.exception.BusinessException;
-import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.jobService.dto.JobRequest;
 import com.zdmj.jobService.dto.JobResponse;
 import com.zdmj.jobService.service.JobService;
-import jakarta.validation.Validation;
-import jakarta.validation.Validator;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -29,8 +25,7 @@ import tools.jackson.databind.ObjectMapper;
 class CreateJobToolTest {
 
     private final JobService jobService = mock(JobService.class);
-    private final Validator validator = Validation.buildDefaultValidatorFactory().getValidator();
-    private final CreateJobTool tool = new CreateJobTool(jobService, validator);
+    private final CreateJobTool tool = new CreateJobTool(jobService);
     private final CurrentActor actor = new CurrentActor(7L);
     private final ToolContext context = new ToolContext(Map.of("actor", actor));
 
@@ -77,22 +72,6 @@ class CreateJobToolTest {
                 IllegalStateException.class);
 
         assertThat(failure).hasMessage("工具上下文缺少有效的操作者");
-        verifyNoInteractions(jobService);
-    }
-
-    @Test
-    void 创建岗位_必填字段缺失或薪资类型越界时按创建校验组拒绝() {
-        BusinessException failure = catchThrowableOfType(
-                () -> tool.createJob(" ", " ", null, null, null, null, "", "上海", 10000, 20000, 7, null, null,
-                        context),
-                BusinessException.class);
-
-        assertThat(failure).isNotNull();
-        assertThat(failure.getCode()).isEqualTo(ErrorCode.VALIDATION_ERROR.getCode());
-        assertThat(failure.getMessage()).contains("岗位名称不能为空")
-                .contains("公司名称不能为空")
-                .contains("岗位描述不能为空")
-                .contains("薪资类型最大值为3");
         verifyNoInteractions(jobService);
     }
 

@@ -18,6 +18,8 @@ import com.zdmj.jobService.entity.Job;
 import com.zdmj.jobService.enums.JobEmploymentEnum;
 import com.zdmj.jobService.mapper.CompanyMapper;
 import com.zdmj.jobService.mapper.JobMapper;
+import jakarta.validation.Validation;
+import jakarta.validation.Validator;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -42,6 +44,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -69,6 +72,7 @@ class JobServiceImplTest {
 
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final CurrentActor actor = new CurrentActor(42L);
+    private final Validator validator = Validation.buildDefaultValidatorFactory().getValidator();
     private JobServiceImpl jobService;
     private static boolean tableInfoInitialized;
 
@@ -81,7 +85,7 @@ class JobServiceImplTest {
         lenient().when(redisTemplate.execute(any(RedisScript.class), any(List.class), anyString(), anyString(), anyString()))
                 .thenReturn(1L);
         jobService = spy(new JobServiceImpl(jobMapper, companyMapper, redisTemplate, objectMapper,
-                new TransactionTemplate(transactions)));
+                new TransactionTemplate(transactions), validator));
     }
 
     @Test
@@ -181,8 +185,8 @@ class JobServiceImplTest {
     @ParameterizedTest
     @CsvSource(value = {"NULL,''", "https://example.com/jobs/1,https://example.com/jobs/1"}, nullValues = "NULL")
     void 创建岗位_复用公司并初始化集合_按请求保存链接(String link, String expectedLink) {
-        JobRequest dto = new JobRequest(null, "Java", "ZDMJ", null, null, null, null, "desc", null, null, null,
-                null, link, null);
+        JobRequest dto = new JobRequest(null, "Java", "ZDMJ", null, null, null, null, "desc", "上海", 10000,
+                20000, 2, link, null);
 
         Company company = new Company();
         company.setId(88L);
@@ -224,8 +228,8 @@ class JobServiceImplTest {
 
     @Test
     void create_save_whenCompanyNotExists_shouldInsertCompany() {
-        JobRequest dto = new JobRequest(null, "Backend", "NEW", null, null, null, null, null, null, null, null,
-                null, null, null);
+        JobRequest dto = new JobRequest(null, "Backend", "NEW", null, null, null, null, "desc", "上海", 10000,
+                20000, 2, null, null);
 
         doReturn(null).when(companyMapper).selectOne(any());
         doAnswer(invocation -> {
@@ -248,8 +252,8 @@ class JobServiceImplTest {
 
     @Test
     void create_fail_whenCompanyInsertThrows_shouldPropagateFail() {
-        JobRequest dto = new JobRequest(null, "Backend", "BAD", null, null, null, null, null, null, null, null,
-                null, null, null);
+        JobRequest dto = new JobRequest(null, "Backend", "BAD", null, null, null, null, "desc", "上海", 10000,
+                20000, 2, null, null);
 
         doReturn(null).when(companyMapper).selectOne(any());
         doAnswer(invocation -> {
@@ -265,8 +269,8 @@ class JobServiceImplTest {
 
     @Test
     void create_同名公司并发冲突_复用已提交公司() {
-        JobRequest dto = new JobRequest(null, "Backend", "NEW", null, null, null, null, null, null, null, null,
-                null, null, null);
+        JobRequest dto = new JobRequest(null, "Backend", "NEW", null, null, null, null, "desc", "上海", 10000,
+                20000, 2, null, null);
         Company existing = new Company();
         existing.setId(88L);
         doReturn(null, existing).when(companyMapper).selectOne(any());
@@ -282,8 +286,8 @@ class JobServiceImplTest {
 
     @Test
     void create_同名冲突后公司不存在_立即终止() {
-        JobRequest dto = new JobRequest(null, "Backend", "NEW", null, null, null, null, null, null, null, null,
-                null, null, null);
+        JobRequest dto = new JobRequest(null, "Backend", "NEW", null, null, null, null, "desc", "上海", 10000,
+                20000, 2, null, null);
         doReturn(null).when(companyMapper).selectOne(any());
         doReturn(0).when(companyMapper).insertIfAbsent(any(Company.class));
 
@@ -293,8 +297,8 @@ class JobServiceImplTest {
 
     @Test
     void update_notFound_shouldThrow10001AndSkipUpdate() {
-        JobRequest dto = new JobRequest(405L, null, null, null, null, null, null, null, null, null, null, null,
-                null, null);
+        JobRequest dto = new JobRequest(405L, "旧岗位", "ZDMJ", null, null, null, null, "desc", "上海", 10000,
+                20000, 2, null, null);
 
         doReturn(null).when(jobMapper).selectById(405L);
 
@@ -321,8 +325,8 @@ class JobServiceImplTest {
     @ParameterizedTest
     @ValueSource(longs = {0L, 99L})
     void update_系统岗位或他人岗位_拒绝且不写入(long ownerId) {
-        JobRequest dto = new JobRequest(405L, "新岗位", "ZDMJ", null, null, null, null, null, null, null, null,
-                null, null, null);
+        JobRequest dto = new JobRequest(405L, "新岗位", "ZDMJ", null, null, null, null, "描述", "上海", 10000,
+                20000, 2, null, null);
         Job existing = new Job();
         existing.setId(405L);
         existing.setUserId(ownerId);
@@ -373,6 +377,35 @@ class JobServiceImplTest {
         assertEquals("新岗位", updated.jobName());
         verify(jobMapper).update(eq(existing), any());
         assertEquals(actor.userId(), existing.getUserId());
+    }
+
+    @Test
+    void create_字段约束不满足_按创建校验组拒绝且不访问数据库() {
+        JobRequest dto = new JobRequest(null, " ", "ZDMJ", null, null, null, null, "", "上海", 10000, 20000, 7,
+                null, null);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> jobService.create(actor, dto));
+
+        assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), ex.getCode());
+        assertTrue(ex.getMessage().contains("岗位名称不能为空"));
+        assertTrue(ex.getMessage().contains("岗位描述不能为空"));
+        assertTrue(ex.getMessage().contains("薪资类型最大值为3"));
+        verify(companyMapper, never()).selectOne(any());
+        verify(jobMapper, never()).insert(any(Job.class));
+        verify(redisTemplate, never()).execute(any(RedisScript.class), any(List.class));
+    }
+
+    @Test
+    void update_缺少岗位编号_按更新校验组拒绝且不查询岗位() {
+        JobRequest dto = new JobRequest(null, "新岗位", "ZDMJ", null, null, null, null, "描述", "上海", 10000,
+                20000, 2, null, null);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> jobService.update(actor, dto));
+
+        assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), ex.getCode());
+        assertTrue(ex.getMessage().contains("岗位ID不能为空"));
+        verify(jobMapper, never()).selectById(any());
+        verify(jobMapper, never()).update(any(Job.class), any());
     }
 
     @Test
