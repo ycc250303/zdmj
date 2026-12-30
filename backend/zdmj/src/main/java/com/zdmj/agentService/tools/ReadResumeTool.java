@@ -1,6 +1,6 @@
 package com.zdmj.agentService.tools;
 
-import com.zdmj.resumeService.dto.ResumeContentResponse;
+import com.zdmj.resumeService.dto.ResumeContent;
 import com.zdmj.resumeService.service.ResumeService;
 import java.time.Duration;
 import org.springframework.ai.chat.model.ToolContext;
@@ -31,7 +31,7 @@ public class ReadResumeTool extends AgentTool {
             + "需要依据用户简历中的事实回答问题，或核实最新保存的简历内容时使用。"
             + "问题不依赖用户简历，或上下文已包含当前任务所需的简历内容且无需核实最新内容时，无需调用。"
             + "无须提供参数，仅查询当前用户的数据，不修改简历。")
-    public ResumeContentResponse readResume(ToolContext context) {
+    public ResumeContent readResume(ToolContext context) {
         return resumeService.getMyResumeContent(actor(context));
     }
 }

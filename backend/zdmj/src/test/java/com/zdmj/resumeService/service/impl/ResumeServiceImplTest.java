@@ -7,8 +7,7 @@ import com.zdmj.modelService.service.ModelGateway;
 import com.zdmj.modelService.dto.ModelRequest;
 import com.zdmj.modelService.service.UserLlmConfigChecker;
 import com.zdmj.common.document.DocumentTextExtractor;
-import com.zdmj.resumeService.dto.ResumeContentResponse;
-import com.zdmj.resumeService.dto.ResumeContentSaveRequest;
+import com.zdmj.resumeService.dto.ResumeContent;
 import com.zdmj.resumeService.dto.ResumeImportAwardItem;
 import com.zdmj.resumeService.dto.ResumeImportCareerItem;
 import com.zdmj.resumeService.dto.ResumeImportEducationItem;
@@ -129,7 +128,7 @@ class ResumeServiceImplTest {
         row.setSkills("[{\"id\":9,\"name\":\"Java\"}]");
         doReturn(row).when(resumeMapper).selectContentByUserId(1L);
 
-        List<ResumeContentResponse> out = resumeService.getResumeContentList(actor);
+        List<ResumeContent> out = resumeService.getResumeContentList(actor);
 
         assertEquals(1, out.size());
         assertEquals(9L, out.get(0).skills().get(0).id());
@@ -141,7 +140,7 @@ class ResumeServiceImplTest {
     void getResumeContentList_noResume_shouldReturnEmpty() {
         doReturn(emptyContent()).when(resumeMapper).selectContentByUserId(1L);
 
-        List<ResumeContentResponse> out = resumeService.getResumeContentList(actor);
+        List<ResumeContent> out = resumeService.getResumeContentList(actor);
 
         assertEquals(0, out.size());
     }
@@ -162,7 +161,7 @@ class ResumeServiceImplTest {
                 [{"id":3,"name":"测试奖项","awardDate":"2024-05-01"}]""");
         doReturn(row).when(resumeMapper).selectContentByUserId(1L);
 
-        ResumeContentResponse out = resumeService.getMyResumeContent(actor);
+        ResumeContent out = resumeService.getMyResumeContent(actor);
 
         assertEquals(9L, out.skills().get(0).id());
         assertEquals("Java", out.skills().get(0).name());
@@ -449,19 +448,14 @@ class ResumeServiceImplTest {
     void saveImportedContent_shouldUpdatePersonalInfoThroughPublicInterface() {
         doReturn(Set.of()).when(validator).validate(any(), any(Class[].class));
         doReturn(emptyContent()).when(resumeMapper).selectContentByUserId(1L);
-        ResumeContentSaveRequest request = new ResumeContentSaveRequest();
-        request.setSkills(List.of());
-        request.setEducations(List.of());
-        request.setCareers(List.of());
-        request.setProjects(List.of());
-        request.setAwards(List.of());
-        request.setPersonalInfo(new ResumePersonalInfo("  张三  ", "", " https://example.com ", " 上海 "));
+        ResumeContent request = new ResumeContent(List.of(), List.of(), List.of(), List.of(), List.of(),
+                new ResumePersonalInfo("  张三  ", "", " https://example.com ", " 上海 "));
         resumeService.saveImportedContent(actor, request);
-        verify(skillService).replaceAll(actor, request.getSkills());
-        verify(educationService).replaceAll(actor, request.getEducations());
-        verify(careerService).replaceAll(actor, request.getCareers());
-        verify(projectExperienceService).replaceAll(actor, request.getProjects());
-        verify(awardService).replaceAll(actor, request.getAwards());
+        verify(skillService).replaceAll(actor, request.skills());
+        verify(educationService).replaceAll(actor, request.educations());
+        verify(careerService).replaceAll(actor, request.careers());
+        verify(projectExperienceService).replaceAll(actor, request.projects());
+        verify(awardService).replaceAll(actor, request.awards());
         ArgumentCaptor<UserUpdateRequest> update = ArgumentCaptor.forClass(UserUpdateRequest.class);
         verify(userService).updateProfile(eq(actor), eq(actor.userId()), update.capture());
         assertEquals("  张三  ", update.getValue().name());

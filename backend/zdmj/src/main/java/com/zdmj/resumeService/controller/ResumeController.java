@@ -32,13 +32,13 @@ public class ResumeController {
     private final ResumeService resumeService;
 
     @GetMapping("/me/content")
-    public Result<ResumeContentResponse> getMyResumeContent(@Parameter(hidden = true) CurrentActor actor) {
+    public Result<ResumeContent> getMyResumeContent(@Parameter(hidden = true) CurrentActor actor) {
         return Result.success("查询简历完整内容成功", resumeService.getMyResumeContent(actor));
     }
 
     @PutMapping("/import/content")
-    public Result<ResumeContentResponse> saveImportedContent(@Parameter(hidden = true) CurrentActor actor,
-            @Validated @RequestBody ResumeContentSaveRequest request) {
+    public Result<ResumeContent> saveImportedContent(@Parameter(hidden = true) CurrentActor actor,
+            @Validated @RequestBody ResumeContent request) {
         return Result.success("保存简历成功", resumeService.saveImportedContent(actor, request));
     }
 
@@ -50,7 +50,7 @@ public class ResumeController {
      * @return 保存后的整份简历响应
      */
     @PutMapping("/me/skills")
-    public Result<ResumeContentResponse> saveSkills(@Parameter(hidden = true) CurrentActor actor,
+    public Result<ResumeContent> saveSkills(@Parameter(hidden = true) CurrentActor actor,
             @Validated @RequestBody ResumeSectionSaveRequest<ResumeSkill> request) {
         return Result.success("保存栏目成功", resumeService.saveSkills(actor, request.items()));
     }
@@ -63,7 +63,7 @@ public class ResumeController {
      * @return 保存后的整份简历响应
      */
     @PutMapping("/me/educations")
-    public Result<ResumeContentResponse> saveEducations(@Parameter(hidden = true) CurrentActor actor,
+    public Result<ResumeContent> saveEducations(@Parameter(hidden = true) CurrentActor actor,
             @Validated @RequestBody ResumeSectionSaveRequest<ResumeEducation> request) {
         return Result.success("保存栏目成功", resumeService.saveEducations(actor, request.items()));
     }
@@ -76,7 +76,7 @@ public class ResumeController {
      * @return 保存后的整份简历响应
      */
     @PutMapping("/me/careers")
-    public Result<ResumeContentResponse> saveCareers(@Parameter(hidden = true) CurrentActor actor,
+    public Result<ResumeContent> saveCareers(@Parameter(hidden = true) CurrentActor actor,
             @Validated @RequestBody ResumeSectionSaveRequest<ResumeCareer> request) {
         return Result.success("保存栏目成功", resumeService.saveCareers(actor, request.items()));
     }
@@ -89,7 +89,7 @@ public class ResumeController {
      * @return 保存后的整份简历响应
      */
     @PutMapping("/me/projects")
-    public Result<ResumeContentResponse> saveProjects(@Parameter(hidden = true) CurrentActor actor,
+    public Result<ResumeContent> saveProjects(@Parameter(hidden = true) CurrentActor actor,
             @Validated @RequestBody ResumeSectionSaveRequest<ResumeProject> request) {
         return Result.success("保存栏目成功", resumeService.saveProjects(actor, request.items()));
     }
@@ -102,7 +102,7 @@ public class ResumeController {
      * @return 保存后的整份简历响应
      */
     @PutMapping("/me/awards")
-    public Result<ResumeContentResponse> saveAwards(@Parameter(hidden = true) CurrentActor actor,
+    public Result<ResumeContent> saveAwards(@Parameter(hidden = true) CurrentActor actor,
             @Validated @RequestBody ResumeSectionSaveRequest<ResumeAward> request) {
         return Result.success("保存栏目成功", resumeService.saveAwards(actor, request.items()));
     }
@@ -115,13 +115,13 @@ public class ResumeController {
      * @return 保存后的整份简历响应
      */
     @PutMapping("/me/personal-info")
-    public Result<ResumeContentResponse> savePersonalInfo(@Parameter(hidden = true) CurrentActor actor,
+    public Result<ResumeContent> savePersonalInfo(@Parameter(hidden = true) CurrentActor actor,
             @Validated @RequestBody ResumePersonalInfo request) {
         return Result.success("保存个人信息成功", resumeService.savePersonalInfo(actor, request));
     }
 
     @GetMapping("/content")
-    public Result<List<ResumeContentResponse>> getResumeContentList(@Parameter(hidden = true) CurrentActor actor) {
+    public Result<List<ResumeContent>> getResumeContentList(@Parameter(hidden = true) CurrentActor actor) {
         return Result.success("查询简历完整内容成功", resumeService.getResumeContentList(actor));
     }
 

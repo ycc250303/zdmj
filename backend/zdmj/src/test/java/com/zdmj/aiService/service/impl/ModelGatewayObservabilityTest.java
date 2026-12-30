@@ -18,7 +18,7 @@ import com.zdmj.knowledgeService.service.impl.KnowledgeRagServiceImpl;
 import org.springframework.ai.openai.OpenAiEmbeddingModel;
 import org.springframework.ai.openai.OpenAiEmbeddingOptions;
 import com.zdmj.resumeService.service.ResumeService;
-import com.zdmj.resumeService.dto.ResumeContentResponse;
+import com.zdmj.resumeService.dto.ResumeContent;
 import com.zdmj.resumeService.dto.ResumePersonalInfo;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.modelService.dto.ModelRequest;
@@ -150,7 +150,7 @@ class ModelGatewayObservabilityTest {
         var helper = new AiObservations(objectMapper, true, "test", 20000);
         registry.observationConfig().observationPredicate(helper).observationFilter(helper);
         var resumes = mock(ResumeService.class);
-        when(resumes.getMyResumeContent(actor)).thenReturn(new ResumeContentResponse(List.of(), List.of(),
+        when(resumes.getMyResumeContent(actor)).thenReturn(new ResumeContent(List.of(), List.of(),
                 List.of(), List.of(), List.of(), new ResumePersonalInfo("测试用户", "", "", "")));
         var request = new AgentRequest(42L, "读取我的简历", List.of(), List.of(), false);
         assertThat(agent(helper, new ReadResumeTool(resumes)).streamAnswer(actor, request).collectList().block(Duration.ofSeconds(5)))
@@ -178,7 +178,7 @@ class ModelGatewayObservabilityTest {
         var helper = new AiObservations(objectMapper, true, "test", 20000);
         registry.observationConfig().observationPredicate(helper).observationFilter(helper);
         var resumes = mock(ResumeService.class);
-        when(resumes.getMyResumeContent(actor)).thenReturn(new ResumeContentResponse(List.of(), List.of(),
+        when(resumes.getMyResumeContent(actor)).thenReturn(new ResumeContent(List.of(), List.of(),
                 List.of(), List.of(), List.of(), new ResumePersonalInfo("测试用户", "13812345678", "", "")));
         var service = agent(helper, new ReadResumeTool(resumes));
         var root = helper.create(registry, "answer-conversation", "chain", actor, "读取我的简历")
@@ -226,7 +226,7 @@ class ModelGatewayObservabilityTest {
         registry.observationConfig().observationPredicate(helper).observationFilter(helper);
         toolSequence = List.of("read_resume", "search_knowledge");
         var resumes = mock(ResumeService.class);
-        when(resumes.getMyResumeContent(actor)).thenReturn(new ResumeContentResponse(List.of(), List.of(),
+        when(resumes.getMyResumeContent(actor)).thenReturn(new ResumeContent(List.of(), List.of(),
                 List.of(), List.of(), List.of(), new ResumePersonalInfo("测试用户", "13812345678", "", "")));
         var documents = mock(KnowledgeDocumentMapper.class);
         when(documents.availableScopes(7L, List.of(), 2)).thenReturn(List.of(2));
@@ -289,7 +289,7 @@ class ModelGatewayObservabilityTest {
         registry.observationConfig().observationPredicate(helper).observationFilter(helper);
         toolSequence = List.of("read_resume", "read_resume");
         var resumes = mock(ResumeService.class);
-        when(resumes.getMyResumeContent(actor)).thenReturn(new ResumeContentResponse(List.of(), List.of(),
+        when(resumes.getMyResumeContent(actor)).thenReturn(new ResumeContent(List.of(), List.of(),
                 List.of(), List.of(), List.of(), new ResumePersonalInfo("测试用户", "", "", "")));
         var service = agent(helper, new ReadResumeTool(resumes));
         var request = new AgentRequest(42L, "读取我的简历", List.of(), List.of(), false);

@@ -11,7 +11,7 @@ import com.zdmj.agentService.dto.ToolCallRecord;
 import com.zdmj.agentService.enums.ToolCallStatus;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.knowledgeService.service.KnowledgeRagService;
-import com.zdmj.resumeService.dto.ResumeContentResponse;
+import com.zdmj.resumeService.dto.ResumeContent;
 import com.zdmj.resumeService.dto.ResumePersonalInfo;
 import com.zdmj.resumeService.dto.ResumeSkill;
 import com.zdmj.resumeService.service.ResumeService;
@@ -195,7 +195,7 @@ class AgentToolTest extends AgentTool {
     void 同一批工具调用不能突破本轮总额度() {
         var round = round(search, tool);
         when(knowledge.retrieveAgentContext(actor, 42L, "Java", List.of(3L), true)).thenReturn("资料");
-        when(resumes.getMyResumeContent(actor)).thenReturn(new ResumeContentResponse(
+        when(resumes.getMyResumeContent(actor)).thenReturn(new ResumeContent(
                 List.of(), List.of(), List.of(), List.of(), List.of(), new ResumePersonalInfo("张三", "", "", "")));
         var calls = new ArrayList<AssistantMessage.ToolCall>();
         calls.add(new AssistantMessage.ToolCall("resume", "function", "read_resume", "{}"));
@@ -279,7 +279,7 @@ class AgentToolTest extends AgentTool {
 
     @Test
     void 模型无须提供参数_只返回本人简历且每轮独立计数() {
-        var resume = new ResumeContentResponse(List.of(new ResumeSkill(1L, "Java", "后端开发")),
+        var resume = new ResumeContent(List.of(new ResumeSkill(1L, "Java", "后端开发")),
                 List.of(), List.of(), List.of(), List.of(),
                 new ResumePersonalInfo("张三", "13800138000", "https://example.com", "杭州"));
         when(resumes.getMyResumeContent(actor)).thenReturn(resume);

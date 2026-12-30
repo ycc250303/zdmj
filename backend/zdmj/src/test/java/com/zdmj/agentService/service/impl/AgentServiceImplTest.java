@@ -13,7 +13,7 @@ import com.zdmj.modelService.dto.ModelHistoryMessage;
 import com.zdmj.modelService.enums.ModelMessageRole;
 import com.zdmj.modelService.dto.PromptTemplate;
 import com.zdmj.modelService.service.PromptService;
-import com.zdmj.resumeService.dto.ResumeContentResponse;
+import com.zdmj.resumeService.dto.ResumeContent;
 import com.zdmj.resumeService.dto.ResumePersonalInfo;
 import com.zdmj.resumeService.service.ResumeService;
 import io.micrometer.observation.ObservationRegistry;
@@ -165,7 +165,7 @@ class AgentServiceImplTest {
     @Test
     void 连续读取简历和两次检索并将每次结果交回模型() {
         when(knowledge.listSearchablePersonalTitles(eq(actor), eq(List.of(8L)))).thenReturn(List.of("岗位资料"));
-        when(resumes.getMyResumeContent(actor)).thenReturn(new ResumeContentResponse(List.of(), List.of(), List.of(),
+        when(resumes.getMyResumeContent(actor)).thenReturn(new ResumeContent(List.of(), List.of(), List.of(),
                 List.of(), List.of(), new ResumePersonalInfo("张三", "", "", "")));
         when(knowledge.retrieveAgentContext(actor, 42L, "后端", List.of(8L), false)).thenReturn("Java");
         when(knowledge.retrieveAgentContext(actor, 42L, "Java", List.of(8L), false)).thenReturn("岗位要求");

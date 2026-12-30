@@ -7,7 +7,7 @@ import com.zdmj.common.model.PageDTO;
 import com.zdmj.common.model.Result;
 import com.zdmj.conversationService.dto.ConversationResponse;
 import com.zdmj.knowledgeService.dto.KnowledgeDocumentRequest;
-import com.zdmj.resumeService.dto.ResumeContentSaveRequest;
+import com.zdmj.resumeService.dto.ResumeContent;
 import com.zdmj.resumeService.enums.EducationDegreeEnum;
 import com.zdmj.userAuthService.dto.UserLoginRequest;
 import jakarta.validation.Valid;
@@ -86,8 +86,8 @@ public class ContractProbeController {
     }
 
     @PostMapping("/record/resume")
-    Result<ResumeContentSaveRequest> recordResume(
-            @Valid @RequestBody ResumeContentSaveRequest request) {
+    Result<ResumeContent> recordResume(
+            @Valid @RequestBody ResumeContent request) {
         return Result.success(request);
     }
 
