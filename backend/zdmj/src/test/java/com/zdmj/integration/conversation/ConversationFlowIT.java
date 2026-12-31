@@ -117,9 +117,11 @@ class ConversationFlowIT extends IntegrationTestBase {
                 String.class, conversationId)).containsExactly(null, "[]");
         assertThat(JsonPath.<Integer>read(messages, "$.data.list[0].sequence")).isEqualTo(1);
         assertThat(JsonPath.<Integer>read(messages, "$.data.list[0].role")).isEqualTo(1);
+        assertThat(JsonPath.<String>read(messages, "$.data.list[0].roleEnum")).isEqualTo("USER");
         assertThat(JsonPath.<String>read(messages, "$.data.list[0].content")).isEqualTo("你好");
         assertThat(JsonPath.<Integer>read(messages, "$.data.list[1].sequence")).isEqualTo(2);
         assertThat(JsonPath.<Integer>read(messages, "$.data.list[1].role")).isEqualTo(2);
+        assertThat(JsonPath.<String>read(messages, "$.data.list[1].roleEnum")).isEqualTo("ASSISTANT");
         assertThat(JsonPath.<String>read(messages, "$.data.list[1].content"))
                 .isEqualTo(ExternalAiStubConfig.FIXED_REPLY);
 

@@ -557,6 +557,7 @@ public class KnowledgeDocumentServiceImpl implements KnowledgeDocumentService {
         KnowledgeEmbeddingStatusEnum status = KnowledgeEmbeddingStatusEnum.fromCode(document.getEmbeddingStatus());
         return new KnowledgeDocumentResponse(document.getId(), downloadPath(document.getId()),
                 document.getFileStatus(), document.getTitle(), status == null ? null : status.getName(),
-                document.getLastEmbeddedAt(), document.getLastError(), publicMetadata(document), document.searchable());
+                document.getLastEmbeddedAt(), document.getLastError(), publicMetadata(document),
+                KnowledgeDocumentService.isSearchable(document.getFileStatus(), document.getEmbeddingStatus()));
     }
 }

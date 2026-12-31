@@ -17,6 +17,7 @@ import java.util.List;
  * @param toolCalls 工具调用快照，无记录时为空列表
  * @param sequence 会话内消息顺序
  * @param createdAt 创建时间
+ * @param roleEnum 与角色码对应的枚举，接口按枚举名称返回
  */
 public record MessageResponse(
         Long id,
@@ -26,18 +27,11 @@ public record MessageResponse(
         String content,
         List<ToolCallRecord> toolCalls,
         Integer sequence,
-        LocalDateTime createdAt) {
+        LocalDateTime createdAt,
+        MessageRoleEnum roleEnum) {
 
     /** 构造消息响应并保留独立的工具记录列表。 */
     public MessageResponse {
         toolCalls = List.copyOf(toolCalls);
-    }
-
-    /**
-     * 获取消息角色。
-     * @return 角色枚举
-     */
-    public MessageRoleEnum getRoleEnum() {
-        return MessageRoleEnum.fromCode(this.role);
     }
 }

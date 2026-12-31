@@ -16,7 +16,7 @@ import java.time.LocalDateTime;
 import java.util.Map;
 
 /**
- * 映射 knowledge_documents，记录文档归属、来源和处理状态，判断当前版本能否检索。
+ * 映射 knowledge_documents，记录文档归属、来源和处理状态。
  */
 @Data
 @EqualsAndHashCode(callSuper = true)
@@ -79,13 +79,4 @@ public class KnowledgeDocument extends BaseEntity {
      */
     @TableField(typeHandler = JacksonTypeHandler.class)
     private Map<String, Object> metadata;
-
-    /**
-     * 判断当前版本是否可供检索，无参数。
-     * @return 文件可用且向量化成功时为真
-     */
-    public boolean searchable() {
-        return fileStatus == KnowledgeFileStatusEnum.READY.code()
-                && embeddingStatus == KnowledgeEmbeddingStatusEnum.SUCCESS.getCode();
-    }
 }

@@ -19,6 +19,7 @@ import com.zdmj.common.context.TraceIdAccessor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.common.model.PageDTO;
+import com.zdmj.conversationService.dto.LockedConversation;
 import com.zdmj.conversationService.dto.ChatStreamRequest;
 import com.zdmj.conversationService.dto.ConversationDeletedEvent;
 import com.zdmj.conversationService.dto.MessageResponse;
@@ -121,13 +122,8 @@ class MessageServiceImplTest {
             TransactionCallback<?> callback = invocation.getArgument(0);
             return callback.doInTransaction(new SimpleTransactionStatus());
         });
-        lenient().when(conversationMapper.selectOwnedForUpdate(anyLong(), anyLong())).thenAnswer(inv -> {
-            Conversation c = new Conversation();
-            c.setId(inv.getArgument(0));
-            c.setUserId(inv.getArgument(1));
-            c.setMessageCount(0);
-            return c;
-        });
+        lenient().when(conversationMapper.selectOwnedForUpdate(anyLong(), anyLong()))
+                .thenReturn(new LockedConversation(0, null));
         messageService = new MessageServiceImpl(
                 messageMapper,
                 conversationService,
@@ -565,16 +561,16 @@ class MessageServiceImplTest {
 
         Conversation conversation = new Conversation();
         conversation.setId(306L);
-        conversation.setConfig(Map.of(
-                "useSystemKnowledge", true,
-                "ragDocumentIds", List.of(9L)));
+        var config = new JsonMapper().readTree("""
+                {"useSystemKnowledge":true,"ragDocumentIds":[9]}
+                """);
         doReturn(conversation).when(conversationService).requireOwned(actor, 306L);
-        doReturn(conversation).when(conversationMapper).selectOwnedForUpdate(306L, 1L);
+        doReturn(new LockedConversation(0, config)).when(conversationMapper).selectOwnedForUpdate(306L, 1L);
         Message question = new Message();
-        question.setRoleEnum(MessageRoleEnum.USER);
+        question.setRole(MessageRoleEnum.USER.getCode());
         question.setContent("介绍项目");
         Message partial = new Message();
-        partial.setRoleEnum(MessageRoleEnum.ASSISTANT);
+        partial.setRole(MessageRoleEnum.ASSISTANT.getCode());
         partial.setGenerationStatus(MessageGenerationStatusEnum.CANCELLED.getCode());
         partial.setContent("项目使用了");
         doReturn(List.of(question, partial)).when(messageMapper).selectContextHistory(1L, 306L, 20);
@@ -886,9 +882,7 @@ class MessageServiceImplTest {
     @Test
     void 结束保存前会话已删除_仅记录删除结束且不记录保存成功() {
         var request = prepareStream(504L);
-        var conversation = new Conversation();
-        conversation.setId(504L);
-        doReturn(conversation, (Object) null).when(conversationMapper).selectOwnedForUpdate(504L, 1L);
+        doReturn(new LockedConversation(0, null), (Object) null).when(conversationMapper).selectOwnedForUpdate(504L, 1L);
         doReturn(Flux.just("回复").map(AgentEvent::delta)).when(agentService)
                 .streamAnswer(actor, expectedAgentRequest(request));
         var logger = (Logger) LoggerFactory.getLogger(MessageServiceImpl.class);

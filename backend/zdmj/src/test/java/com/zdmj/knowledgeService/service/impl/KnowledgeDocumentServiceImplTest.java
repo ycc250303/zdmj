@@ -245,6 +245,8 @@ class KnowledgeDocumentServiceImplTest {
         assertThatThrownBy(() -> response.metadata().clear()).isInstanceOf(UnsupportedOperationException.class);
 
         assertThat(response.embeddingStatus()).isEqualTo(KnowledgeEmbeddingStatusEnum.fromCode(embeddingStatus).getName());
+        assertThat(response.searchable()).isEqualTo(embeddingStatus == KnowledgeEmbeddingStatusEnum.SUCCESS.getCode());
+        assertThat(view.searchable()).isFalse();
         assertThat(view.embeddingStatus()).isEqualTo(
                 KnowledgeEmbeddingStatusEnum.fromCode(embeddingStatus).getName());
         assertThat(view.content()).isEqualTo("/knowledge-document/9/download");

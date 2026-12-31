@@ -20,7 +20,9 @@ import com.zdmj.conversationService.dto.ChatStreamRequest;
 import com.zdmj.conversationService.dto.ConversationDeletedEvent;
 import com.zdmj.conversationService.dto.ConversationGeneration;
 import com.zdmj.conversationService.dto.MessageResponse;
-import com.zdmj.conversationService.entity.Conversation;
+import com.zdmj.conversationService.dto.ConversationConfig;
+import com.zdmj.conversationService.dto.LockedConversation;
+import com.zdmj.conversationService.mapper.ConversationConfigDeserializer;
 import com.zdmj.conversationService.entity.Message;
 import com.zdmj.conversationService.enums.MessageGenerationStatusEnum;
 import com.zdmj.conversationService.enums.MessageRoleEnum;
@@ -231,7 +233,7 @@ public class MessageServiceImpl implements MessageService {
      */
     private Supplier<AgentRequest> insertMessages(ChatStreamRequest request, Long userId, Message answer) {
         // 1.获取会话
-        Conversation conversation = conversationMapper.selectOwnedForUpdate(request.conversationId(), userId);
+        LockedConversation conversation = conversationMapper.selectOwnedForUpdate(request.conversationId(), userId);
         if (conversation == null) {
             throw new BusinessException(ErrorCode.CONVERSATION_NOT_FOUND);
         }
@@ -291,17 +293,10 @@ public class MessageServiceImpl implements MessageService {
             }
         }
         // 8.保留行锁内读取的配置和当前问题写入前的历史
-        Map<String, Object> config = conversation.getConfig();
         return () -> {
-            List<Long> documentIds;
-            boolean useSystemKnowledge;
-            try {
-                documentIds = ConversationServiceImpl.parseRagDocumentIds(config);
-                useSystemKnowledge = ConversationServiceImpl.parseUseSystemKnowledge(config);
-            } catch (IllegalArgumentException exception) {
-                throw new IllegalStateException("会话检索配置非法，conversationId=" + request.conversationId(), exception);
-            }
-            return new AgentRequest(request.conversationId(), request.message(), input, documentIds, useSystemKnowledge);
+            ConversationConfig config = ConversationConfigDeserializer.readStored(request.conversationId(), conversation.config());
+            return new AgentRequest(request.conversationId(), request.message(), input,
+                    config.ragDocumentIds(), config.useSystemKnowledge());
         };
     }
 
@@ -486,8 +481,9 @@ public class MessageServiceImpl implements MessageService {
     private MessageResponse convertToResponse(Message message) {
         List<ToolCallRecord> toolCalls = message.getToolCalls() == null ? List.of()
                 : objectMapper.readerForListOf(ToolCallRecord.class).readValue(message.getToolCalls());
+        Integer role = message.getRole();
         return new MessageResponse(message.getId(), message.getConversationId(),
-                message.getUserId(), message.getRole(), message.getContent(), toolCalls, message.getSequence(),
-                message.getCreatedAt());
+                message.getUserId(), role, message.getContent(), toolCalls, message.getSequence(),
+                message.getCreatedAt(), MessageRoleEnum.fromCode(role));
     }
 }

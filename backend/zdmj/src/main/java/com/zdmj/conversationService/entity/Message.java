@@ -36,7 +36,7 @@ public class Message {
     private Long userId;
 
     /**
-     * 消息角色（1=user/2=assistant/3=system）
+     * 消息角色，对应 messages.role，码值由 {@link MessageRoleEnum} 定义。
      */
     private Integer role;
 
@@ -65,18 +65,4 @@ public class Message {
      */
     @TableField(value = "created_at", fill = FieldFill.INSERT)
     private LocalDateTime createdAt;
-
-    /**
-     * 获取消息角色枚举（字段仍使用整数存储）
-     */
-    public MessageRoleEnum getRoleEnum() {
-        return MessageRoleEnum.fromCode(this.role);
-    }
-
-    /**
-     * 设置消息角色枚举（字段仍使用整数存储）
-     */
-    public void setRoleEnum(MessageRoleEnum roleEnum) {
-        this.role = roleEnum != null ? roleEnum.getCode() : null;
-    }
 }
