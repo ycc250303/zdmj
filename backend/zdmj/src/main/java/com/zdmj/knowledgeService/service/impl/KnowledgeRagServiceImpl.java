@@ -11,7 +11,6 @@ import com.zdmj.knowledgeService.dto.KnowledgeReference;
 import com.zdmj.knowledgeService.dto.KnowledgeRetrievalResponse;
 import com.zdmj.knowledgeService.config.RagConfig.Search;
 import com.zdmj.knowledgeService.config.RagConfig;
-import com.zdmj.knowledgeService.dto.KnowledgeRetrivalDTO;
 import com.zdmj.knowledgeService.enums.KnowledgeScopeEnum;
 import com.zdmj.knowledgeService.mapper.KnowledgeDocumentMapper;
 import com.zdmj.knowledgeService.mapper.KnowledgeVectorMapper;
@@ -232,7 +231,7 @@ public class KnowledgeRagServiceImpl implements KnowledgeRagService {
         }
 
         // 4.保留每个问题在各资料库中的候选，再按片段去重排序
-        List<KnowledgeRetrivalDTO> combined = new ArrayList<>();
+        List<KnowledgeHit> combined = new ArrayList<>();
         for (float[] vector : vectors) {
             String value = KnowledgeEmbeddingService.toVector(vector);
             if (scopes.contains(KnowledgeScopeEnum.USER.getCode())) {
@@ -243,7 +242,7 @@ public class KnowledgeRagServiceImpl implements KnowledgeRagService {
             }
         }
         return new KnowledgeRetrievalResponse(query, rewritten, topK, minScore, dualPath,
-                mergeAndSort(combined, topK).stream().map(this::publicHit).toList());
+                mergeAndSort(combined, topK));
     }
 
     /**
@@ -303,7 +302,7 @@ public class KnowledgeRagServiceImpl implements KnowledgeRagService {
                 return List.of();
             }
             String vector = KnowledgeEmbeddingService.toVector(embedQueries(List.of(query)).getFirst());
-            List<KnowledgeRetrivalDTO> combined = new ArrayList<>();
+            List<KnowledgeHit> combined = new ArrayList<>();
             if (scopes.contains(KnowledgeScopeEnum.USER.getCode())) {
                 addAnnHits(combined, actor.userId(), KnowledgeScopeEnum.USER,
                         null, vector, REPORT_TOP_K, REPORT_MIN_SCORE);
@@ -312,13 +311,12 @@ public class KnowledgeRagServiceImpl implements KnowledgeRagService {
                 addAnnHits(combined, null, KnowledgeScopeEnum.LEARNING_PATH, null,
                         vector, REPORT_TOP_K, REPORT_MIN_SCORE);
             }
-            List<KnowledgeRetrivalDTO> qualified = mergeAndSort(combined, REPORT_TOP_K);
-            List<KnowledgeRetrivalDTO> preferred = qualified.stream()
+            List<KnowledgeHit> qualified = mergeAndSort(combined, REPORT_TOP_K);
+            List<KnowledgeHit> preferred = qualified.stream()
                     .filter(hit -> hit.docCategory() != null
                             && REPORT_CATEGORIES.contains(hit.docCategory().trim().toLowerCase(Locale.ROOT)))
                     .toList();
-            List<KnowledgeHit> result = (preferred.isEmpty() ? qualified : preferred).stream()
-                    .map(this::publicHit).toList();
+            List<KnowledgeHit> result = preferred.isEmpty() ? qualified : preferred;
             log.info("报告知识检索完成 userId={} hitCount={} elapsedMs={}",
                     actor.userId(), result.size(), (System.nanoTime() - started) / 1_000_000);
             return result;
@@ -362,15 +360,6 @@ public class KnowledgeRagServiceImpl implements KnowledgeRagService {
                     current.downloadPath()));
         }
         return List.copyOf(result);
-    }
-
-    private KnowledgeHit publicHit(KnowledgeRetrivalDTO hit) {
-        Map<String, Object> metadata = hit.metadata() == null ? Map.of() : hit.metadata();
-        String title = metadata.get("documentTitle") instanceof String text ? text : null;
-        String source = metadata.get("source") instanceof String text ? text : null;
-        String downloadPath = ("/knowledge-document/" + hit.documentId() + "/download").equals(source) ? source : null;
-        return new KnowledgeHit(hit.id(), hit.documentId(), hit.chunkIndex(), hit.content(), hit.score(),
-                displayTitle(title, hit.documentId()), hit.docCategory(), downloadPath);
     }
 
     private static String displayTitle(String title, Long documentId) {
@@ -448,10 +437,10 @@ public class KnowledgeRagServiceImpl implements KnowledgeRagService {
      * @param topK 候选数量上限
      * @param minScore 最低相似度
      */
-    private void addAnnHits(List<KnowledgeRetrivalDTO> out, Long ownerUserId, KnowledgeScopeEnum scope,
+    private void addAnnHits(List<KnowledgeHit> out, Long ownerUserId, KnowledgeScopeEnum scope,
             List<Long> ragDocumentIds, String vecString, int topK, double minScore) {
         // 1.指定个人文档时将检索限定在所选范围内
-        List<KnowledgeRetrivalDTO> raw;
+        List<KnowledgeHit> raw;
         if (ragDocumentIds == null) {
             raw = knowledgeVectorMapper.searchBySimilarity(ownerUserId, scope.getCode(), vecString, topK);
         } else {
@@ -459,37 +448,38 @@ public class KnowledgeRagServiceImpl implements KnowledgeRagService {
                     ownerUserId, scope.getCode(), ragDocumentIds, vecString, topK);
         }
         // 2.按最低分数过滤近邻候选
-        for (KnowledgeRetrivalDTO hit : raw) {
+        for (KnowledgeHit hit : raw) {
             if (hit.score() != null && hit.score() >= minScore) {
+                if (hit.downloadPath() != null && (scope != KnowledgeScopeEnum.USER
+                        || !hit.downloadPath().equals("/knowledge-document/" + hit.documentId() + "/download"))) {
+                    throw new IllegalStateException("知识检索结果的下载路径与授权范围不符");
+                }
                 out.add(hit);
             }
         }
     }
 
     /** 按 documentId-chunkIndex 去重，同块留更高分，按 score 降序后截断 topK。 */
-    private List<KnowledgeRetrivalDTO> mergeAndSort(List<KnowledgeRetrivalDTO> list, int topK) {
+    private List<KnowledgeHit> mergeAndSort(List<KnowledgeHit> list, int topK) {
         // --- 1. 同 documentId+chunkIndex 留更高分 ---
-        Map<String, KnowledgeRetrivalDTO> map = new LinkedHashMap<>();
-        for (KnowledgeRetrivalDTO item : list) {
+        Map<String, KnowledgeHit> map = new LinkedHashMap<>();
+        for (KnowledgeHit item : list) {
             String key = (item.documentId() == null ? "" : item.documentId().toString()) + "-" +
                     (item.chunkIndex() == null ? "" : item.chunkIndex().toString());
-            KnowledgeRetrivalDTO old = map.get(key);
+            KnowledgeHit old = map.get(key);
             if (old == null
                     || (item.score() != null && old.score() != null && item.score() > old.score())) {
                 map.put(key, item);
             }
         }
         // --- 2. score 降序，截断为 topK ---
-        List<KnowledgeRetrivalDTO> sorted = map.values().stream()
+        return map.values().stream()
                 .sorted(Comparator.comparing(
-                        KnowledgeRetrivalDTO::score,
+                        KnowledgeHit::score,
                         Comparator.nullsLast(Double::compare))
                         .reversed())
-                .collect(Collectors.toList());
-        if (sorted.size() <= topK) {
-            return sorted;
-        }
-        return new ArrayList<>(sorted.subList(0, topK));
+                .limit(topK)
+                .toList();
     }
 
     /**

@@ -26,6 +26,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
@@ -170,9 +171,9 @@ class KnowledgeFlowIT extends IntegrationTestBase {
         assertThat(hitIds).isNotEmpty();
         assertThat(hitIds).allMatch(id -> id.longValue() == alphaId);
         assertThat(JsonPath.<String>read(scoped, "$.data.hits[0].content")).contains("固定知识片段甲");
-        assertThat(JsonPath.<String>read(scoped, "$.data.hits[0].metadata.DocumentId"))
-                .isEqualTo(String.valueOf(alphaId));
-        assertThat(JsonPath.<String>read(scoped, "$.data.hits[0].metadata.source"))
+        assertThat(JsonPath.<Map<String, Object>>read(scoped, "$.data.hits[0]"))
+                .containsKeys("title", "documentId", "downloadPath").doesNotContainKey("metadata");
+        assertThat(JsonPath.<String>read(scoped, "$.data.hits[0].downloadPath"))
                 .isEqualTo("/knowledge-document/" + alphaId + "/download");
         assertThat(JsonPath.<Number>read(scoped, "$.data.hits[0].chunkIndex").intValue()).isZero();
         assertThat(JsonPath.<Number>read(scoped, "$.data.hits[0].score").doubleValue()).isCloseTo(1.0,
@@ -222,6 +223,9 @@ class KnowledgeFlowIT extends IntegrationTestBase {
                 "{\"query\":\"知识\",\"ragDocumentIds\":[],\"useSystemKnowledge\":true}"));
         assertThat(JsonPath.<List<Number>>read(systemOnly, "$.data.hits[*].documentId"))
                 .extracting(Number::longValue).containsExactly(system);
+        assertThat(JsonPath.<Map<String, Object>>read(systemOnly, "$.data.hits[0]"))
+                .doesNotContainKey("metadata").doesNotContainKey("source");
+        assertThat(JsonPath.<Map<String, Object>>read(systemOnly, "$.data.hits[0]").get("downloadPath")).isNull();
         String combined = ApiClient.requireOk(api.post(token, "/knowledge/retrievals",
                 "{\"query\":\"知识\",\"useSystemKnowledge\":true}"));
         assertThat(JsonPath.<List<Number>>read(combined, "$.data.hits[*].documentId"))

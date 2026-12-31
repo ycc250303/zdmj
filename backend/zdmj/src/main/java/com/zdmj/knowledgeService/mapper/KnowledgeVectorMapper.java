@@ -1,7 +1,7 @@
 package com.zdmj.knowledgeService.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
-import com.zdmj.knowledgeService.dto.KnowledgeRetrivalDTO;
+import com.zdmj.knowledgeService.dto.KnowledgeHit;
 import com.zdmj.knowledgeService.entity.KnowledgeVector;
 import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
@@ -27,11 +27,11 @@ public interface KnowledgeVectorMapper extends BaseMapper<KnowledgeVector> {
      * @param limit 候选数量上限
      * @return 已限定可见范围的候选片段
      */
-    List<KnowledgeRetrivalDTO> searchBySimilarity(@Param("userId") Long userId, @Param("scope") Integer scope,
+    List<KnowledgeHit> searchBySimilarity(@Param("userId") Long userId, @Param("scope") Integer scope,
             @Param("queryEmbedding") String queryEmbedding, @Param("limit") int limit);
 
     /** 在私有文档编号范围内执行同样的授权检索。 */
-    List<KnowledgeRetrivalDTO> searchBySimilarityInDocuments(@Param("userId") Long userId,
+    List<KnowledgeHit> searchBySimilarityInDocuments(@Param("userId") Long userId,
             @Param("scope") Integer scope, @Param("documentIds") List<Long> documentIds,
             @Param("queryEmbedding") String queryEmbedding, @Param("limit") int limit);
 }

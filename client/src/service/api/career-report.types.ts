@@ -3,18 +3,14 @@
  */
 export type ReportStatus = 1 | 2 | 3 | 4;
 
-/**
- * 知识来源（RAG 命中）
- */
+/** 报告生成时的知识引用，历史引用允许缺少分块、得分和片段。 */
 export interface KnowledgeSource {
-  title?: string;
-  snippet?: string;
-  url?: string;
-  score?: number;
-  documentId?: number;
-  chunkIndex?: number;
-  metadata?: Record<string, unknown>;
-  [key: string]: any;
+  documentId: number;
+  title: string;
+  chunkIndex?: number | null;
+  score?: number | null;
+  snippet?: string | null;
+  docCategory?: string | null;
 }
 
 /**

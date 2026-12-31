@@ -37,6 +37,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.stream.Stream;
@@ -134,7 +135,7 @@ public class CareerDevelopmentReportServiceImpl
         draft.setMatchId(match.id());
         draft.setStudentProfileSnapshot(toJson(studentProfile));
         draft.setMatchSnapshot(toJson(match));
-        draft.setKnowledgeSources(toJson(ragHits.stream().map(KnowledgeHit::reference).toList()));
+        draft.setKnowledgeSources(toJson(ragHits.stream().map(CareerDevelopmentReportServiceImpl::createReference).toList()));
         return toResponse(actor, saveReport(actor, draft, reportContent, PromptName.CAREER_REPORT_GENERATE.key(), expected, input));
     }
 
@@ -345,6 +346,29 @@ public class CareerDevelopmentReportServiceImpl
             throw new IllegalStateException("职业发展报告未写入");
         }
         return saved;
+    }
+
+    /**
+     * 根据本次检索命中生成报告引用快照，保留原始得分及最多八十个字符的正文。
+     *
+     * @param hit 已通过范围校验的知识片段
+     * @return 不含下载路径的引用快照
+     */
+    private static KnowledgeReference createReference(KnowledgeHit hit) {
+        List<String> parts = new ArrayList<>();
+        if (hit.score() != null) {
+            parts.add(String.format(Locale.ROOT, "相似度 %.1f%%", hit.score() * 100));
+        }
+        if (hit.chunkIndex() != null) {
+            parts.add("块 #" + hit.chunkIndex());
+        }
+        if (StringUtils.hasText(hit.content())) {
+            String text = hit.content().trim().replaceAll("\\s+", " ");
+            int end = text.offsetByCodePoints(0, Math.min(80, text.codePointCount(0, text.length())));
+            parts.add(text.substring(0, end) + (end < text.length() ? "…" : ""));
+        }
+        return new KnowledgeReference(hit.documentId(), hit.chunkIndex(), hit.score(), hit.title(),
+                String.join(" · ", parts), hit.docCategory(), null);
     }
 
     /** 写入冲突返回 409；异常数量或缺少编号立即终止，由调用方短事务回滚。 */

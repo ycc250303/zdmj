@@ -6,6 +6,7 @@ import com.zdmj.common.context.CurrentActor;
 import com.zdmj.jobService.service.JobService;
 import com.zdmj.knowledgeService.service.KnowledgeRagService;
 import com.zdmj.knowledgeService.enums.KnowledgeScopeEnum;
+import com.zdmj.knowledgeService.dto.KnowledgeReference;
 import com.zdmj.knowledgeService.mapper.KnowledgeVectorMapper;
 import com.zdmj.matchService.service.JobStudentMatchService;
 import com.zdmj.modelService.service.ModelGateway;
@@ -331,7 +332,7 @@ class CareerReportFlowIT extends IntegrationTestBase {
         String token = testJwt.authorize(owner);
         long jobId = createJob(token);
         seedInputs(owner.getId(), jobId);
-        long own = seedKnowledge(KnowledgeScopeEnum.USER, owner.getId(), "本人标题", "本人片段", "learning_path");
+        long own = seedKnowledge(KnowledgeScopeEnum.USER, owner.getId(), "本人标题", "本人片段" + "甲".repeat(75) + "😀乙", "learning_path");
         long learning = seedKnowledge(KnowledgeScopeEnum.LEARNING_PATH, null, "学习路线标题", "路线片段", "learning_path");
         long other = seedKnowledge(KnowledgeScopeEnum.USER, users.userB().getId(), "他人秘密标题", "他人秘密片段", "learning_path");
         long system = seedKnowledge(KnowledgeScopeEnum.SYSTEM, null, "系统通用标题", "系统通用片段", "learning_path");
@@ -350,7 +351,13 @@ class CareerReportFlowIT extends IntegrationTestBase {
         assertThat(captured.get()).contains("本人片段", "路线片段")
                 .doesNotContain("sourceFile", "pendingKey", "retiredFile", "user-", "他人秘密", "系统通用片段");
         String stored = jdbcTemplate.queryForObject("SELECT knowledge_sources::text FROM career_development_reports WHERE id=?", String.class, reportId);
-        assertThat(stored).doesNotContain("sourceFile", "pendingKey", "retiredFile", "downloadPath", "user-");
+        assertThat(stored).contains("😀…").doesNotContain("sourceFile", "pendingKey", "retiredFile",
+                "downloadPath", "metadata", "user-");
+        assertThat(JsonPath.<List<String>>read(generated, "$.data.knowledgeSources[*].snippet"))
+                .anyMatch(snippet -> snippet.endsWith("😀…"));
+        assertThat(JsonPath.<List<Map<String, Object>>>read(generated, "$.data.knowledgeSources"))
+                .allSatisfy(source -> assertThat(source).containsKeys("title", "docCategory")
+                        .doesNotContainKeys("metadata", "downloadPath"));
 
         var snapshots = new ArrayList<Map<String, Object>>();
         for (long id : List.of(own, learning, other, system, 999999L)) {
@@ -395,7 +402,10 @@ class CareerReportFlowIT extends IntegrationTestBase {
         assertThat(hits).hasSize(1);
         assertThat(hits.getFirst().title()).isEqualTo("原标题");
         assertThat(hits.getFirst().content()).isEqualTo("原片段");
-        var references = knowledge.resolveReportReferences(new CurrentActor(owner.getId()), List.of(hits.getFirst().reference()));
+        var hit = hits.getFirst();
+        var snapshot = new KnowledgeReference(hit.documentId(), hit.chunkIndex(), hit.score(),
+                hit.title(), hit.content(), hit.docCategory(), null);
+        var references = knowledge.resolveReportReferences(new CurrentActor(owner.getId()), List.of(snapshot));
         assertThat(references.getFirst().title()).isEqualTo("原标题");
         assertThat(references.getFirst().downloadPath()).isNull();
         String closed = ApiClient.requireOk(api.post(token, "/knowledge/retrievals", "{\"query\":\"学习\",\"useSystemKnowledge\":false}"));

@@ -5,7 +5,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.math.BigDecimal;
@@ -13,9 +12,11 @@ import java.math.BigDecimal;
 import org.junit.jupiter.api.Test;
 
 import tools.jackson.databind.ObjectMapper;
+import com.zdmj.conversationService.dto.ConversationConfig;
 import com.zdmj.conversationService.dto.ConversationRequest;
 import com.zdmj.jobService.dto.JobRoleModelResponse;
 import com.zdmj.knowledgeService.dto.KnowledgeHit;
+import com.zdmj.knowledgeService.dto.KnowledgeReference;
 import com.zdmj.knowledgeService.dto.KnowledgeRetrievalRequest;
 import com.zdmj.matchService.dto.JobStudentMatchResponse;
 import com.zdmj.matchService.dto.KeywordMatchResult;
@@ -42,14 +43,17 @@ class RecordDtoSerializationContractTest {
         assertThat(new KnowledgeRetrievalRequest("查询", null, false).ragDocumentIds()).isNull();
         assertThat(new KnowledgeRetrievalRequest("查询", List.of(), false).ragDocumentIds()).isEmpty();
 
-        var config = new LinkedHashMap<String, Object>();
-        config.put("optional", null);
-        var conversation = new ConversationRequest(config);
-        config.put("later", true);
-        assertThat(conversation.config()).containsEntry("optional", null).doesNotContainKey("later");
-        assertThat(mapper.valueToTree(conversation).toString()).isEqualTo("{\"config\":{\"optional\":null}}");
-        assertThatThrownBy(() -> conversation.config().put("later", true))
+        ids.add(9L);
+        var conversation = new ConversationRequest(new ConversationConfig(false, ids));
+        ids.clear();
+        assertThat(conversation.config().ragDocumentIds()).containsExactly(9L);
+        assertThat(mapper.readTree(mapper.writeValueAsString(conversation))).isEqualTo(mapper.readTree("""
+                {"config":{"useSystemKnowledge":false,"ragDocumentIds":[9]}}
+                """));
+        assertThatThrownBy(() -> conversation.config().ragDocumentIds().add(1L))
                 .isInstanceOf(UnsupportedOperationException.class);
+        var defaults = mapper.readValue("{\"config\":{\"optional\":null}}", ConversationRequest.class);
+        assertThat(mapper.valueToTree(defaults).toString()).isEqualTo("{\"config\":{\"useSystemKnowledge\":false}}");
     }
 
     @Test
@@ -115,16 +119,16 @@ class RecordDtoSerializationContractTest {
     }
 
     @Test
-    void 公开响应子结构_保留来源字段名称与模型目录层次() {
+    void 公开响应子结构_知识来源使用独立字段并保留模型目录层次() {
         var hit = new KnowledgeHit(1L, 7L, 0, "正文", 0.8, "学习笔记", "技术", "/download/7");
         var hitJson = mapper.valueToTree(hit);
-        assertThat(hitJson.get("metadata")).isEqualTo(mapper.valueToTree(Map.of(
-                "DocumentId", "7", "source", "/download/7",
-                "documentTitle", "学习笔记", "docCategory", "技术")));
-        var referenceJson = mapper.valueToTree(hit.reference());
-        assertThat(referenceJson.at("/metadata/documentTitle").asText()).isEqualTo("学习笔记");
-        assertThat(referenceJson.at("/metadata/docCategory").asText()).isEqualTo("技术");
-        assertThat(referenceJson.get("metadata").size()).isEqualTo(2);
+        assertThat(hitJson).isEqualTo(mapper.valueToTree(Map.of(
+                "id", 1L, "documentId", 7L, "chunkIndex", 0, "content", "正文", "score", 0.8,
+                "title", "学习笔记", "docCategory", "技术", "downloadPath", "/download/7")));
+        var referenceJson = mapper.valueToTree(new KnowledgeReference(7L, 0, 0.8, "学习笔记", "摘要", "技术", "/download/7"));
+        assertThat(referenceJson).isEqualTo(mapper.valueToTree(Map.of(
+                "documentId", 7L, "chunkIndex", 0, "score", 0.8, "title", "学习笔记",
+                "snippet", "摘要", "docCategory", "技术")));
         assertThat(referenceJson.has("downloadPath")).isFalse();
 
         var config = new UserLlmConfigResponse(false, null, null, null,
