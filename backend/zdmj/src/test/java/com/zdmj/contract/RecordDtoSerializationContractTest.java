@@ -23,7 +23,7 @@ import com.zdmj.matchService.dto.KeywordMatchResult;
 import com.zdmj.modelService.dto.UserLlmConfigResponse;
 import com.zdmj.modelService.enums.ModelCode;
 import com.zdmj.resumeService.dto.ResumeImportParseResponse;
-import com.zdmj.resumeService.dto.StudentCapabilityProfileResponse;
+import com.zdmj.resumeService.dto.StudentCapabilityAnalysis;
 import com.zdmj.userAuthService.dto.UserUpdateRequest;
 
 class RecordDtoSerializationContractTest {
@@ -86,17 +86,24 @@ class RecordDtoSerializationContractTest {
         assertThat(mapper.readValue("{}", ResumeImportParseResponse.class).getEducations()).isEmpty();
         assertThat(mapper.readValue("{\"educations\":null}", ResumeImportParseResponse.class)
                 .getEducations()).isNull();
+    }
 
+    @Test
+    void 画像模型输出_保留评分别名并排除服务端确定的字段() {
         var profile = mapper.readValue("""
-                {"scoreDetail":{"jobMatchTechDepthScore":32,"projectPracticeScore":16,
+                {"certificates":"竞赛获奖","targetRoleType":"frontend","competitivenessScore":99,
+                 "scoreDetail":{"jobMatchTechDepthScore":32,"projectPracticeScore":16,
                   "structureExpressionScore":12,"professionalPotentialScore":8,"extra":true},
                  "suggestions":[{"category":"技能缺失","issue":"补充实践","unknown":1}]}
-                """, StudentCapabilityProfileResponse.class);
-        assertThat(profile.getScoreDetail().projectExperienceScore()).isEqualTo(32);
-        assertThat(profile.getScoreDetail().skillMatchScore()).isEqualTo(16);
-        assertThat(profile.getScoreDetail().structureClarityScore()).isEqualTo(12);
-        assertThat(profile.getScoreDetail().expressionProfessionalismScore()).isEqualTo(8);
-        assertThat(profile.getSuggestions().getFirst().issue()).isEqualTo("补充实践");
+                """, StudentCapabilityAnalysis.class);
+        assertThat(profile.honorsAndAwards()).isEqualTo("竞赛获奖");
+        assertThat(mapper.valueToTree(profile).has("targetRoleType")).isFalse();
+        assertThat(mapper.valueToTree(profile).has("competitivenessScore")).isFalse();
+        assertThat(profile.scoreDetail().projectExperienceScore()).isEqualTo(32);
+        assertThat(profile.scoreDetail().skillMatchScore()).isEqualTo(16);
+        assertThat(profile.scoreDetail().structureClarityScore()).isEqualTo(12);
+        assertThat(profile.scoreDetail().expressionProfessionalismScore()).isEqualTo(8);
+        assertThat(profile.suggestions().getFirst().issue()).isEqualTo("补充实践");
         assertThat(mapper.valueToTree(profile).at("/scoreDetail/projectExperienceScore").asInt()).isEqualTo(32);
         assertThat(mapper.valueToTree(profile).at("/suggestions/0/issue").asText()).isEqualTo("补充实践");
     }

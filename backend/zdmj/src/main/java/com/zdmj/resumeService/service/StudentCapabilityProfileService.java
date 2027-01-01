@@ -3,7 +3,7 @@ package com.zdmj.resumeService.service;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.resumeService.dto.VersionedStudentProfile;
 import com.zdmj.resumeService.dto.ResumeTextRequest;
-import com.zdmj.resumeService.dto.StudentCapabilityProfileResponse;
+import com.zdmj.resumeService.dto.StudentProfileSnapshot;
 import org.springframework.web.multipart.MultipartFile;
 
 /**
@@ -31,7 +31,7 @@ public interface StudentCapabilityProfileService {
      * @param actor 已认证操作者，包含用户编号
      * @return 画像 DTO
      */
-    StudentCapabilityProfileResponse getCurrentUserProfile(CurrentActor actor);
+    StudentProfileSnapshot getCurrentUserProfile(CurrentActor actor);
 
     /**
      * 仅查询当前用户画像；若不存在则返回 null
@@ -39,7 +39,7 @@ public interface StudentCapabilityProfileService {
      * @param actor 已认证操作者，包含用户编号
      * @return 画像 DTO 或 null
      */
-    StudentCapabilityProfileResponse getCurrentUserProfileOrNull(CurrentActor actor);
+    StudentProfileSnapshot getCurrentUserProfileOrNull(CurrentActor actor);
 
     /**
      * 根据纯文本生成学生就业能力画像
@@ -49,7 +49,7 @@ public interface StudentCapabilityProfileService {
      * @return 生成后的画像
      * @throws com.zdmj.common.exception.BusinessException 文本为空、生成失败或分析期间画像已经更新
      */
-    StudentCapabilityProfileResponse generateProfile(CurrentActor actor, ResumeTextRequest reqDTO);
+    StudentProfileSnapshot generateProfile(CurrentActor actor, ResumeTextRequest reqDTO);
 
     /**
      * 从上传文件提取文本后生成画像，不保存文件，使用与纯文本入口相同的 CAS 保存规则。
@@ -59,5 +59,5 @@ public interface StudentCapabilityProfileService {
      * @return 生成后的画像
      * @throws com.zdmj.common.exception.BusinessException 文件为空、无法读取、提取文本为空、生成失败或画像版本冲突
      */
-    StudentCapabilityProfileResponse generateProfile(CurrentActor actor, MultipartFile file);
+    StudentProfileSnapshot generateProfile(CurrentActor actor, MultipartFile file);
 }

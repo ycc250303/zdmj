@@ -8,7 +8,7 @@ import com.zdmj.common.model.Result;
 
 import java.util.concurrent.TimeUnit;
 import com.zdmj.resumeService.dto.ResumeTextRequest;
-import com.zdmj.resumeService.dto.StudentCapabilityProfileResponse;
+import com.zdmj.resumeService.dto.StudentProfileSnapshot;
 import com.zdmj.resumeService.service.StudentCapabilityProfileService;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -37,7 +37,7 @@ public class StudentCapabilityProfileController {
      * @return 能力画像信息
      */
     @GetMapping("/current")
-    public Result<StudentCapabilityProfileResponse> getCurrentProfile(@Parameter(hidden = true) CurrentActor actor) {
+    public Result<StudentProfileSnapshot> getCurrentProfile(@Parameter(hidden = true) CurrentActor actor) {
         return Result.success("获取能力画像成功", profileService.getCurrentUserProfile(actor));
     }
 
@@ -48,7 +48,7 @@ public class StudentCapabilityProfileController {
      * @return 能力画像信息或 null
      */
     @GetMapping("/current/query")
-    public Result<StudentCapabilityProfileResponse> getCurrentProfileOrNull(@Parameter(hidden = true) CurrentActor actor) {
+    public Result<StudentProfileSnapshot> getCurrentProfileOrNull(@Parameter(hidden = true) CurrentActor actor) {
         return Result.success("查询能力画像成功", profileService.getCurrentUserProfileOrNull(actor));
     }
 
@@ -61,7 +61,7 @@ public class StudentCapabilityProfileController {
      */
     @RateLimit(dimension = RateLimitDimension.USER, count = 10, interval = 1, timeUnit = TimeUnit.MINUTES)
     @PostMapping(value = "/generate", consumes = MediaType.APPLICATION_JSON_VALUE)
-    public Result<StudentCapabilityProfileResponse> generateProfile(@Parameter(hidden = true) CurrentActor actor, @Validated @RequestBody ResumeTextRequest reqDTO) {
+    public Result<StudentProfileSnapshot> generateProfile(@Parameter(hidden = true) CurrentActor actor, @Validated @RequestBody ResumeTextRequest reqDTO) {
         log.info("生成学生能力画像");
         return Result.success("生成能力画像成功", profileService.generateProfile(actor, reqDTO));
     }
@@ -75,7 +75,7 @@ public class StudentCapabilityProfileController {
      */
     @RateLimit(dimension = RateLimitDimension.USER, count = 10, interval = 1, timeUnit = TimeUnit.MINUTES)
     @PostMapping(value = "/generate", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    public Result<StudentCapabilityProfileResponse> generateProfileFromFile(@Parameter(hidden = true) CurrentActor actor,
+    public Result<StudentProfileSnapshot> generateProfileFromFile(@Parameter(hidden = true) CurrentActor actor,
             @RequestParam("file") MultipartFile file) {
         log.info("从上传文件生成学生能力画像");
         return Result.success("生成能力画像成功", profileService.generateProfile(actor, file));

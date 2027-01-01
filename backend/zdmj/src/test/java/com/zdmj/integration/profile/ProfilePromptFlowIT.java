@@ -66,8 +66,12 @@ class ProfilePromptFlowIT extends IntegrationTestBase {
         String token = testJwt.authorize(owner);
         MvcResult generated = api.post(token, "/capability-profile/generate",
                 "{\"rawText\":\"Java Spring Boot MySQL Redis 项目经验\"}");
-        assertThat(JsonPath.<String>read(generated.getResponse().getContentAsString(), "$.data.professionalSkills"))
-                .isEqualTo("Java 简历能力");
+        var generatedProfile = objectMapper.readTree(ApiClient.requireOk(generated)).get("data");
+        assertThat(generatedProfile.get("professionalSkills").asString()).isEqualTo("Java 简历能力");
+        assertThat(generatedProfile.get("targetRoleType").asString()).isEqualTo("java-backend");
+        assertThat(generatedProfile.get("competitivenessScore").intValue()).isZero();
+        assertThat(generatedProfile.has("revision")).isFalse();
+        assertThat(generatedProfile.has("id")).isFalse();
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT target_role_type FROM student_capability_profiles WHERE user_id = ?", String.class, owner.getId()))
                 .isEqualTo("java-backend");
@@ -76,6 +80,7 @@ class ProfilePromptFlowIT extends IntegrationTestBase {
                 .isEqualTo("resume-analysis/java-backend");
         String body = ApiClient.requireOk(api.get(token, "/capability-profile/current/query"));
         assertThat(JsonPath.<String>read(body, "$.data.professionalSkills")).isEqualTo("Java 简历能力");
+        assertThat(objectMapper.readTree(body).get("data")).isEqualTo(generatedProfile);
         var snapshot = profileReader.findVersionedProfile(new CurrentActor(owner.getId())).profile();
         assertThat(objectMapper.readTree(objectMapper.writeValueAsString(snapshot)))
                 .isEqualTo(objectMapper.readTree(body).get("data"));
