@@ -309,7 +309,9 @@
 | `id`              | `BIGSERIAL`    | 会话ID           | `PK`                                    | -                                                                                                      |
 | `user_id`         | `BIGINT`       | 用户ID           | `NOT NULL`，逻辑外键 `users.id`       | -                                                                                                      |
 | `title`           | `VARCHAR(255)` | 会话标题         | 可空                                      | -                                                                                                      |
-| `config`          | `JSONB`        | 对话配置（首条消息发出后不可改） | `DEFAULT '{}'::jsonb`                   | `useSystemKnowledge`、`ragDocumentIds`（缺省键表示检索用户库全部文档） |
+| `use_system_knowledge` | `BOOLEAN` | 启用系统知识库 | `NOT NULL DEFAULT FALSE` | 首条消息后冻结 |
+| `rag_document_ids` | `BIGINT[]` | 个人文档范围 | 可空，一维正整数数组，禁止空元素 | NULL 为全部，空数组为关闭，保留顺序和重复值 |
+| `config_version` | `BIGINT` | 检索配置版本 | `NOT NULL DEFAULT 0`，非负 | 完整替换成功后递增，版本过期返回 409 |
 | `message_count`   | `INTEGER`      | 消息总数         | `DEFAULT 0`                             | -                                                                                                      |
 | `last_message_at` | `TIMESTAMP`    | 最后一条消息时间 | 可空                                      | -                                                                                                      |
 | `created_at`      | `TIMESTAMP`    | 创建时间         | `DEFAULT CURRENT_TIMESTAMP`             | -                                                                                                      |

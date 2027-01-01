@@ -8,6 +8,7 @@ import com.zdmj.contract.support.ContractProbeController;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
@@ -91,17 +92,50 @@ class ProblemDetailsContractTest {
     }
 
     @Test
-    void 请求体_非法JSON_返回400且不写业务码() throws Exception {
+    void 请求体_非法JSON_返回参数错误且不回显原文() throws Exception {
         mockMvc.perform(post(BASE + "/validate")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{"))
                 .andExpect(status().isBadRequest())
                 .andExpect(content().contentType(ProblemDetailSupport.PROBLEM_JSON))
                 .andExpect(jsonPath("$.status").value(400))
-                .andExpect(jsonPath("$.code").doesNotExist())
+                .andExpect(jsonPath("$.code").value(1001))
+                .andExpect(jsonPath("$.detail").value(containsString("请求参数类型或格式错误")))
                 .andExpect(jsonPath("$.title").exists())
                 .andExpect(jsonPath("$.instance").value(BASE + "/validate"))
                 .andExpect(jsonPath("$.trace").doesNotExist());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "{\"name\":123}",
+            "{\"name\":false}",
+            "{\"name\":\"ok\",\"count\":\"123\"}",
+            "{\"name\":\"ok\",\"count\":1.0}",
+            "{\"name\":\"ok\",\"enabled\":1}",
+            "{\"name\":\"ok\",\"enabled\":\"true\"}",
+            "{\"name\":\"ok\",\"ids\":42}",
+            "{\"name\":\"ok\",\"ids\":[1,\"private-input\"]}",
+            "{\"name\":\"ok\",\"ids\":[9223372036854775808]}",
+            "{\"name\":\"ok\",\"degree\":1}",
+            "{\"name\":\"ok\",\"degree\":\"1\"}",
+            "{\"name\":\"ok\",\"degree\":\"private-input\"}"
+    })
+    void 请求字段类型错误_只返回安全提示(String body) throws Exception {
+        mockMvc.perform(post(BASE + "/validate").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(1001))
+                .andExpect(jsonPath("$.detail").value(containsString("请求参数类型或格式错误")))
+                .andExpect(content().string(not(containsString("private-input"))))
+                .andExpect(content().string(not(containsString("java.lang."))));
+    }
+
+    @Test
+    void 请求体缺失_返回参数错误() throws Exception {
+        mockMvc.perform(post(BASE + "/validate").contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(1001))
+                .andExpect(jsonPath("$.detail").value(containsString("请求体不能为空")));
     }
 
     @Test

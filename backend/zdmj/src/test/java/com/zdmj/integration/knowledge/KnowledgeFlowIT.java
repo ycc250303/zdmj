@@ -89,6 +89,14 @@ class KnowledgeFlowIT extends IntegrationTestBase {
         appender.start();
         root.addAppender(appender);
         try {
+            var invalidId = api.post(token, "/knowledge/retrievals",
+                    """
+                    {"query":"敏感检索问题标识","ragDocumentIds":[1,"private-input"]}
+                    """);
+            ApiClient.assertProblem(invalidId, 400, 1001);
+            assertThat(invalidId.getResponse().getContentAsString(StandardCharsets.UTF_8))
+                    .contains("请求参数类型或格式错误")
+                    .doesNotContain("敏感检索问题标识", "private-input");
             for (String ids : List.of("[1.9]", "[1.0]", "[1e0]", "[\"2\"]", "[-1]", "[0]", "[null]",
                     "[9223372036854775808]", "[true]", "{}", "1")) {
                 ApiClient.assertProblem(api.post(token, "/knowledge/retrievals",

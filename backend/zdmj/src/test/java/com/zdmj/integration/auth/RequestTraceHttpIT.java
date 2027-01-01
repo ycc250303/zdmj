@@ -93,6 +93,7 @@ class RequestTraceHttpIT extends IntegrationTestBase {
         ResponseEntity<String> malformed = http.postForEntity("/api/zdmj/users/login",
                 new HttpEntity<>("{", headers), String.class);
         assertProblem(malformed, 400);
+        assertThat(JsonPath.<Integer>read(malformed.getBody(), "$.code")).isEqualTo(1001);
 
         for (var response : List.of(unauthorized, missing, malformed)) {
             assertThat(output.getAll().lines()

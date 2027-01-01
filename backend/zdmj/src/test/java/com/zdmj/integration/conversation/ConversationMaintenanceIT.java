@@ -45,7 +45,8 @@ class ConversationMaintenanceIT extends IntegrationTestBase {
     void 手工标题按码点限制_边界持久化且超长请求不写入(String unit) throws Exception {
         String token = jwt.authorize(users.createPair().userA());
         var api = new ApiClient(mvc);
-        long id = ApiClient.dataId(api.post(token, "/conversations", "{}"));
+        long id = ApiClient.dataId(api.post(token, "/conversations",
+                "{\"useSystemKnowledge\":false,\"ragDocumentIds\":null}"));
         String title = unit.repeat(255);
         ApiClient.requireOk(api.exchange(put(ApiClient.PREFIX + "/conversations/" + id + "/title")
                 .param("title", "  " + title + "  "), token, null));
@@ -87,14 +88,15 @@ class ConversationMaintenanceIT extends IntegrationTestBase {
         var api = new ApiClient(mvc);
         Instant start = Instant.now().truncatedTo(ChronoUnit.SECONDS);
         clock.setInstant(start);
-        long id = ApiClient.dataId(api.post(token, "/conversations", "{}"));
+        long id = ApiClient.dataId(api.post(token, "/conversations",
+                "{\"useSystemKnowledge\":false,\"ragDocumentIds\":null}"));
         LocalDateTime created = LocalDateTime.ofInstant(start, clock.getZone());
         assertThat(times(id).get("created_at")).isEqualTo(Timestamp.valueOf(created));
         clock.setInstant(start.plusSeconds(10));
         ApiClient.requireOk(api.exchange(put(ApiClient.PREFIX + "/conversations/" + id + "/title").param("title", "标题"), token, null));
         assertThat(times(id).get("updated_at")).isEqualTo(Timestamp.valueOf(created.plusSeconds(10)));
         clock.setInstant(start.plusSeconds(20));
-        ApiClient.requireOk(api.put(token, "/conversations/" + id + "/config", "{\"ragDocumentIds\":[]}"));
+        ApiClient.requireOk(api.put(token, "/conversations/" + id + "/config?configVersion=0", "{\"useSystemKnowledge\":false,\"ragDocumentIds\":[]}"));
         assertThat(times(id).get("updated_at")).isEqualTo(Timestamp.valueOf(created.plusSeconds(20)));
         clock.setInstant(start.plusSeconds(30));
         messages.createStream(new CurrentActor(user.getId()), new ChatStreamRequest(id, "问题")).blockLast(Duration.ofSeconds(10));

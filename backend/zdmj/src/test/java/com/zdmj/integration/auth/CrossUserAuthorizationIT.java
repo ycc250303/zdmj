@@ -164,7 +164,7 @@ class CrossUserAuthorizationIT extends IntegrationTestBase {
     @Test
     void 会话_其他用户查询修改或删除_返回无权且标题保持不变() throws Exception {
         long id = ApiClient.dataId(api.post(tokenA, "/conversations",
-                "{\"config\":{\"useSystemKnowledge\":false,\"ragDocumentIds\":[]}}"));
+                "{\"useSystemKnowledge\":false,\"ragDocumentIds\":[]}"));
         ApiClient.requireOk(api.put(tokenA, "/conversations/" + id + "/title?title=原标题", null));
         String hidden = ApiClient.requireOk(api.get(tokenB, "/conversations"));
         assertThat(JsonPath.<Integer>read(hidden, "$.data.list.length()")).isZero();

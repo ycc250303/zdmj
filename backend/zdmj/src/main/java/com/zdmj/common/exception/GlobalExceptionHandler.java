@@ -9,6 +9,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.lang.NonNull;
 import org.springframework.lang.Nullable;
 import org.springframework.validation.BindException;
@@ -19,9 +20,10 @@ import org.springframework.web.context.request.ServletWebRequest;
 import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
+import tools.jackson.databind.exc.ValueInstantiationException;
 
 /**
- * 业务异常带 {@code code}；Spring MVC 异常沿用框架 Problem Details，不再翻译成业务码。
+ * 统一业务异常和请求参数错误的响应，其他 MVC 异常沿用框架 Problem Details。
  */
 @Slf4j
 @RestControllerAdvice
@@ -36,6 +38,27 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                 new HttpHeaders(),
                 ex.getErrorCode().getHttpStatus(),
                 request);
+    }
+
+    /**
+     * 将请求体缺失、JSON 语法错误和字段类型错误统一为参数校验失败。
+     *
+     * @param ex 请求体读取异常
+     * @param headers 框架响应头
+     * @param status 框架状态码
+     * @param request 当前请求
+     * @return 不回显输入和内部类型的错误响应
+     */
+    @Override
+    protected ResponseEntity<Object> handleHttpMessageNotReadable(
+            @NonNull HttpMessageNotReadableException ex, @NonNull HttpHeaders headers,
+            @NonNull HttpStatusCode status, @NonNull WebRequest request) {
+        if (ex.getCause() instanceof ValueInstantiationException failure
+                && !(failure.getCause() instanceof IllegalArgumentException)) {
+            return handleUncaughtException(ex, request);
+        }
+        String detail = ex.getCause() == null ? "请求体不能为空" : "请求参数类型或格式错误";
+        return validationProblem(ex, detail, request);
     }
 
     @ExceptionHandler(ConstraintViolationException.class)

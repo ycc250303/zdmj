@@ -10,6 +10,12 @@
 
 文档归属结构文件为 `20261126_remove_knowledge_bases.sql`，添加文档范围、调整用户归属约束、删除重复归属字段与知识库表，保留已有 HNSW 索引。会话结构文件为 `20261122_unify_conversation_memory.sql`，添加回复关联与状态字段、约束及索引，删除独立记忆表。这两个脚本各自使用事务，约束失败需回滚；已完成对应结构变更的服务器无需重复执行。
 
+会话检索范围只使用 `use_system_knowledge`、`rag_document_ids` 和 `config_version`。新建库直接执行 `pgsql.sql`。已有库须在同一停写窗口内完成以下全量迁移。
+
+1. 备份原数据，尚未新增检索字段的数据库执行 `20270101_add_conversation_retrieval_scope.sql`。
+2. 按会话编号回填并核对检索范围。开关缺失或为 null 时关闭系统知识库。文档范围缺失或为 null 时保留 NULL，空数组和非空数组原样迁移，保持编号顺序及重复值。拒绝非法布尔值、非数组及超出正整数 BIGINT 范围的文档编号。新版本从 0 开始，已有版本值保持不变。
+3. 确认应用均已切换到独立字段。若曾安装旧列同步触发器，先移除该触发器及专用函数。执行 `20270101_drop_conversation_config.sql`，校验通过后删除 `config` 列。逐条核对检索范围和版本后再恢复写入。
+
 结构脚本通过 `psql -X -v ON_ERROR_STOP=1` 执行，未内置事务的脚本增加 `-1`。凭据由环境变量提供。恢复使用同一备份中的数据库和原文件目录；正式发布遵守 `docs/backend/ci-cd.md` 的固定提交与 CI 要求。
 
 生成结果结构文件为 `20261129_add_generation_revision_and_fingerprint.sql`，在同一事务中为画像、匹配及报告增加 `revision BIGINT NOT NULL DEFAULT 1` 和正数检查约束，为匹配增加可空的 `input_fingerprint VARCHAR(64)` 及64位小写十六进制检查约束。已有记录的版本读取为1，历史匹配指纹保持 `NULL`；唯一约束及索引保持原有结构。版本递增与输入指纹计算由业务写入实现，字段默认值只负责初始化。脚本适用于尚未增加这些字段的旧结构，重复执行会失败并回滚。

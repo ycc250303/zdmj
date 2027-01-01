@@ -1,12 +1,7 @@
 /** 检索范围；null 表示全部，空数组表示关闭，非空数组保留顺序与重复编号。 */
 export interface ConversationConfig {
-  ragDocumentIds?: number[] | null;
-  useSystemKnowledge?: boolean | null;
-}
-
-/** 会话 DTO */
-export interface ConversationDTO {
-  config?: ConversationConfig;
+  ragDocumentIds: number[] | null;
+  useSystemKnowledge: boolean;
 }
 
 /** 会话实体 */
@@ -15,6 +10,7 @@ export interface Conversation {
   userId: number;
   title: string | null;
   config: ConversationConfig;
+  configVersion: number;
   messageCount?: number;
   lastMessageAt: string | null;
 }

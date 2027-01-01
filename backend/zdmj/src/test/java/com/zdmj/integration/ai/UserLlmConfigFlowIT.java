@@ -226,12 +226,14 @@ class UserLlmConfigFlowIT extends IntegrationTestBase {
             }
         }
         long id = createConversation(token);
-        var before = jdbcTemplate.queryForMap("SELECT * FROM conversations WHERE id=?", id);
+        // 1.以完整行内容比较会话快照，避免 JDBC 数组对象按引用比较
+        String snapshot = "SELECT to_jsonb(c)::text FROM conversations c WHERE id=?";
+        var before = jdbcTemplate.queryForObject(snapshot, String.class, id);
         var response = sendMessage(token, id);
         ApiClient.assertProblem(response, status, code);
         assertThat(response.getResponse().getContentAsString()).doesNotContain("configured-secret", "damaged-ciphertext");
         assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM messages WHERE conversation_id=?", Integer.class, id)).isZero();
-        assertThat(jdbcTemplate.queryForMap("SELECT * FROM conversations WHERE id=?", id)).isEqualTo(before);
+        assertThat(jdbcTemplate.queryForObject(snapshot, String.class, id)).isEqualTo(before);
         verify(testModelGateway, never()).getChatModel(any());
     }
 
@@ -283,7 +285,7 @@ class UserLlmConfigFlowIT extends IntegrationTestBase {
      */
     private long createConversation(String userToken) throws Exception {
         return ApiClient.dataId(api.post(userToken, "/conversations",
-                "{\"config\":{\"useSystemKnowledge\":false,\"ragDocumentIds\":[]}}"));
+                "{\"useSystemKnowledge\":false,\"ragDocumentIds\":[]}"));
     }
 
     /**

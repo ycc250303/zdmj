@@ -2,19 +2,31 @@ package com.zdmj.conversationService.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.zdmj.conversationService.entity.Conversation;
+import java.time.LocalDateTime;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
-import java.time.LocalDateTime;
-import java.util.Map;
-
 /**
- * 会话 Mapper 骨架
+ * 维护会话及其行锁、消息计数和检索配置。
  */
 @Mapper
 public interface ConversationMapper extends BaseMapper<Conversation> {
 
-    /** 在短事务中锁定归属用户的会话，供配置更新、消息准备、结束保存和删除共用。 */
+    /**
+     * 仅查询会话身份，避免在权限检查时解析检索配置。
+     *
+     * @param conversationId 会话编号
+     * @return 仅含编号与用户编号的会话，不存在时为 null
+     */
+    Conversation selectIdentity(@Param("conversationId") Long conversationId);
+
+    /**
+     * 锁定当前用户的会话，供配置更新、消息准备、结束保存和删除共用。
+     *
+     * @param conversationId 会话编号
+     * @param userId 当前用户编号
+     * @return 锁定时的消息数、配置版本与检索范围，未找到时为 null
+     */
     Conversation selectOwnedForUpdate(@Param("conversationId") Long conversationId,
             @Param("userId") Long userId);
 
@@ -49,13 +61,17 @@ public interface ConversationMapper extends BaseMapper<Conversation> {
             @Param("now") LocalDateTime now);
 
     /**
-     * 仅在尚未发出首条消息时更新 config（WHERE message_count = 0）。
+     * 在会话未发出首条消息且配置版本匹配时替换检索范围。
      *
+     * @param conversationId 会话编号
+     * @param userId 当前用户编号
+     * @param config 包含完整检索范围和原版本的会话
+     * @param now 更新时间
      * @return 影响行数；已开始对话时为 0
      */
     int updateConfigByIdAndUserId(
             @Param("conversationId") Long conversationId,
             @Param("userId") Long userId,
-            @Param("config") Map<String, Object> config,
+            @Param("config") Conversation config,
             @Param("now") LocalDateTime now);
 }

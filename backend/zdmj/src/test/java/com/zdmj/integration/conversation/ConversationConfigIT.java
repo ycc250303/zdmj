@@ -2,8 +2,8 @@ package com.zdmj.integration.conversation;
 
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
+import com.zdmj.conversationService.dto.ConversationConfig;
 import com.zdmj.conversationService.dto.ChatStreamRequest;
-import com.zdmj.conversationService.dto.ConversationRequest;
 import com.zdmj.conversationService.entity.Message;
 import com.zdmj.conversationService.mapper.ConversationMapper;
 import com.zdmj.conversationService.mapper.MessageMapper;
@@ -18,7 +18,6 @@ import com.zdmj.testsupport.TestUsers;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -53,9 +52,12 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
-/** 使用真实数据库连接验证配置合并、事务回滚与会话行锁。 */
+/** 使用真实数据库连接验证完整配置替换、事务回滚与会话行锁。 */
 @AutoConfigureMockMvc
 class ConversationConfigIT extends IntegrationTestBase {
+
+    private static final ConversationConfig ENABLE_SYSTEM = new ConversationConfig(true, null);
+    private static final ConversationConfig SELECT_DOCUMENTS = new ConversationConfig(false, List.of(2L, 2L));
 
     @Autowired
     private ConversationService service;
@@ -86,31 +88,40 @@ class ConversationConfigIT extends IntegrationTestBase {
     }
 
     @Test
-    void 并发修改不同配置字段_两项修改均保留() throws Exception {
+    void 同一版本并发替换_仅允许一个请求成功() throws Exception {
         var actor = new CurrentActor(users.createPair().userA().getId());
-        long id = service.create(actor, new ConversationRequest(Map.of(
-                "useSystemKnowledge", false, "ragDocumentIds", List.of(1L)))).id();
+        long id = service.create(actor, new ConversationConfig(false, List.of(1L))).id();
         var real = sqlSession.getMapper(ConversationMapper.class);
         var readers = new CountDownLatch(2);
         var reads = new AtomicInteger();
         doAnswer(invocation -> {
-            var result = real.selectById((Long) invocation.getArgument(0));
+            var result = real.selectIdentity(invocation.getArgument(0));
             if (reads.incrementAndGet() <= 2) {
                 readers.countDown();
                 assertThat(readers.await(5, TimeUnit.SECONDS)).isTrue();
             }
             return result;
-        }).when(conversations).selectById(anyLong());
+        }).when(conversations).selectIdentity(anyLong());
 
         try (var executor = Executors.newFixedThreadPool(2)) {
-            var flag = executor.submit(() -> service.updateConfig(actor, id, Map.of("useSystemKnowledge", true)));
-            var documents = executor.submit(() -> service.updateConfig(actor, id, Map.of("ragDocumentIds", List.of(2L, 2L))));
-            flag.get(10, TimeUnit.SECONDS);
-            documents.get(10, TimeUnit.SECONDS);
+            var flag = executor.submit(() -> service.updateConfig(actor, id, ENABLE_SYSTEM, 0L));
+            var documents = executor.submit(() -> service.updateConfig(actor, id, SELECT_DOCUMENTS, 0L));
+            int success = 0;
+            for (var result : List.of(flag, documents)) {
+                try {
+                    assertThat(result.get(10, TimeUnit.SECONDS).configVersion()).isEqualTo(1L);
+                    success++;
+                } catch (java.util.concurrent.ExecutionException conflict) {
+                    assertThat(conflict.getCause()).isInstanceOfSatisfying(BusinessException.class,
+                            error -> assertThat(error.getCode()).isEqualTo(9008));
+                }
+            }
+            assertThat(success).isOne();
         }
 
-        assertThat(service.getById(actor, id).config()).containsExactlyInAnyOrderEntriesOf(Map.of(
-                "useSystemKnowledge", true, "ragDocumentIds", List.of(2, 2)));
+        var saved = service.getById(actor, id);
+        assertThat(saved.configVersion()).isEqualTo(1L);
+        assertThat(saved.config()).isIn(ENABLE_SYSTEM, SELECT_DOCUMENTS);
         assertThat(jdbc.queryForObject("SELECT message_count FROM conversations WHERE id=?", Integer.class, id)).isZero();
     }
 
@@ -119,9 +130,9 @@ class ConversationConfigIT extends IntegrationTestBase {
     void 配置写入或提交前失败_配置和更新时间均回滚(boolean beforeCommit) throws Exception {
         var user = users.createPair().userA();
         var actor = new CurrentActor(user.getId());
-        long id = service.create(actor, new ConversationRequest(Map.of("ragDocumentIds", List.of()))).id();
+        long id = service.create(actor, new ConversationConfig(false, List.of())).id();
         jdbc.update("UPDATE conversations SET updated_at=TIMESTAMP '2020-01-01 00:00:00' WHERE id=?", id);
-        var original = jdbc.queryForMap("SELECT config::text,updated_at FROM conversations WHERE id=?", id);
+        var original = jdbc.queryForMap("SELECT use_system_knowledge,rag_document_ids::text,config_version,updated_at FROM conversations WHERE id=?", id);
         var failure = new IllegalStateException("模拟配置保存失败");
         var real = sqlSession.getMapper(ConversationMapper.class);
         doAnswer(invocation -> {
@@ -140,17 +151,17 @@ class ConversationConfigIT extends IntegrationTestBase {
 
         if (beforeCommit) {
             var api = new ApiClient(mvc);
-            ApiClient.assertProblem(api.put(jwt.authorize(user), "/conversations/" + id + "/config",
-                    "{\"useSystemKnowledge\":true}"), 500, 1008);
+            ApiClient.assertProblem(api.put(jwt.authorize(user), "/conversations/" + id + "/config?configVersion=0",
+                    "{\"useSystemKnowledge\":true,\"ragDocumentIds\":null}"), 500, 1008);
         } else {
-            assertThatThrownBy(() -> service.updateConfig(actor, id, Map.of("useSystemKnowledge", true)))
+            assertThatThrownBy(() -> service.updateConfig(actor, id, ENABLE_SYSTEM, 0L))
                     .isSameAs(failure);
         }
-        assertThat(jdbc.queryForMap("SELECT config::text,updated_at FROM conversations WHERE id=?", id)).isEqualTo(original);
+        assertThat(jdbc.queryForMap("SELECT use_system_knowledge,rag_document_ids::text,config_version,updated_at FROM conversations WHERE id=?", id)).isEqualTo(original);
     }
 
     @Test
-    void 同一字段并发修改_按行锁顺序覆盖且响应包含各自写入结果() throws Exception {
+    void 等待行锁后检查版本_拒绝过期配置且保留先提交的结果() throws Exception {
         var actor = new CurrentActor(users.createPair().userA().getId());
         long id = createIdle(actor);
         var acquired = new CountDownLatch(1);
@@ -160,18 +171,20 @@ class ConversationConfigIT extends IntegrationTestBase {
 
         try (var executor = Executors.newFixedThreadPool(2)) {
             try {
-                var first = executor.submit(() -> service.updateConfig(actor, id, Map.of("ragDocumentIds", List.of(1L))));
+                var single = new ConversationConfig(false, List.of(1L));
+                var first = executor.submit(() -> service.updateConfig(actor, id, single, 0L));
                 assertThat(acquired.await(5, TimeUnit.SECONDS)).isTrue();
-                var second = executor.submit(() -> service.updateConfig(actor, id, Map.of("ragDocumentIds", List.of(2L, 2L))));
+                var second = executor.submit(() -> service.updateConfig(actor, id, SELECT_DOCUMENTS, 0L));
                 awaitBlockedBy(holder.get());
                 release.countDown();
-                assertThat(first.get(10, TimeUnit.SECONDS).config().get("ragDocumentIds")).isEqualTo(List.of(1));
-                assertThat(second.get(10, TimeUnit.SECONDS).config().get("ragDocumentIds")).isEqualTo(List.of(2, 2));
+                assertThat(first.get(10, TimeUnit.SECONDS).config().ragDocumentIds()).isEqualTo(List.of(1L));
+                assertThatThrownBy(() -> second.get(10, TimeUnit.SECONDS)).cause()
+                        .isInstanceOfSatisfying(BusinessException.class, failure -> assertThat(failure.getCode()).isEqualTo(9008));
             } finally {
                 release.countDown();
             }
         }
-        assertThat(service.getById(actor, id).config().get("ragDocumentIds")).isEqualTo(List.of(2, 2));
+        assertThat(service.getById(actor, id).config().ragDocumentIds()).isEqualTo(List.of(1L));
     }
 
     @ParameterizedTest
@@ -184,7 +197,6 @@ class ConversationConfigIT extends IntegrationTestBase {
         var release = new CountDownLatch(1);
         var holder = new AtomicInteger();
         holdNextLock(acquired, release, holder);
-        var patch = Map.<String, Object>of("ragDocumentIds", List.of(2L, 2L));
         if (configFirst) {
             jdbc.update("""
                     INSERT INTO knowledge_documents(id,scope,user_id,content,title,embedding_status)
@@ -199,12 +211,12 @@ class ConversationConfigIT extends IntegrationTestBase {
         try (var executor = Executors.newFixedThreadPool(2)) {
             try {
                 var first = configFirst
-                        ? executor.submit(() -> service.updateConfig(actor, id, patch))
+                        ? executor.submit(() -> service.updateConfig(actor, id, SELECT_DOCUMENTS, 0L))
                         : executor.submit(() -> send(actor, id));
                 assertThat(acquired.await(5, TimeUnit.SECONDS)).isTrue();
                 var second = configFirst
                         ? executor.submit(() -> send(actor, id))
-                        : executor.submit(() -> service.updateConfig(actor, id, patch));
+                        : executor.submit(() -> service.updateConfig(actor, id, SELECT_DOCUMENTS, 0L));
                 awaitBlockedBy(holder.get());
                 release.countDown();
                 first.get(10, TimeUnit.SECONDS);
@@ -226,8 +238,8 @@ class ConversationConfigIT extends IntegrationTestBase {
         }
         assertThat(jdbc.queryForObject("SELECT message_count FROM conversations WHERE id=?", Integer.class, id)).isEqualTo(2);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM messages WHERE conversation_id=?", Integer.class, id)).isEqualTo(2);
-        ApiClient.assertProblem(new ApiClient(mvc).put(jwt.authorize(user), "/conversations/" + id + "/config",
-                "{\"useSystemKnowledge\":true}"), 409, 9006);
+        ApiClient.assertProblem(new ApiClient(mvc).put(jwt.authorize(user), "/conversations/" + id + "/config?configVersion=0",
+                "{\"useSystemKnowledge\":true,\"ragDocumentIds\":null}"), 409, 9006);
     }
 
     @Test
@@ -245,11 +257,11 @@ class ConversationConfigIT extends IntegrationTestBase {
             try {
                 var sent = executor.submit(() -> send(actor, id));
                 assertThat(acquired.await(5, TimeUnit.SECONDS)).isTrue();
-                var updated = executor.submit(() -> service.updateConfig(actor, id, Map.of("useSystemKnowledge", true)));
+                var updated = executor.submit(() -> service.updateConfig(actor, id, ENABLE_SYSTEM, 0L));
                 awaitBlockedBy(holder.get());
                 release.countDown();
                 assertThatThrownBy(() -> sent.get(10, TimeUnit.SECONDS)).hasCause(failure);
-                assertThat(updated.get(10, TimeUnit.SECONDS).config().get("useSystemKnowledge")).isEqualTo(true);
+                assertThat(updated.get(10, TimeUnit.SECONDS).config().useSystemKnowledge()).isEqualTo(true);
             } finally {
                 release.countDown();
             }
@@ -272,12 +284,12 @@ class ConversationConfigIT extends IntegrationTestBase {
         try (var executor = Executors.newFixedThreadPool(2)) {
             try {
                 var first = configFirst
-                        ? executor.submit(() -> service.updateConfig(actor, id, Map.of("useSystemKnowledge", true)))
+                        ? executor.submit(() -> service.updateConfig(actor, id, ENABLE_SYSTEM, 0L))
                         : executor.submit(() -> service.delete(actor, id));
                 assertThat(acquired.await(5, TimeUnit.SECONDS)).isTrue();
                 var second = configFirst
                         ? executor.submit(() -> service.delete(actor, id))
-                        : executor.submit(() -> service.updateConfig(actor, id, Map.of("useSystemKnowledge", true)));
+                        : executor.submit(() -> service.updateConfig(actor, id, ENABLE_SYSTEM, 0L));
                 awaitBlockedBy(holder.get());
                 release.countDown();
                 first.get(10, TimeUnit.SECONDS);
@@ -296,6 +308,26 @@ class ConversationConfigIT extends IntegrationTestBase {
     }
 
     @Test
+    void 请求体语法和配置字段错误均返回参数业务码且不泄露输入() throws Exception {
+        var user = users.createPair().userA();
+        var api = new ApiClient(mvc);
+        String token = jwt.authorize(user);
+        var result = api.post(token, "/conversations", "{");
+        ApiClient.assertProblem(result, 400, 1001);
+        var malformed = result.getResponse();
+        assertThat(malformed.getStatus()).isEqualTo(400);
+        assertThat(malformed.getContentType()).contains("application/problem+json");
+        assertThat(malformed.getContentAsString()).contains("\"traceId\"").contains("请求参数类型或格式错误");
+
+        var invalid = api.post(token, "/conversations", """
+                {"useSystemKnowledge":"invalid-value","ragDocumentIds":null}
+                """);
+        ApiClient.assertProblem(invalid, 400, 1001);
+        assertThat(invalid.getResponse().getContentAsString()).contains("请求参数类型或格式错误", "\"traceId\"")
+                .doesNotContain("invalid-value");
+    }
+
+    @Test
     void 配置更新拒绝空请求和他人会话及不存在会话() throws Exception {
         var pair = users.createPair();
         var actor = new CurrentActor(pair.userA().getId());
@@ -303,16 +335,28 @@ class ConversationConfigIT extends IntegrationTestBase {
         var api = new ApiClient(mvc);
         String token = jwt.authorize(pair.userA());
         var original = service.getById(actor, id);
-        ApiClient.assertProblem(api.put(token, "/conversations/" + id + "/config", "{}"), 400, 1001);
-        ApiClient.assertProblem(api.put(jwt.authorize(pair.userB()), "/conversations/" + id + "/config",
-                "{\"useSystemKnowledge\":true}"), 403, 1003);
-        ApiClient.assertProblem(api.put(token, "/conversations/" + Long.MAX_VALUE + "/config",
-                "{\"useSystemKnowledge\":true}"), 404, 9003);
+        ApiClient.assertProblem(api.put(token, "/conversations/" + id + "/config?configVersion=0", "{}"), 400, 1001);
+        ApiClient.assertProblem(api.put(jwt.authorize(pair.userB()), "/conversations/" + id + "/config?configVersion=0",
+                "{\"useSystemKnowledge\":true,\"ragDocumentIds\":null}"), 403, 1003);
+        ApiClient.assertProblem(api.put(token, "/conversations/" + Long.MAX_VALUE + "/config?configVersion=0",
+                "{\"useSystemKnowledge\":true,\"ragDocumentIds\":null}"), 404, 9003);
         assertThat(service.getById(actor, id)).isEqualTo(original);
     }
 
+    @Test
+    void 历史会话计数为空时允许更新并恢复全部检索范围() throws Exception {
+        var user = users.createPair().userA();
+        long id = createIdle(new CurrentActor(user.getId()));
+        jdbc.update("UPDATE conversations SET message_count=NULL WHERE id=?", id);
+        var api = new ApiClient(mvc);
+        ApiClient.requireOk(api.put(jwt.authorize(user), "/conversations/" + id + "/config?configVersion=0",
+                "{\"useSystemKnowledge\":true,\"ragDocumentIds\":null,\"unexpected\":42}"));
+        assertThat(jdbc.queryForObject("SELECT use_system_knowledge AND rag_document_ids IS NULL AND config_version=1 FROM conversations WHERE id=?",
+                Boolean.class, id)).isTrue();
+    }
+
     private long createIdle(CurrentActor actor) {
-        return service.create(actor, new ConversationRequest(Map.of("ragDocumentIds", List.of()))).id();
+        return service.create(actor, new ConversationConfig(false, List.of())).id();
     }
 
     private void send(CurrentActor actor, long id) {

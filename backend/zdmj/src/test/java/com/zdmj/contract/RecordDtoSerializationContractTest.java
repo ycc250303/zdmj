@@ -11,9 +11,9 @@ import java.math.BigDecimal;
 
 import org.junit.jupiter.api.Test;
 
-import tools.jackson.databind.ObjectMapper;
+import com.zdmj.common.config.WebMvcConfig;
+import tools.jackson.databind.json.JsonMapper;
 import com.zdmj.conversationService.dto.ConversationConfig;
-import com.zdmj.conversationService.dto.ConversationRequest;
 import com.zdmj.jobService.dto.JobRoleModelResponse;
 import com.zdmj.knowledgeService.dto.KnowledgeHit;
 import com.zdmj.knowledgeService.dto.KnowledgeReference;
@@ -28,7 +28,16 @@ import com.zdmj.userAuthService.dto.UserUpdateRequest;
 
 class RecordDtoSerializationContractTest {
 
-    private final ObjectMapper mapper = new ObjectMapper();
+    private final JsonMapper mapper = new JsonMapper();
+
+    @Test
+    void 请求类型限制不改变应用共享映射器() {
+        var http = WebMvcConfig.httpMapper(mapper);
+        String json = "{\"useSystemKnowledge\":false,\"ragDocumentIds\":[\"3\"]}";
+        assertThatThrownBy(() -> http.readValue(json, ConversationConfig.class))
+                .hasMessageContaining("ragDocumentIds");
+        assertThat(mapper.readValue(json, ConversationConfig.class).ragDocumentIds()).containsExactly(3L);
+    }
 
     @Test
     void 请求集合_构造后修改来源_结构独立且保留空值和空列表语义() {
@@ -44,16 +53,17 @@ class RecordDtoSerializationContractTest {
         assertThat(new KnowledgeRetrievalRequest("查询", List.of(), false).ragDocumentIds()).isEmpty();
 
         ids.add(9L);
-        var conversation = new ConversationRequest(new ConversationConfig(false, ids));
+        var config = new ConversationConfig(false, ids);
         ids.clear();
-        assertThat(conversation.config().ragDocumentIds()).containsExactly(9L);
-        assertThat(mapper.readTree(mapper.writeValueAsString(conversation))).isEqualTo(mapper.readTree("""
-                {"config":{"useSystemKnowledge":false,"ragDocumentIds":[9]}}
+        assertThat(config.ragDocumentIds()).containsExactly(9L);
+        assertThat(mapper.readTree(mapper.writeValueAsString(config))).isEqualTo(mapper.readTree("""
+                {"useSystemKnowledge":false,"ragDocumentIds":[9]}
                 """));
-        assertThatThrownBy(() -> conversation.config().ragDocumentIds().add(1L))
+        assertThatThrownBy(() -> config.ragDocumentIds().add(1L))
                 .isInstanceOf(UnsupportedOperationException.class);
-        var defaults = mapper.readValue("{\"config\":{\"optional\":null}}", ConversationRequest.class);
-        assertThat(mapper.valueToTree(defaults).toString()).isEqualTo("{\"config\":{\"useSystemKnowledge\":false}}");
+        var defaults = new ConversationConfig(false, null);
+        assertThat(mapper.valueToTree(defaults).toString())
+                .isEqualTo("{\"useSystemKnowledge\":false,\"ragDocumentIds\":null}");
     }
 
     @Test

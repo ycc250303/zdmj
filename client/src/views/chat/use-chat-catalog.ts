@@ -37,10 +37,9 @@ export function useChatCatalog(showError: (text: string) => void) {
 
   function syncConfig(preserveDraft = false) {
     const config = currentConversation.value?.config;
-    useSystemKnowledge.value = config?.useSystemKnowledge ?? false;
+    useSystemKnowledge.value = config ? config.useSystemKnowledge : false;
     if (preserveDraft) return;
-    selectedDocumentIds.value =
-      config?.ragDocumentIds === null || config?.ragDocumentIds === undefined ? null : [...config.ragDocumentIds];
+    selectedDocumentIds.value = !config || config.ragDocumentIds === null ? null : [...config.ragDocumentIds];
     if (selectedDocumentIds.value === null) documentRangeMode.value = 'all';
     else documentRangeMode.value = selectedDocumentIds.value.length > 0 ? 'selected' : 'none';
   }
@@ -119,9 +118,9 @@ export function useChatCatalog(showError: (text: string) => void) {
     acceptConversation(data);
   }
 
-  function buildConversationConfig(): ConversationApi.ConversationConfig {
+  function buildConversationConfig(ids = selectedDocumentIds.value): ConversationApi.ConversationConfig {
     return {
-      ragDocumentIds: selectedDocumentIds.value === null ? null : [...selectedDocumentIds.value],
+      ragDocumentIds: ids === null ? null : [...ids],
       useSystemKnowledge: useSystemKnowledge.value
     };
   }
@@ -133,7 +132,7 @@ export function useChatCatalog(showError: (text: string) => void) {
     }
     selectionRequest += 1;
     const selection = selectionRequest;
-    const { data, error } = await fetchCreateConversation({ config: buildConversationConfig() });
+    const { data, error } = await fetchCreateConversation(buildConversationConfig());
     if (error || !data) {
       showError('创建会话失败');
       return null;
@@ -150,22 +149,29 @@ export function useChatCatalog(showError: (text: string) => void) {
     syncConfig();
   }
 
-  async function persistConfig(patch: ConversationApi.ConversationConfig) {
-    const id = currentConversationId.value;
-    if (id === null) return true;
+  async function persistConfig() {
+    const saved = currentConversation.value;
+    if (!saved) return true;
+    const { id, configVersion } = saved;
     const selection = selectionRequest;
     const preserveDraft = knowledgeSelectionEmpty.value;
     configSaving.value = true;
     try {
-      const { data, error } = await fetchUpdateConversationConfig(id, patch);
-      if (error || !data) {
-        showError('知识库选择保存失败');
-        if (selection === selectionRequest) syncConfig(preserveDraft);
+      // 指定文档尚未选完时，沿用已保存的范围，避免切换系统知识库时误关个人检索。
+      const config = buildConversationConfig(preserveDraft ? saved.config.ragDocumentIds : selectedDocumentIds.value);
+      const { data, error } = await fetchUpdateConversationConfig(id, config, configVersion);
+      if (selection !== selectionRequest || currentConversationId.value !== id) return false;
+      if (error?.response?.status === 409) {
+        syncConfig();
+        await refreshCurrentConversation();
         return false;
       }
-      if (selection === selectionRequest && currentConversationId.value === id) {
-        acceptConversation(data, preserveDraft);
+      if (error || !data) {
+        showError('知识库选择保存失败');
+        syncConfig(preserveDraft);
+        return false;
       }
+      acceptConversation(data, preserveDraft);
       return true;
     } finally {
       configSaving.value = false;
@@ -178,7 +184,7 @@ export function useChatCatalog(showError: (text: string) => void) {
     if (configSaving.value || configFrozen.value) return;
     documentRangeMode.value = mode;
     selectedDocumentIds.value = mode === 'all' ? null : [];
-    if (mode !== 'selected') await persistConfig({ ragDocumentIds: selectedDocumentIds.value });
+    if (mode !== 'selected') await persistConfig();
   }
 
   async function toggleDocument(documentId: number, enabled: boolean) {
@@ -186,13 +192,13 @@ export function useChatCatalog(showError: (text: string) => void) {
     const ids = selectedDocumentIds.value ?? [];
     if (enabled) selectedDocumentIds.value = ids.includes(documentId) ? ids : [...ids, documentId];
     else selectedDocumentIds.value = ids.filter(id => id !== documentId);
-    if (selectedDocumentIds.value.length > 0) await persistConfig({ ragDocumentIds: selectedDocumentIds.value });
+    if (selectedDocumentIds.value.length > 0) await persistConfig();
   }
 
   async function toggleSystemKnowledge(enabled: boolean) {
     if (configSaving.value || configFrozen.value) return;
     useSystemKnowledge.value = enabled;
-    await persistConfig({ useSystemKnowledge: enabled });
+    await persistConfig();
   }
 
   function isDocumentEnabled(id: number) {

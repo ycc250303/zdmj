@@ -19,7 +19,6 @@ import com.zdmj.common.context.TraceIdAccessor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.common.model.PageDTO;
-import com.zdmj.conversationService.dto.LockedConversation;
 import com.zdmj.conversationService.dto.ChatStreamRequest;
 import com.zdmj.conversationService.dto.ConversationDeletedEvent;
 import com.zdmj.conversationService.dto.MessageResponse;
@@ -123,7 +122,7 @@ class MessageServiceImplTest {
             return callback.doInTransaction(new SimpleTransactionStatus());
         });
         lenient().when(conversationMapper.selectOwnedForUpdate(anyLong(), anyLong()))
-                .thenReturn(new LockedConversation(0, null));
+                .thenReturn(new Conversation());
         messageService = new MessageServiceImpl(
                 messageMapper,
                 conversationService,
@@ -561,11 +560,10 @@ class MessageServiceImplTest {
 
         Conversation conversation = new Conversation();
         conversation.setId(306L);
-        var config = new JsonMapper().readTree("""
-                {"useSystemKnowledge":true,"ragDocumentIds":[9]}
-                """);
+        conversation.setUseSystemKnowledge(true);
+        conversation.setRagDocumentIds(new Long[]{9L});
         doReturn(conversation).when(conversationService).requireOwned(actor, 306L);
-        doReturn(new LockedConversation(0, config)).when(conversationMapper).selectOwnedForUpdate(306L, 1L);
+        doReturn(conversation).when(conversationMapper).selectOwnedForUpdate(306L, 1L);
         Message question = new Message();
         question.setRole(MessageRoleEnum.USER.getCode());
         question.setContent("介绍项目");
@@ -882,7 +880,7 @@ class MessageServiceImplTest {
     @Test
     void 结束保存前会话已删除_仅记录删除结束且不记录保存成功() {
         var request = prepareStream(504L);
-        doReturn(new LockedConversation(0, null), (Object) null).when(conversationMapper).selectOwnedForUpdate(504L, 1L);
+        doReturn(new Conversation(), (Object) null).when(conversationMapper).selectOwnedForUpdate(504L, 1L);
         doReturn(Flux.just("回复").map(AgentEvent::delta)).when(agentService)
                 .streamAnswer(actor, expectedAgentRequest(request));
         var logger = (Logger) LoggerFactory.getLogger(MessageServiceImpl.class);

@@ -91,7 +91,7 @@ class TransactionBoundaryIT extends IntegrationTestBase {
     void 首次会话_标题写入失败_消息与会话计数回滚() throws Exception {
         String token = testJwt.authorize(testUsers.createPair().userA());
         long conversationId = ApiClient.dataId(api.post(token, "/conversations", """
-                {"config":{"useSystemKnowledge":false,"ragDocumentIds":[]}}
+                {"useSystemKnowledge":false,"ragDocumentIds":[]}
                 """));
         String originalTitle = jdbcTemplate.queryForObject(
                 "SELECT title FROM conversations WHERE id = ?", String.class, conversationId);
@@ -121,7 +121,7 @@ class TransactionBoundaryIT extends IntegrationTestBase {
     void 会话发送_模型调用与事件流期间_不持有写入事务() throws Exception {
         String token = testJwt.authorize(testUsers.createPair().userA());
         long conversationId = ApiClient.dataId(api.post(token, "/conversations", """
-                {"config":{"useSystemKnowledge":false,"ragDocumentIds":[]}}
+                {"useSystemKnowledge":false,"ragDocumentIds":[]}
                 """));
         ExternalAiStubConfig.clearModelTransactionObservations();
 

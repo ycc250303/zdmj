@@ -20,9 +20,7 @@ import com.zdmj.conversationService.dto.ChatStreamRequest;
 import com.zdmj.conversationService.dto.ConversationDeletedEvent;
 import com.zdmj.conversationService.dto.ConversationGeneration;
 import com.zdmj.conversationService.dto.MessageResponse;
-import com.zdmj.conversationService.dto.ConversationConfig;
-import com.zdmj.conversationService.dto.LockedConversation;
-import com.zdmj.conversationService.mapper.ConversationConfigDeserializer;
+import com.zdmj.conversationService.entity.Conversation;
 import com.zdmj.conversationService.entity.Message;
 import com.zdmj.conversationService.enums.MessageGenerationStatusEnum;
 import com.zdmj.conversationService.enums.MessageRoleEnum;
@@ -44,7 +42,6 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.Supplier;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.event.ApplicationStartedEvent;
@@ -171,7 +168,7 @@ public class MessageServiceImpl implements MessageService {
             ConversationGeneration generation,
             ChatStreamRequest request,
             Observation observation) {
-        Supplier<AgentRequest> buildAgentRequest;
+        AgentRequest agentRequest;
         // 1.锁住本轮会话生成
         synchronized (generation) {
             // 2.如果本轮生成已取消，则返回空
@@ -191,17 +188,17 @@ public class MessageServiceImpl implements MessageService {
             }
             // 7.事务提交成功后才登记助手消息，避免回滚后执行结束保存
             Message answer = new Message();
-            buildAgentRequest = transactionTemplate.execute(status ->
+            agentRequest = transactionTemplate.execute(status ->
                     insertMessages(request, generation.getActor().userId(), answer));
-            if (buildAgentRequest == null) {
+            if (agentRequest == null) {
                 throw new IllegalStateException("消息写入未返回结果");
             }
             generation.setAssistantMessage(answer);
             log.info("会话消息准备完成 conversationId={} messageId={}",
                     generation.getConversationId(), answer.getId());
         }
-        // 8.提交后解析检索范围，配置非法时仍能将助手回复标记为失败
-        return Flux.defer(() -> agentService.streamAnswer(generation.getActor(), buildAgentRequest.get()))
+        // 8.事务提交后再启动模型调用
+        return Flux.defer(() -> agentService.streamAnswer(generation.getActor(), agentRequest))
                 .takeUntilOther(Mono.fromFuture(generation.getDeletion(), true))
                 .<AgentEvent>handle((event, sink) -> {
                     // 9.同一调用只保留最新快照，开始和结束事件都实时发送
@@ -229,11 +226,11 @@ public class MessageServiceImpl implements MessageService {
      * @param request 会话编号和当前问题
      * @param userId 当前操作者的用户编号
      * @param answer 待写入的助手占位消息，插入时回填编号
-     * @return 在事务提交后根据本轮历史和会话配置构造 Agent 请求的函数
+     * @return 包含本轮历史和已锁定配置的 Agent 请求
      */
-    private Supplier<AgentRequest> insertMessages(ChatStreamRequest request, Long userId, Message answer) {
+    private AgentRequest insertMessages(ChatStreamRequest request, Long userId, Message answer) {
         // 1.获取会话
-        LockedConversation conversation = conversationMapper.selectOwnedForUpdate(request.conversationId(), userId);
+        Conversation conversation = conversationMapper.selectOwnedForUpdate(request.conversationId(), userId);
         if (conversation == null) {
             throw new BusinessException(ErrorCode.CONVERSATION_NOT_FOUND);
         }
@@ -293,11 +290,9 @@ public class MessageServiceImpl implements MessageService {
             }
         }
         // 8.保留行锁内读取的配置和当前问题写入前的历史
-        return () -> {
-            ConversationConfig config = ConversationConfigDeserializer.readStored(request.conversationId(), conversation.config());
-            return new AgentRequest(request.conversationId(), request.message(), input,
-                    config.ragDocumentIds(), config.useSystemKnowledge());
-        };
+        Long[] ids = conversation.getRagDocumentIds();
+        return new AgentRequest(request.conversationId(), request.message(), input,
+                ids == null ? null : List.of(ids), conversation.isUseSystemKnowledge());
     }
 
     private void insertMessage(Message message) {

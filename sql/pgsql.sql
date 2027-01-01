@@ -515,13 +515,16 @@ CREATE TABLE IF NOT EXISTS conversations (
     -- 用户ID（逻辑外键：users.id）
     title VARCHAR(255),
     -- 对话标题（可由AI生成或用户自定义，首次消息时可为空）
-    config JSONB DEFAULT '{}'::jsonb,
-    -- 对话配置（首条消息发出后不可改：useSystemKnowledge、ragDocumentIds）
-    -- config 示例（JSON 仅为说明，实际由应用解析）
-    -- {
-    --   "useSystemKnowledge": true,
-    --   "ragDocumentIds": [1, 2]
-    -- }
+    -- 首条消息后冻结检索范围。文档编号为 NULL 表示全部，空数组表示关闭。
+    use_system_knowledge BOOLEAN NOT NULL DEFAULT FALSE,
+    rag_document_ids BIGINT[],
+    config_version BIGINT NOT NULL DEFAULT 0,
+    CONSTRAINT ck_conversations_config_version CHECK (config_version >= 0),
+    CONSTRAINT ck_conversations_rag_document_ids CHECK (
+        rag_document_ids IS NULL OR cardinality(rag_document_ids) = 0 OR
+        (array_ndims(rag_document_ids) = 1 AND array_lower(rag_document_ids, 1) = 1
+            AND array_position(rag_document_ids, NULL) IS NULL AND 0 < ALL (rag_document_ids))
+    ),
     message_count INTEGER DEFAULT 0,
     -- 消息总数（用于快速统计）
     last_message_at TIMESTAMP,

@@ -302,7 +302,7 @@ class ConversationTraceIT extends IntegrationTestBase {
 
     private long createConversation(String token) throws Exception {
         return ApiClient.dataId(new ApiClient(mvc).post(token, "/conversations",
-                "{\"config\":{\"useSystemKnowledge\":true,\"ragDocumentIds\":[]}}"));
+                "{\"useSystemKnowledge\":true,\"ragDocumentIds\":[]}"));
     }
 
     private HttpRequest request(String token, long id) {

@@ -1,8 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.zdmj.conversationService.mapper.ConversationMapper">
+    <select id="selectIdentity" resultMap="mybatis-plus_Conversation">
+        SELECT id, user_id FROM conversations WHERE id = #{conversationId}
+    </select>
+
     <select id="selectOwnedForUpdate" resultMap="mybatis-plus_Conversation">
-        SELECT * FROM conversations WHERE id = #{conversationId} AND user_id = #{userId} FOR UPDATE
+        SELECT id, COALESCE(message_count, 0) AS message_count, use_system_knowledge, rag_document_ids, config_version
+        FROM conversations
+        WHERE id = #{conversationId} AND user_id = #{userId} FOR UPDATE
     </select>
 
     <!--
@@ -29,10 +35,13 @@
 
     <update id="updateConfigByIdAndUserId" parameterType="map">
         UPDATE conversations
-        SET config = #{config, typeHandler=com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler},
+        SET use_system_knowledge = #{config.useSystemKnowledge},
+            rag_document_ids = #{config.ragDocumentIds, jdbcType=ARRAY, typeHandler=org.apache.ibatis.type.ArrayTypeHandler},
+            config_version = config_version + 1,
             updated_at = #{now}
         WHERE id = #{conversationId}
           AND user_id = #{userId}
           AND COALESCE(message_count, 0) = 0
+          AND config_version = #{config.configVersion}
     </update>
 </mapper>
