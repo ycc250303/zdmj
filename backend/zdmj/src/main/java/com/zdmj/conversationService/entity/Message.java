@@ -5,11 +5,12 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
-import com.zdmj.common.config.JsonbStringTypeHandler;
+import com.zdmj.agentService.dto.ToolCallRecord;
+import com.zdmj.common.config.JsonbTypeHandler;
 import com.zdmj.conversationService.enums.MessageRoleEnum;
-import lombok.Data;
-
 import java.time.LocalDateTime;
+import java.util.List;
+import lombok.Data;
 
 /**
  * 消息实体类
@@ -56,9 +57,9 @@ public class Message {
     /** 生成状态：1生成中、2完成、3失败、4取消、5历史未知；仅助手消息设置。 */
     private Integer generationStatus;
 
-    /** messages.tool_calls 的 JSON 数组原文，无调用为 []，历史消息、占位及其他角色可为空。 */
-    @TableField(typeHandler = JsonbStringTypeHandler.class)
-    private String toolCalls;
+    /** 按调用序号保存的最新工具记录，对应 tool_calls。无调用时为空列表，历史消息及占位消息允许为空。 */
+    @TableField(typeHandler = JsonbTypeHandler.class)
+    private List<ToolCallRecord> toolCalls;
 
     /**
      * 消息创建时间

@@ -13,8 +13,8 @@
              #{profile.learningAbility,jdbcType=VARCHAR}, #{profile.pressureResistance,jdbcType=VARCHAR},
              #{profile.communicationAbility,jdbcType=VARCHAR}, #{profile.practicalAbility,jdbcType=VARCHAR},
              #{profile.competitivenessScore}, #{profile.roleConfidence}, #{profile.promptName},
-             #{profile.targetRoleType}, CAST(#{profile.scoreDetail,jdbcType=VARCHAR} AS jsonb),
-             CAST(#{profile.suggestions,jdbcType=VARCHAR} AS jsonb),
+             #{profile.targetRoleType}, #{profile.scoreDetail,jdbcType=OTHER,typeHandler=com.zdmj.common.config.JsonbTypeHandler},
+             #{profile.suggestions,jdbcType=OTHER,typeHandler=com.zdmj.common.config.JsonbTypeHandler},
              CAST(#{profile.strengths,jdbcType=VARCHAR,typeHandler=com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler} AS jsonb),
              #{profile.summary,jdbcType=VARCHAR}, #{profile.createdAt}, #{profile.updatedAt})
         ON CONFLICT (user_id) DO NOTHING
@@ -33,8 +33,8 @@
             role_confidence = #{profile.roleConfidence},
             prompt_name = #{profile.promptName},
             target_role_type = #{profile.targetRoleType},
-            score_detail = CAST(#{profile.scoreDetail,jdbcType=VARCHAR} AS jsonb),
-            suggestions = CAST(#{profile.suggestions,jdbcType=VARCHAR} AS jsonb),
+            score_detail = #{profile.scoreDetail,jdbcType=OTHER,typeHandler=com.zdmj.common.config.JsonbTypeHandler},
+            suggestions = #{profile.suggestions,jdbcType=OTHER,typeHandler=com.zdmj.common.config.JsonbTypeHandler},
             strengths = CAST(#{profile.strengths,jdbcType=VARCHAR,typeHandler=com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler} AS jsonb),
             summary = #{profile.summary,jdbcType=VARCHAR},
             revision = revision + 1,

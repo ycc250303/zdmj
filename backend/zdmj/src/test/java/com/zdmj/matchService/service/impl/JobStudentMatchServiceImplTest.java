@@ -2,7 +2,6 @@ package com.zdmj.matchService.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
-import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -39,18 +38,17 @@ import java.util.List;
 import java.util.Map;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
+import org.apache.ibatis.type.TypeException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.TransactionTemplate;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -318,10 +316,10 @@ class JobStudentMatchServiceImplTest {
     }
 
     @Test
-    void getOrNull_whenJsonColumnsBlank_shouldReturnEmptyDimensions() {
+    void 查询无维度明细的历史记录_保留空对象() {
         JobStudentMatch entity = new JobStudentMatch();
         entity.setJobId(99L);
-        entity.setDimensionDetail("  ");
+        entity.setDimensionDetail(Map.of());
         entity.setWeights(null);
         doReturn(entity).when(matchMapper).selectOne(any(LambdaQueryWrapper.class));
 
@@ -332,38 +330,14 @@ class JobStudentMatchServiceImplTest {
     }
 
     @Test
-    void getOrNull_whenDimensionDetailInvalid_shouldThrow() {
-        JobStudentMatch entity = new JobStudentMatch();
-        entity.setJobId(99L);
-        entity.setDimensionDetail("{bad-json");
-        doReturn(entity).when(matchMapper).selectOne(any(LambdaQueryWrapper.class));
-
-        IllegalStateException ex = assertThrows(IllegalStateException.class, () -> matchService.getOrNull(actor, 99L));
-
-        assertInstanceOf(JacksonException.class, ex.getCause());
-    }
-
-    @Test
-    void generate_whenDimensionSerializationFails_shouldThrowAndSkipSave() {
+    void 匹配明细写入失败时保留原异常且不尝试覆盖() {
         Long jobId = 24L;
         prepareJobAndProfiles(jobId, "java-backend");
         doReturn(buildAiResult()).when(modelGateway).generateStructured(any(), any(ModelRequest.class), any());
-        ReflectionTestUtils.setField(matchService, "objectMapper", new ObjectMapper() {
-            @Override
-            public String writeValueAsString(Object value) throws JacksonException {
-                if (value instanceof Map<?, ?>) {
-                    throw new JsonWriteFailure("dimension");
-                }
-                return super.writeValueAsString(value);
-            }
-        });
-
-        IllegalStateException ex = assertThrows(IllegalStateException.class,
-                () -> matchService.generate(actor, jobId, null));
-
-        assertInstanceOf(JacksonException.class, ex.getCause());
-        verify(matchMapper, never()).insertIfAbsent(any(JobStudentMatch.class));
-        verify(matchMapper, never()).updateById(any(JobStudentMatch.class));
+        var failure = new TypeException("匹配明细参数绑定失败");
+        doThrow(failure).when(matchMapper).insertIfAbsent(any());
+        Assertions.assertThatThrownBy(() -> matchService.generate(actor, jobId, null)).isSameAs(failure);
+        verify(matchMapper, never()).replaceIfRevision(any(), Mockito.anyLong());
     }
 
     @Test
@@ -507,8 +481,8 @@ class JobStudentMatchServiceImplTest {
         record.setStudentCapabilityProfileId(profile.id());
         record.setTargetRoleType(source.targetRoleType());
         record.setOverallScore(source.overallScore());
-        record.setDimensionDetail(json.writeValueAsString(source.dimensions()));
-        record.setWeights(json.writeValueAsString(source.weights()));
+        record.setDimensionDetail(source.dimensions());
+        record.setWeights(source.weights());
         record.setMatchedHighlights(source.matchedHighlights());
         record.setCriticalGaps(source.criticalGaps());
         record.setMatchedKeywords(source.matchedKeywords());
@@ -526,12 +500,6 @@ class JobStudentMatchServiceImplTest {
     private void stubRole(String roleType) {
         doReturn(new JobRoleDetectionResult(JobRole.fromString(roleType), 0.8, "测试识别"))
                 .when(roleDetectionService).detect(any(), any());
-    }
-
-    private static final class JsonWriteFailure extends JacksonException {
-        private JsonWriteFailure(String message) {
-            super(message);
-        }
     }
 
     private static JobStudentMatch ownedDraft() {

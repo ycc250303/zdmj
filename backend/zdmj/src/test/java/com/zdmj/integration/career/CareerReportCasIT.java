@@ -3,6 +3,7 @@ package com.zdmj.integration.career;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doAnswer;
 
@@ -244,7 +245,7 @@ class CareerReportCasIT extends IntegrationTestBase {
         if (operation.equals("integrity-check")) {
             doAnswer(call -> { call.callRealMethod(); return 2; }).when(reportMapper).updateIntegrityIfRevision(any(), anyLong());
         } else {
-            doAnswer(call -> { call.callRealMethod(); return 2; }).when(reportMapper).replaceIfRevision(any(), anyLong());
+            doAnswer(call -> { call.callRealMethod(); return 2; }).when(reportMapper).replaceIfRevision(any(), anyLong(), anyBoolean());
         }
         MvcResult response = operation.equals("manual") ? api.put(token, "/career-reports/" + report, manual(1))
                 : invoke(token, job, report, operation);

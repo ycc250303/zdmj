@@ -4,9 +4,11 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
-import com.zdmj.common.model.BaseEntity;
-import com.zdmj.common.config.JsonbStringTypeHandler;
 import com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler;
+import com.zdmj.common.config.JsonbTypeHandler;
+import com.zdmj.common.model.BaseEntity;
+import com.zdmj.resumeService.dto.StudentCapabilityScoreDetail;
+import com.zdmj.resumeService.dto.StudentCapabilitySuggestion;
 import java.math.BigDecimal;
 import java.util.List;
 import lombok.Data;
@@ -89,17 +91,13 @@ public class StudentCapabilityProfile extends BaseEntity {
      */
     private String targetRoleType;
 
-    /**
-     * 分项评分明细（JSONB）
-     */
-    @TableField(typeHandler = JsonbStringTypeHandler.class)
-    private String scoreDetail;
+    /** 五项评分明细，对应 score_detail，未提供时为空。 */
+    @TableField(typeHandler = JsonbTypeHandler.class)
+    private StudentCapabilityScoreDetail scoreDetail;
 
-    /**
-     * 改进建议（JSONB）
-     */
-    @TableField(typeHandler = JsonbStringTypeHandler.class)
-    private String suggestions;
+    /** 有序改进建议，对应 suggestions，未提供时为空，空列表表示没有建议。 */
+    @TableField(typeHandler = JsonbTypeHandler.class)
+    private List<StudentCapabilitySuggestion> suggestions;
 
     /** 优势亮点，对应 strengths JSONB 字符串数组；null 表示未提供，空列表表示没有提取到优势。 */
     @TableField(typeHandler = JacksonTypeHandler.class)

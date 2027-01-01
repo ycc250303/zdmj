@@ -33,6 +33,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.exc.MismatchedInputException;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
@@ -366,7 +367,16 @@ class CareerReportFlowIT extends IntegrationTestBase {
                     "metadata", Map.of("sourceFile", "user-1/secret.md", "pendingKey", "秘密", "retiredFile", "秘密")));
         }
         String legacy = new ObjectMapper().writeValueAsString(snapshots);
-        jdbcTemplate.update("UPDATE career_development_reports SET knowledge_sources=?::jsonb WHERE id=?", legacy, reportId);
+        jdbcTemplate.update("""
+                UPDATE career_development_reports SET knowledge_sources=?::jsonb,
+                    student_profile_snapshot='{"legacyProfile":true}', match_snapshot='{"legacyMatch":true}'
+                WHERE id=?
+                """, legacy, reportId);
+        String snapshotQuery = """
+                SELECT student_profile_snapshot, match_snapshot, knowledge_sources
+                FROM career_development_reports WHERE id=?
+                """;
+        var originalSnapshots = jdbcTemplate.queryForMap(snapshotQuery, reportId);
         for (String response : List.of(
                 ApiClient.requireOk(api.get(token, "/career-reports/jobs/" + jobId)),
                 ApiClient.requireOk(api.post(token, "/career-reports/" + reportId + "/polish", "{}")),
@@ -379,6 +389,7 @@ class CareerReportFlowIT extends IntegrationTestBase {
             assertThat(JsonPath.<List<String>>read(response, "$.data.knowledgeSources[*].snippet"))
                     .containsExactly("历史片段", "历史片段");
         }
+        assertThat(jdbcTemplate.queryForMap(snapshotQuery, reportId)).isEqualTo(originalSnapshots);
         ApiClient.assertProblem(api.put(testJwt.authorize(users.userB()), "/career-reports/" + reportId, MANUAL_BODY), 404, 12001);
         jdbcTemplate.update("DELETE FROM knowledge_documents WHERE id=?", own);
         String deleted = ApiClient.requireOk(api.get(token, "/career-reports/jobs/" + jobId));
@@ -414,6 +425,20 @@ class CareerReportFlowIT extends IntegrationTestBase {
         jdbcTemplate.update("UPDATE knowledge_documents SET file_status=1 WHERE id=?", document);
         jdbcTemplate.update("UPDATE knowledge_vectors SET document_id=999999 WHERE document_id=?", document);
         assertThat(knowledge.retrieveLearningPaths(new CurrentActor(owner.getId()), "学习需求")).isEmpty();
+    }
+
+    @Test
+    void 报告正文结构非法时拒绝读取且不修改报告() throws Exception {
+        User owner = testUsers.createPair().userA();
+        String token = testJwt.authorize(owner);
+        long job = createJob(token);
+        long id = seedReport(owner.getId(), job, "目标");
+        jdbcTemplate.update("UPDATE career_development_reports SET report_content='[]' WHERE id=?", id);
+        var before = jdbcTemplate.queryForMap("SELECT * FROM career_development_reports WHERE id=?", id);
+        var result = api.get(token, "/career-reports/jobs/" + job);
+        ApiClient.assertProblem(result, 500, 1008);
+        assertThat(result.getResolvedException()).hasRootCauseInstanceOf(MismatchedInputException.class);
+        assertThat(jdbcTemplate.queryForMap("SELECT * FROM career_development_reports WHERE id=?", id)).isEqualTo(before);
     }
 
     @ParameterizedTest

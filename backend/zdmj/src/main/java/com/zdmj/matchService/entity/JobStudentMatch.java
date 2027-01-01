@@ -5,10 +5,13 @@ import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler;
+import com.zdmj.common.config.JsonbTypeHandler;
 import com.zdmj.common.model.BaseEntity;
-import com.zdmj.common.config.JsonbStringTypeHandler;
+import com.zdmj.matchService.dto.DimensionMatchResponse;
+import com.zdmj.matchService.dto.MatchWeightConfigResponse;
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 
@@ -74,18 +77,13 @@ public class JobStudentMatch extends BaseEntity {
      */
     private Integer developmentPotentialScore;
 
-    /**
-     * 维度权重快照（JSONB），形如：
-     * <pre>{"basic":0.20,"professionalSkill":0.40,"professionalQuality":0.15,"developmentPotential":0.25}</pre>
-     */
-    @TableField(typeHandler = JsonbStringTypeHandler.class)
-    private String weights;
+    /** 生成时的四项维度权重，对应非空列 weights。 */
+    @TableField(typeHandler = JsonbTypeHandler.class)
+    private MatchWeightConfigResponse weights;
 
-    /**
-     * 各维度对比明细（JSONB）：每个 key 对应一个 {@link com.zdmj.matchService.dto.DimensionMatchResponse}。
-     */
-    @TableField(typeHandler = JsonbStringTypeHandler.class)
-    private String dimensionDetail;
+    /** 按匹配维度码索引的对比明细，对应非空列 dimension_detail。 */
+    @TableField(typeHandler = JsonbTypeHandler.class)
+    private Map<String, DimensionMatchResponse> dimensionDetail;
 
     /**
      * 命中亮点（JSONB 数组）

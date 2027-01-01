@@ -2,7 +2,6 @@ package com.zdmj.careerReportService.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import tools.jackson.core.JacksonException;
-import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
 import com.zdmj.careerReportService.dto.CareerReportCheckResponse;
@@ -68,9 +67,6 @@ public class CareerDevelopmentReportServiceImpl
 
     private static final DateTimeFormatter REPORT_DATE_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
 
-    private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {};
-    private static final TypeReference<List<KnowledgeReference>> SOURCES_TYPE = new TypeReference<>() {};
-
     private final ObjectMapper objectMapper;
     private final ModelGateway modelGateway;
     private final UserLlmConfigChecker configChecker;
@@ -133,9 +129,9 @@ public class CareerDevelopmentReportServiceImpl
         draft.setUserId(userId);
         draft.setJobId(jobId);
         draft.setMatchId(match.id());
-        draft.setStudentProfileSnapshot(toJson(studentProfile));
-        draft.setMatchSnapshot(toJson(match));
-        draft.setKnowledgeSources(toJson(ragHits.stream().map(CareerDevelopmentReportServiceImpl::createReference).toList()));
+        draft.setStudentProfileSnapshot(studentProfile);
+        draft.setMatchSnapshot(match);
+        draft.setKnowledgeSources(ragHits.stream().map(CareerDevelopmentReportServiceImpl::createReference).toList());
         return toResponse(actor, saveReport(actor, draft, reportContent, PromptName.CAREER_REPORT_GENERATE.key(), expected, input));
     }
 
@@ -153,7 +149,7 @@ public class CareerDevelopmentReportServiceImpl
     public CareerReportResponse polish(CurrentActor actor, Long reportId, CareerReportPolishRequest req) {
         CareerDevelopmentReport current = requireOwnedReport(actor, reportId);
         configChecker.requireConfig(actor);
-        Map<String, Object> currentContent = readJson(current.getReportContent(), MAP_TYPE, Map.of());
+        Map<String, Object> currentContent = current.getReportContent();
 
         Map<String, Object> vars = new LinkedHashMap<>();
         vars.put("instruction", req == null ? "" : safe(req.instruction()));
@@ -179,7 +175,7 @@ public class CareerDevelopmentReportServiceImpl
     public CareerReportCheckResponse checkIntegrity(CurrentActor actor, Long reportId) {
         CareerDevelopmentReport report = requireOwnedReport(actor, reportId);
         configChecker.requireConfig(actor);
-        Map<String, Object> reportContent = readJson(report.getReportContent(), MAP_TYPE, Map.of());
+        Map<String, Object> reportContent = report.getReportContent();
         CareerReportCheckResponse local = checkContentIntegrity(reportContent);
 
         CareerReportCheckResponse modelCheck = modelGateway.generateStructured(actor,
@@ -187,11 +183,10 @@ public class CareerDevelopmentReportServiceImpl
                         PromptSpec.of(PromptName.CAREER_REPORT_INTEGRITY_CHECK.key())), CareerReportCheckResponse.class);
         CareerReportCheckResponse check = mergeIntegrityChecks(local, modelCheck);
         Integer completenessScore = check.completenessScore();
-        String qualityFlags = toJson(qualityFlags(check));
         Integer status = Boolean.TRUE.equals(check.passed()) ? STATUS_CHECKED : STATUS_CHECK_FAILED;
         CareerDevelopmentReport update = draftFromCurrent(report);
         update.setCompletenessScore(completenessScore);
-        update.setQualityFlags(qualityFlags);
+        update.setQualityFlags(qualityFlags(check));
         update.setStatus(status);
         update.setUpdatedAt(LocalDateTime.now(clock));
         transactionTemplate.executeWithoutResult(tx -> requireSingleWrite(
@@ -286,7 +281,7 @@ public class CareerDevelopmentReportServiceImpl
     }
 
     /**
-     * 用当前报告的编号与来源快照组装待写入报告。
+     * 保留当前报告的归属及响应所需的知识引用。
      *
      * @param current 当前用户拥有的报告
      * @return 尚未写入的报告
@@ -296,18 +291,15 @@ public class CareerDevelopmentReportServiceImpl
         draft.setId(current.getId());
         draft.setUserId(current.getUserId());
         draft.setJobId(current.getJobId());
-        draft.setMatchId(current.getMatchId());
-        draft.setStudentProfileSnapshot(current.getStudentProfileSnapshot());
-        draft.setMatchSnapshot(current.getMatchSnapshot());
         draft.setKnowledgeSources(current.getKnowledgeSources());
         return draft;
     }
 
     /**
-     * 正文写入的统一入口。事务外校验正文并序列化，短事务内复核生成输入并按预期报告版本写入。
+     * 正文写入的统一入口。事务外校验正文并计算质量标记，短事务内复核生成输入并按预期报告版本写入。
      *
      * @param actor 当前用户
-     * @param draft 待写入报告，包含用户、岗位及已有快照
+     * @param draft 待写入的报告，生成时包含完整快照
      * @param content 报告正文
      * @param promptName 本次提示词名称
      * @param expected 操作开始时读取的报告；首次生成时为空
@@ -321,8 +313,8 @@ public class CareerDevelopmentReportServiceImpl
             throw new IllegalStateException("报告缺少用户、岗位或提示词");
         }
         CareerReportCheckResponse check = checkContentIntegrity(content);
-        draft.setReportContent(toJson(content));
-        draft.setQualityFlags(toJson(qualityFlags(check)));
+        draft.setReportContent(content);
+        draft.setQualityFlags(qualityFlags(check));
         draft.setStatus(Boolean.TRUE.equals(check.passed()) ? STATUS_CHECKED : STATUS_CHECK_FAILED);
         draft.setCompletenessScore(check.completenessScore());
         draft.setPromptName(promptName);
@@ -338,7 +330,7 @@ public class CareerDevelopmentReportServiceImpl
                 throw new BusinessException(ErrorCode.CAREER_REPORT_CONFLICT);
             }
             int affected = expected == null ? reportMapper.insertIfAbsent(draft)
-                    : reportMapper.replaceIfRevision(draft, expected.getRevision());
+                    : reportMapper.replaceIfRevision(draft, expected.getRevision(), input != null);
             requireSingleWrite(affected, draft);
             return draft;
         });
@@ -403,12 +395,20 @@ public class CareerDevelopmentReportServiceImpl
         }
     }
 
+    /**
+     * 按当前用户的知识访问权限返回报告，历史记录缺省的质量标记和引用返回空集合。
+     *
+     * @param actor 当前用户
+     * @param entity 已保存的报告
+     * @return 经过来源授权检查的报告
+     */
     private CareerReportResponse toResponse(CurrentActor actor, CareerDevelopmentReport entity) {
         return new CareerReportResponse(entity.getId(), entity.getRevision(), entity.getJobId(),
                 entity.getStatus(), entity.getCompletenessScore(), entity.getPromptName(),
-                readJson(entity.getReportContent(), MAP_TYPE, Map.of()),
-                readJson(entity.getQualityFlags(), MAP_TYPE, Map.of()),
-                knowledgeRagService.resolveReportReferences(actor, readJson(entity.getKnowledgeSources(), SOURCES_TYPE, List.of())));
+                entity.getReportContent(),
+                entity.getQualityFlags() == null ? Map.of() : entity.getQualityFlags(),
+                knowledgeRagService.resolveReportReferences(actor,
+                        entity.getKnowledgeSources() == null ? List.of() : entity.getKnowledgeSources()));
     }
 
     private String buildKnowledgeQuery(JobListItemResponse jobDetail, CareerReportGenerateRequest req) {
@@ -441,34 +441,12 @@ public class CareerDevelopmentReportServiceImpl
     }
 
     /**
-     * 按字段形状读取报告 JSON；空白列使用对应的空集合，解析失败立即终止。
+     * 将报告生成依据或正文转换为提示词所需的 JSON。
      *
-     * @param raw 数据库 JSON 文本，可为空
-     * @param type 字段的完整泛型类型
-     * @param empty 空白列对应的空集合
-     * @return 解析结果或空集合
-     */
-    private <T> T readJson(String raw, TypeReference<T> type, T empty) {
-        if (!StringUtils.hasText(raw)) {
-            return empty;
-        }
-        try {
-            return objectMapper.readValue(raw, type);
-        } catch (JacksonException exception) {
-            throw new IllegalStateException("职业发展报告内容无法读取", exception);
-        }
-    }
-
-    /**
-     * 把报告字段写成 JSON 文本。空值保持为空列；无法序列化时保留原因并终止当前操作。
-     *
-     * @param val 待写入的快照、正文或质量标记，可以为空
-     * @return JSON 文本；{@code val} 为空时返回 null
+     * @param val 岗位、画像、匹配结果或报告正文
+     * @return 提示词中的 JSON 文本
      */
     private String toJson(Object val) {
-        if (val == null) {
-            return null;
-        }
         try {
             return objectMapper.writeValueAsString(val);
         } catch (JacksonException exception) {

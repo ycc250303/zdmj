@@ -25,7 +25,7 @@
     </select>
     <update id="finishAssistant">
         UPDATE messages SET content = #{content}, generation_status = #{generationStatus},
-            tool_calls = #{toolCalls,typeHandler=com.zdmj.common.config.JsonbStringTypeHandler}
+            tool_calls = #{toolCalls,jdbcType=OTHER,typeHandler=com.zdmj.common.config.JsonbTypeHandler}
         WHERE id = #{id} AND user_id = #{userId} AND conversation_id = #{conversationId}
           AND role = 2 AND generation_status = 1
     </update>

@@ -1,9 +1,6 @@
 package com.zdmj.resumeService.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import tools.jackson.core.JacksonException;
-import tools.jackson.databind.ObjectMapper;
-import tools.jackson.databind.ObjectReader;
 
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
@@ -18,7 +15,6 @@ import com.zdmj.modelService.enums.PromptName;
 import com.zdmj.modelService.dto.PromptSpec;
 import com.zdmj.modelService.service.UserLlmConfigChecker;
 import com.zdmj.resumeService.dto.StudentCapabilityScoreDetail;
-import com.zdmj.resumeService.dto.StudentCapabilitySuggestion;
 import com.zdmj.resumeService.service.StudentCapabilityProfileService;
 import com.zdmj.resumeService.dto.StudentProfileSnapshot;
 import com.zdmj.resumeService.dto.VersionedStudentProfile;
@@ -60,7 +56,6 @@ public class StudentCapabilityProfileServiceImpl implements StudentCapabilityPro
 
     private final ModelGateway modelGateway;
     private final UserLlmConfigChecker configChecker;
-    private final ObjectMapper objectMapper;
     private final DocumentTextExtractor textExtractor;
     private final JobRoleDetectionService roleDetectionService;
     private final TransactionTemplate transactionTemplate;
@@ -253,10 +248,7 @@ public class StudentCapabilityProfileServiceImpl implements StudentCapabilityPro
         return new StudentProfileSnapshot(role, entity.getProfessionalSkills(), entity.getHonorsAndAwards(),
                 entity.getInnovationAbility(), entity.getLearningAbility(), entity.getPressureResistance(),
                 entity.getCommunicationAbility(), entity.getPracticalAbility(), entity.getCompetitivenessScore(),
-                readJson(entity.getScoreDetail(), objectMapper.readerFor(StudentCapabilityScoreDetail.class)),
-                entity.getStrengths(),
-                readJson(entity.getSuggestions(), objectMapper.readerForListOf(StudentCapabilitySuggestion.class)),
-                entity.getSummary());
+                entity.getScoreDetail(), entity.getStrengths(), entity.getSuggestions(), entity.getSummary());
     }
 
     /**
@@ -275,9 +267,9 @@ public class StudentCapabilityProfileServiceImpl implements StudentCapabilityPro
         entity.setCommunicationAbility(profile.communicationAbility());
         entity.setPracticalAbility(profile.practicalAbility());
         entity.setCompetitivenessScore(profile.competitivenessScore());
-        entity.setScoreDetail(toJson(profile.scoreDetail()));
+        entity.setScoreDetail(profile.scoreDetail());
         entity.setStrengths(profile.strengths());
-        entity.setSuggestions(toJson(profile.suggestions()));
+        entity.setSuggestions(profile.suggestions());
         entity.setSummary(profile.summary());
         return entity;
     }
@@ -348,40 +340,5 @@ public class StudentCapabilityProfileServiceImpl implements StudentCapabilityPro
         JobRoleDetectionResult detected = roleDetectionService.detect(actor, resumeText);
         return StringUtils.hasText(resumeText) ? detected
                 : new JobRoleDetectionResult(detected.role(), detected.confidence(), "简历文本为空");
-    }
-
-    /**
-     * 把画像中的评分或建议写成 JSON 文本。空值保持为空列；无法序列化时保留原因并终止当前操作。
-     *
-     * @param value 评分明细或建议列表，可以为空
-     * @return JSON 文本；{@code value} 为空时返回 null
-     */
-    private String toJson(Object value) {
-        if (value == null) {
-            return null;
-        }
-        try {
-            return objectMapper.writeValueAsString(value);
-        } catch (JacksonException exception) {
-            throw new IllegalStateException("能力画像结果无法序列化", exception);
-        }
-    }
-
-    /**
-     * 恢复已保存的评分明细或建议列表。
-     * @param raw 画像字段的 JSON 原文
-     * @param reader 对应字段的读取器
-     * @param <T> 画像字段类型
-     * @return 已解析的评分明细或建议列表，未保存时为 null
-     */
-    private static <T> T readJson(String raw, ObjectReader reader) {
-        if (!StringUtils.hasText(raw)) {
-            return null;
-        }
-        try {
-            return reader.readValue(raw);
-        } catch (JacksonException exception) {
-            throw new IllegalStateException("能力画像结果无法读取", exception);
-        }
     }
 }

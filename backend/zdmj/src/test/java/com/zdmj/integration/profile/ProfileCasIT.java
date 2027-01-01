@@ -33,6 +33,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.exc.MismatchedInputException;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -158,6 +159,34 @@ class ProfileCasIT extends IntegrationTestBase {
     private static StudentCapabilityAnalysis analysis(String skills, List<String> strengths, String summary) {
         return new StudentCapabilityAnalysis(skills, null, null, null, null, null, null, null,
                 strengths, null, summary);
+    }
+
+    @Test
+    void 画像兼容历史评分字段且拒绝错误的评分和建议结构() throws Exception {
+        var owner = users.createPair().userA();
+        String token = jwt.authorize(owner);
+        jdbc.update("""
+                INSERT INTO student_capability_profiles (user_id, score_detail, suggestions)
+                VALUES (?, '{"jobMatchTechDepthScore":35}', '[{"category":"项目","issue":"缺量化"}]')
+                """, owner.getId());
+        String body = ApiClient.requireOk(api.get(token, "/capability-profile/current"));
+        assertThat(JsonPath.<Integer>read(body, "$.data.scoreDetail.projectExperienceScore")).isEqualTo(35);
+        assertThat(JsonPath.<String>read(body, "$.data.suggestions[0].issue")).isEqualTo("缺量化");
+        jdbc.update("UPDATE student_capability_profiles SET suggestions='null' WHERE user_id=?", owner.getId());
+        var nullSuggestions = api.get(token, "/capability-profile/current");
+        ApiClient.assertProblem(nullSuggestions, 500, 1008);
+        assertThat(nullSuggestions.getResolvedException()).hasRootCauseInstanceOf(org.apache.ibatis.type.TypeException.class);
+        jdbc.update("UPDATE student_capability_profiles SET suggestions='[true]' WHERE user_id=?", owner.getId());
+        var invalidSuggestion = api.get(token, "/capability-profile/current");
+        ApiClient.assertProblem(invalidSuggestion, 500, 1008);
+        assertThat(invalidSuggestion.getResolvedException()).hasRootCauseInstanceOf(MismatchedInputException.class);
+        jdbc.update("UPDATE student_capability_profiles SET score_detail='[]', suggestions='[]' WHERE user_id=?", owner.getId());
+        var before = jdbc.queryForMap("SELECT * FROM student_capability_profiles WHERE user_id=?", owner.getId());
+        var result = api.get(token, "/capability-profile/current");
+        ApiClient.assertProblem(result, 500, 1008);
+        assertThat(result.getResolvedException()).hasRootCauseInstanceOf(MismatchedInputException.class);
+        assertThat(jdbc.queryForMap("SELECT * FROM student_capability_profiles WHERE user_id=?", owner.getId()))
+                .isEqualTo(before);
     }
 
     @Test

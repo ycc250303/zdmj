@@ -3,7 +3,6 @@ package com.zdmj.matchService.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import tools.jackson.core.JacksonException;
-import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
 import com.zdmj.common.context.CurrentActor;
@@ -320,7 +319,7 @@ public class JobStudentMatchServiceImpl implements JobStudentMatchService {
         }
         sb.append('\n');
 
-        sb.append("- 权重配置（仅参考）：").append(toJsonOrEmpty(weights)).append('\n');
+        sb.append("- 权重配置（仅参考）：").append(serializePromptWeights(weights)).append('\n');
 
         return sb.toString();
     }
@@ -370,16 +369,17 @@ public class JobStudentMatchServiceImpl implements JobStudentMatchService {
     }
 
     /**
-     * 把权重写成提示词中的 JSON。权重为空时写入空对象；无法序列化时保留原因并终止本次匹配。
+     * 将本次匹配的权重写入提示词。
      *
-     * @param value 权重配置，可以为空
-     * @return JSON 文本
+     * @param weights 已按岗位方向确定的四项权重
+     * @return 提示词使用的 JSON 文本
      */
-    private String toJsonOrEmpty(Object value) {
-        if (value == null) {
-            return "{}";
+    private String serializePromptWeights(MatchWeightConfigResponse weights) {
+        try {
+            return objectMapper.writeValueAsString(weights);
+        } catch (JacksonException exception) {
+            throw new IllegalStateException("匹配权重无法写入提示词", exception);
         }
-        return writeJson(value);
     }
 
     /**
@@ -492,8 +492,8 @@ public class JobStudentMatchServiceImpl implements JobStudentMatchService {
         entity.setProfessionalSkillScore(skillScore);
         entity.setProfessionalQualityScore(qualityScore);
         entity.setDevelopmentPotentialScore(potentialScore);
-        entity.setWeights(toJson(weights));
-        entity.setDimensionDetail(toJson(dims));
+        entity.setWeights(weights);
+        entity.setDimensionDetail(dims);
         entity.setMatchedHighlights(matchedHighlights == null ? List.of() : matchedHighlights);
         entity.setCriticalGaps(criticalGaps == null ? List.of() : criticalGaps);
         entity.setMatchedKeywords(matchedKeywords == null ? List.of() : matchedKeywords);
@@ -544,55 +544,15 @@ public class JobStudentMatchServiceImpl implements JobStudentMatchService {
     }
 
     /**
-     * 把匹配字段写成 JSON 文本。空值保持为空列；无法序列化时保留原因并终止当前操作。
+     * 组装已保存的匹配结果，保留维度明细和权重快照。
      *
-     * @param value 待写入的权重或维度明细，可以为空
-     * @return JSON 文本；{@code value} 为空时返回 null
+     * @param entity 已保存的匹配记录
+     * @return 带权重及维度详情的匹配结果
      */
-    private String toJson(Object value) {
-        if (value == null) {
-            return null;
-        }
-        return writeJson(value);
-    }
-
-    private String writeJson(Object value) {
-        try {
-            return objectMapper.writeValueAsString(value);
-        } catch (JacksonException exception) {
-            throw new IllegalStateException("人岗匹配结果无法序列化", exception);
-        }
-    }
-
     private JobStudentMatchResponse toDto(JobStudentMatch entity) {
-        if (entity == null) {
-            return null;
-        }
-        Map<String, DimensionMatchResponse> dims = readJson(entity.getDimensionDetail(),
-                new TypeReference<Map<String, DimensionMatchResponse>>() {});
-        MatchWeightConfigResponse weights = readJson(entity.getWeights(),
-                new TypeReference<MatchWeightConfigResponse>() {});
         return new JobStudentMatchResponse(entity.getId(), entity.getJobId(), entity.getTargetRoleType(),
-                entity.getOverallScore(), dims == null ? new LinkedHashMap<>() : dims, weights,
+                entity.getOverallScore(), entity.getDimensionDetail(), entity.getWeights(),
                 entity.getMatchedHighlights(), entity.getCriticalGaps(), entity.getMatchedKeywords(),
                 entity.getMissingKeywords(), entity.getKeySkillMatchRate(), entity.getSummary());
-    }
-
-    /**
-     * 读取匹配结果中的 JSON 列。空白列表示该字段为空；内容无法解析时保留原因并终止当前操作。
-     *
-     * @param raw 数据库中的 JSON 文本，可以为空
-     * @param typeRef 目标类型
-     * @return 解析结果；空白文本返回 null
-     */
-    private <T> T readJson(String raw, TypeReference<T> typeRef) {
-        if (!StringUtils.hasText(raw)) {
-            return null;
-        }
-        try {
-            return objectMapper.readValue(raw, typeRef);
-        } catch (JacksonException exception) {
-            throw new IllegalStateException("人岗匹配结果无法读取", exception);
-        }
     }
 }

@@ -340,7 +340,7 @@ public class MessageServiceImpl implements MessageService {
                 }
                 // 2.执行原有短事务，提交成功后更新内存状态。
                 try {
-                    String toolCalls = objectMapper.writeValueAsString(generation.getToolCalls().values());
+                    List<ToolCallRecord> toolCalls = List.copyOf(generation.getToolCalls().values());
                     Boolean saved = transactionTemplate.execute(status -> {
                         if (conversationMapper.selectOwnedForUpdate(
                                 answer.getConversationId(),
@@ -474,8 +474,7 @@ public class MessageServiceImpl implements MessageService {
      * @return 带工具快照的消息响应
      */
     private MessageResponse convertToResponse(Message message) {
-        List<ToolCallRecord> toolCalls = message.getToolCalls() == null ? List.of()
-                : objectMapper.readerForListOf(ToolCallRecord.class).readValue(message.getToolCalls());
+        List<ToolCallRecord> toolCalls = message.getToolCalls() == null ? List.of() : message.getToolCalls();
         Integer role = message.getRole();
         return new MessageResponse(message.getId(), message.getConversationId(),
                 message.getUserId(), role, message.getContent(), toolCalls, message.getSequence(),

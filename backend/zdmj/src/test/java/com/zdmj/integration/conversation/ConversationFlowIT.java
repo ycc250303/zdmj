@@ -608,7 +608,7 @@ class ConversationFlowIT extends IntegrationTestBase {
             failed.countDown();
             throw new IllegalStateException("模拟取消保存失败");
         }).when(messages).finishAssistant(ArgumentMatchers.anyLong(), ArgumentMatchers.eq(user.getId()),
-                ArgumentMatchers.eq(id), ArgumentMatchers.eq("部分内容"), ArgumentMatchers.eq(4), ArgumentMatchers.eq("[]"));
+                ArgumentMatchers.eq(id), ArgumentMatchers.eq("部分内容"), ArgumentMatchers.eq(4), ArgumentMatchers.eq(List.of()));
         var subscription = messageService.createStream(actor, chatRequest(id, "问题")).subscribe(event -> delta.countDown());
         try {
             assertThat(delta.await(5, TimeUnit.SECONDS)).isTrue();
@@ -678,7 +678,7 @@ class ConversationFlowIT extends IntegrationTestBase {
             if (!release.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("等待终态事务释放超时");
             return rows;
         }).when(messages).finishAssistant(ArgumentMatchers.anyLong(), ArgumentMatchers.eq(user.getId()),
-                ArgumentMatchers.eq(id), ArgumentMatchers.anyString(), ArgumentMatchers.eq(2), ArgumentMatchers.eq("[]"));
+                ArgumentMatchers.eq(id), ArgumentMatchers.anyString(), ArgumentMatchers.eq(2), ArgumentMatchers.eq(List.of()));
         var completed = messageService.createStream(actor, chatRequest(id, "问题")).collectList().toFuture();
         try (var pool = Executors.newSingleThreadExecutor()) {
             assertThat(saving.await(5, TimeUnit.SECONDS)).isTrue();
@@ -741,7 +741,7 @@ class ConversationFlowIT extends IntegrationTestBase {
             }
             throw failure;
         }).when(messages).finishAssistant(ArgumentMatchers.anyLong(), ArgumentMatchers.anyLong(),
-                ArgumentMatchers.anyLong(), ArgumentMatchers.anyString(), ArgumentMatchers.anyInt(), ArgumentMatchers.anyString());
+                ArgumentMatchers.anyLong(), ArgumentMatchers.anyString(), ArgumentMatchers.anyInt(), ArgumentMatchers.anyList());
 
         var flow = messageService.createStream(new CurrentActor(user.getId()), chatRequest(id, "问题"));
         assertThat(flow.blockLast(Duration.ofSeconds(5)).event()).isEqualTo("error");
@@ -754,7 +754,7 @@ class ConversationFlowIT extends IntegrationTestBase {
         assertThat(answer.getToolCalls()).isNull();
         assertThat(jdbc.queryForObject("SELECT message_count FROM conversations WHERE id=?", Integer.class, id)).isEqualTo(2);
         Mockito.verify(messages).finishAssistant(answer.getId(), user.getId(), id,
-                ExternalAiStubConfig.FIXED_REPLY, 2, "[]");
+                ExternalAiStubConfig.FIXED_REPLY, 2, List.of());
         conversationService.delete(new CurrentActor(user.getId()), id);
     }
 
