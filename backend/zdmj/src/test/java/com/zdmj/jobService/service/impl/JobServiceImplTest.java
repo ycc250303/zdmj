@@ -42,7 +42,6 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -409,7 +408,7 @@ class JobServiceImplTest {
     }
 
     @Test
-    void getMyPage_shouldFilterByCurrentUserAndNormalizeQuery() {
+    void getMyPage_shouldFilterByCurrentUserWithoutChangingQuery() {
         JobPageQueryDTO query = new JobPageQueryDTO();
         query.setJobName("  Java  ");
         Page<JobListItemResponse> mpPage = new Page<>(1, 20);
@@ -422,7 +421,7 @@ class JobServiceImplTest {
 
         ArgumentCaptor<JobPageQueryDTO> queryCaptor = ArgumentCaptor.forClass(JobPageQueryDTO.class);
         verify(jobMapper).selectJobPage(any(Page.class), queryCaptor.capture(), eq(actor.userId()));
-        assertEquals("Java", queryCaptor.getValue().getJobName());
+        assertEquals("  Java  ", queryCaptor.getValue().getJobName());
     }
 
     @Test
@@ -472,7 +471,7 @@ class JobServiceImplTest {
     }
 
     @Test
-    void getDetail_getPage_profile_shouldTrimAndNullifyEmptyFilters() {
+    void getPage_shouldPreserveOriginalFiltersAndUseNormalizedPagination() {
         JobPageQueryDTO query = new JobPageQueryDTO();
         query.setPage(2);
         query.setLimit(10);
@@ -494,97 +493,21 @@ class JobServiceImplTest {
         assertEquals(2, pageCaptor.getValue().getCurrent());
         assertEquals(10, pageCaptor.getValue().getSize());
         JobPageQueryDTO normalized = captor.getValue();
-        assertEquals("ACME", normalized.getCompanyName());
-        assertEquals("Java", normalized.getJobName());
-        assertNull(normalized.getCompanySizes());
-        assertNull(normalized.getIndustries());
-        assertNull(normalized.getFundingTypes());
+        assertEquals("  ACME  ", normalized.getCompanyName());
+        assertEquals("  Java  ", normalized.getJobName());
+        assertEquals(List.of(), normalized.getCompanySizes());
+        assertEquals(List.of(), normalized.getIndustries());
+        assertEquals(List.of(), normalized.getFundingTypes());
     }
 
     @Test
-    void getPage_whenSalaryTypeWithoutEmployment_shouldSetResolvedSalaryType() {
+    void 岗位查询_未指定用工类型且薪资类型越界_拒绝查询() {
         JobPageQueryDTO query = new JobPageQueryDTO();
-        query.setSalaryType(3);
-        query.setFilterSalaryMin(200000);
-        query.setFilterSalaryMax(500000);
-        Page<JobListItemResponse> mpPage = new Page<>(1, 20);
-        mpPage.setRecords(List.of());
-        mpPage.setTotal(0);
-        doReturn(mpPage).when(jobMapper).selectJobPage(any(Page.class), any(JobPageQueryDTO.class), any());
+        query.setSalaryType(4);
 
-        jobService.getPage(query);
-
-        ArgumentCaptor<JobPageQueryDTO> captor = ArgumentCaptor.forClass(JobPageQueryDTO.class);
-        verify(jobMapper).selectJobPage(any(Page.class), captor.capture(), isNull());
-        JobPageQueryDTO normalized = captor.getValue();
-        assertNull(normalized.getEmployment());
-        assertEquals(3, normalized.getResolvedSalaryType());
-        assertEquals(200000, normalized.getFilterSalaryMin());
-        assertEquals(500000, normalized.getFilterSalaryMax());
-    }
-
-    @Test
-    void getPage_whenEmploymentSet_shouldClearResolvedSalaryTypeAndKeepSalaryRange() {
-        JobPageQueryDTO query = new JobPageQueryDTO();
-        query.setEmployment(JobEmploymentEnum.FULL_TIME);
-        query.setSalaryType(2);
-        query.setFilterSalaryMin(15000);
-        query.setFilterSalaryMax(30000);
-        Page<JobListItemResponse> mpPage = new Page<>(1, 20);
-        mpPage.setRecords(List.of());
-        mpPage.setTotal(0);
-        doReturn(mpPage).when(jobMapper).selectJobPage(any(Page.class), any(JobPageQueryDTO.class), any());
-
-        jobService.getPage(query);
-
-        ArgumentCaptor<JobPageQueryDTO> captor = ArgumentCaptor.forClass(JobPageQueryDTO.class);
-        verify(jobMapper).selectJobPage(any(Page.class), captor.capture(), isNull());
-        JobPageQueryDTO normalized = captor.getValue();
-        assertEquals(JobEmploymentEnum.FULL_TIME, normalized.getEmployment());
-        assertNull(normalized.getResolvedSalaryType());
-        assertEquals(Boolean.TRUE, normalized.getFullTimeEmployment());
-        assertEquals(15000, normalized.getFilterSalaryMin());
-        assertEquals(30000, normalized.getFilterSalaryMax());
-    }
-
-    @Test
-    void getPage_whenInternEmployment_shouldSetResolvedSalaryTypeOne() {
-        JobPageQueryDTO query = new JobPageQueryDTO();
-        query.setEmployment(JobEmploymentEnum.INTERN);
-        Page<JobListItemResponse> mpPage = new Page<>(1, 20);
-        mpPage.setRecords(List.of());
-        mpPage.setTotal(0);
-        doReturn(mpPage).when(jobMapper).selectJobPage(any(Page.class), any(JobPageQueryDTO.class), any());
-
-        jobService.getPage(query);
-
-        ArgumentCaptor<JobPageQueryDTO> captor = ArgumentCaptor.forClass(JobPageQueryDTO.class);
-        verify(jobMapper).selectJobPage(any(Page.class), captor.capture(), isNull());
-        JobPageQueryDTO normalized = captor.getValue();
-        assertEquals(JobEmploymentEnum.INTERN, normalized.getEmployment());
-        assertEquals(1, normalized.getResolvedSalaryType());
-        assertNull(normalized.getFullTimeEmployment());
-    }
-
-    @Test
-    void getPage_whenSalaryRangeWithoutType_shouldStripSalaryFilters() {
-        JobPageQueryDTO query = new JobPageQueryDTO();
-        query.setFilterSalaryMin(10000);
-        query.setFilterSalaryMax(20000);
-        Page<JobListItemResponse> mpPage = new Page<>(1, 20);
-        mpPage.setRecords(List.of());
-        mpPage.setTotal(0);
-        doReturn(mpPage).when(jobMapper).selectJobPage(any(Page.class), any(JobPageQueryDTO.class), any());
-
-        jobService.getPage(query);
-
-        ArgumentCaptor<JobPageQueryDTO> captor = ArgumentCaptor.forClass(JobPageQueryDTO.class);
-        verify(jobMapper).selectJobPage(any(Page.class), captor.capture(), isNull());
-        JobPageQueryDTO normalized = captor.getValue();
-        assertNull(normalized.getEmployment());
-        assertNull(normalized.getResolvedSalaryType());
-        assertNull(normalized.getFilterSalaryMin());
-        assertNull(normalized.getFilterSalaryMax());
+        BusinessException ex = assertThrows(BusinessException.class, () -> jobService.getPage(query));
+        assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), ex.getCode());
+        verify(jobMapper, never()).selectJobPage(any(Page.class), any(JobPageQueryDTO.class), any());
     }
 
     @Test

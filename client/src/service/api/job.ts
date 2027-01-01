@@ -18,43 +18,13 @@ export function fetchGetJobDetail(id: number | string) {
   return request<JobApi.JobListItem>({ url: `/jobs/${id}`, method: 'get' });
 }
 
-/**
- * 查询岗位列表（分页）
- * 后端：GET /jobs?page=&limit=&companySizes=[..]&fundingTypes=[..]&industries=[..]&...
- *
- * 关键点：
- *  1. 使用 params 而非 data 传递查询参数（GET 请求参数必须放 query string）
- *  2. 数组参数后端 JobPageQueryDTO.parseRawList 要求是 JSON 字符串形式（如 "[1,2,3]"），
- *     因此对数组字段在此处统一 JSON.stringify 一次。
- */
+/** 分页查询岗位，多选条件按同名参数传递，例如 companySizes=1&companySizes=2。 */
 export function fetchGetJobPage(query: JobApi.JobPageQuery) {
-  const params: Record<string, any> = {};
-
-  // 普通字段直接透传
-  if (query.page !== undefined) params.page = query.page;
-  if (query.limit !== undefined) params.limit = query.limit;
-  if (query.companyName) params.companyName = query.companyName;
-  if (query.employment) params.employment = query.employment;
-  if (query.salaryType !== undefined) params.salaryType = query.salaryType;
-  if (query.filterSalaryMin !== undefined) params.filterSalaryMin = query.filterSalaryMin;
-  if (query.filterSalaryMax !== undefined) params.filterSalaryMax = query.filterSalaryMax;
-  if (query.jobName) params.jobName = query.jobName;
-
-  // 数组字段：转换为 JSON 字符串，匹配后端 parseRawList 解析逻辑
-  if (query.companySizes && query.companySizes.length > 0) {
-    params.companySizes = JSON.stringify(query.companySizes);
-  }
-  if (query.fundingTypes && query.fundingTypes.length > 0) {
-    params.fundingTypes = JSON.stringify(query.fundingTypes);
-  }
-  if (query.industries && query.industries.length > 0) {
-    params.industries = JSON.stringify(query.industries);
-  }
-
   return request<JobApi.PageResponse<JobApi.JobListItem>>({
     url: '/jobs',
     method: 'get',
-    params
+    params: query,
+    paramsSerializer: { indexes: null }
   });
 }
 

@@ -1,13 +1,21 @@
 package com.zdmj.jobService.controller;
 
-import org.springframework.beans.PropertyAccessException;
-import org.springframework.validation.BindingResult;
-import org.springframework.validation.DefaultBindingErrorProcessor;
+import com.zdmj.common.context.CurrentActor;
+import com.zdmj.common.model.CreateGroup;
+import com.zdmj.common.model.PageDTO;
+import com.zdmj.common.model.Result;
+import com.zdmj.common.model.UpdateGroup;
+import com.zdmj.jobService.dto.JobListItemResponse;
+import com.zdmj.jobService.dto.JobPageQueryDTO;
+import com.zdmj.jobService.dto.JobRequest;
+import com.zdmj.jobService.dto.JobResponse;
+import com.zdmj.jobService.service.JobService;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import lombok.RequiredArgsConstructor;
 import org.springframework.validation.annotation.Validated;
-import org.springframework.web.bind.WebDataBinder;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.InitBinder;
 import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -15,24 +23,6 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
-
-import com.zdmj.common.context.CurrentActor;
-import com.zdmj.common.exception.BusinessException;
-import com.zdmj.common.model.CreateGroup;
-
-import java.util.List;
-import com.zdmj.common.model.PageDTO;
-import com.zdmj.common.model.Result;
-import com.zdmj.common.model.UpdateGroup;
-import com.zdmj.jobService.dto.JobListItemResponse;
-import com.zdmj.jobService.dto.JobRequest;
-import com.zdmj.jobService.dto.JobResponse;
-import com.zdmj.jobService.dto.JobPageQueryDTO;
-import com.zdmj.jobService.enums.JobEmploymentEnum;
-import com.zdmj.jobService.service.JobService;
-import io.swagger.v3.oas.annotations.Parameter;
-import io.swagger.v3.oas.annotations.tags.Tag;
-import lombok.RequiredArgsConstructor;
 
 /**
  * 岗位信息控制器
@@ -44,36 +34,6 @@ import lombok.RequiredArgsConstructor;
 public class JobController {
 
     private final JobService jobService;
-
-    /**
-     * 查询参数绑定岗位列表条件。{@code resolvedSalaryType} 与 {@code fullTimeEmployment} 由服务计算，不接受请求传入。
-     * 查询字段不合法时抛出参数校验错误。
-     *
-     * @param binder 当前请求的数据绑定器
-     */
-    @InitBinder("jobPageQuery")
-    public void initJobPageQueryBinder(WebDataBinder binder) {
-        binder.setDisallowedFields("resolvedSalaryType", "fullTimeEmployment");
-        binder.registerCustomEditor(Integer.class, "page", JobPageQueryDTO.integerEditor("page"));
-        binder.registerCustomEditor(Integer.class, "limit", JobPageQueryDTO.integerEditor("limit"));
-        binder.registerCustomEditor(Integer.class, "salaryType", JobPageQueryDTO.integerEditor("salaryType"));
-        binder.registerCustomEditor(Integer.class, "filterSalaryMin", JobPageQueryDTO.integerEditor("filterSalaryMin"));
-        binder.registerCustomEditor(Integer.class, "filterSalaryMax", JobPageQueryDTO.integerEditor("filterSalaryMax"));
-        binder.registerCustomEditor(List.class, "companySizes", JobPageQueryDTO.listEditor("companySizes", true));
-        binder.registerCustomEditor(List.class, "fundingTypes", JobPageQueryDTO.listEditor("fundingTypes", true));
-        binder.registerCustomEditor(List.class, "industries", JobPageQueryDTO.listEditor("industries", false));
-        binder.registerCustomEditor(JobEmploymentEnum.class, "employment", JobPageQueryDTO.employmentEditor());
-        binder.setBindingErrorProcessor(new DefaultBindingErrorProcessor() {
-            @Override
-            public void processPropertyAccessException(PropertyAccessException ex, BindingResult bindingResult) {
-                if (ex.getCause() instanceof BusinessException businessException) {
-                    throw businessException;
-                }
-                super.processPropertyAccessException(ex, bindingResult);
-            }
-        });
-    }
-
     /**
      * 查询岗位详情
      * 
@@ -86,15 +46,13 @@ public class JobController {
     }
 
     /**
-     * 查询岗位列表（查询参数绑定 {@link JobPageQueryDTO}）
-     * <p>请求示例：</p>
-     * <pre>{@code
-     * GET /jobs?page=1&limit=20&companySizes=[1,2,3]&fundingTypes=[1,2]&industries=["互联网","企业服务"]
-     *     &companyName=某科技公司&employment=INTERN&salaryType=2&filterSalaryMin=200&filterSalaryMax=500&jobName=后端
-     * }</pre>
+     * 分页查询所有岗位，多选条件使用同名参数，例如 {@code /jobs?companySizes=1&companySizes=2}。
+     *
+     * @param query 岗位列表查询条件
+     * @return 全部可见岗位的分页结果
      */
     @GetMapping
-    public Result<PageDTO<JobListItemResponse>> getPage(@ModelAttribute("jobPageQuery") JobPageQueryDTO query) {
+    public Result<PageDTO<JobListItemResponse>> getPage(@ModelAttribute JobPageQueryDTO query) {
         return Result.success("查询岗位列表成功", jobService.getPage(query));
     }
 
@@ -108,7 +66,7 @@ public class JobController {
     @GetMapping("/me")
     public Result<PageDTO<JobListItemResponse>> getMyPage(
             @Parameter(hidden = true) CurrentActor actor,
-            @ModelAttribute("jobPageQuery") JobPageQueryDTO query) {
+            @ModelAttribute JobPageQueryDTO query) {
         return Result.success("查询我的岗位成功", jobService.getMyPage(actor, query));
     }
 

@@ -24,7 +24,7 @@ const filterForm = reactive({
   jobName: '',
   companyName: '',
   employment: null as JobApi.JobPageQuery['employment'] | null,
-  salaryType: null as number | null,
+  salaryType: null as JobApi.JobPageQuery['salaryType'] | null,
   filterSalaryMin: null as number | null,
   filterSalaryMax: null as number | null,
   industries: [] as string[]

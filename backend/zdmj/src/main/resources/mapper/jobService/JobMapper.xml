@@ -68,12 +68,21 @@
         <if test="q.industries != null and q.industries.size() &gt; 0"> AND ( <foreach
                 collection="q.industries" item="ind" separator=" OR "> (c.industries IS NOT NULL AND
         c.industries::jsonb @> jsonb_build_array(CAST(#{ind} AS TEXT))) </foreach> ) </if>
-        <if test="q.companyName != null and q.companyName != ''"> AND (j.company_name LIKE '%' || CAST(#{q.companyName} AS TEXT) || '%' OR c.name LIKE '%' || CAST(#{q.companyName} AS TEXT) || '%') </if>
-        <if test="q.fullTimeEmployment != null and q.fullTimeEmployment"> AND j.salary_type IN (2, 3) </if>
-        <if test="q.resolvedSalaryType != null and (q.fullTimeEmployment == null or !q.fullTimeEmployment)"> AND j.salary_type = #{q.resolvedSalaryType} </if>
-        <if test="q.filterSalaryMin != null and (q.fullTimeEmployment != null or q.resolvedSalaryType != null)"> AND j.salary_min &gt;= #{q.filterSalaryMin} </if>
-        <if test="q.filterSalaryMax != null and (q.fullTimeEmployment != null or q.resolvedSalaryType != null)"> AND j.salary_max &lt;= #{q.filterSalaryMax} </if>
-        <if test="q.jobName != null and q.jobName != ''"> AND j.job_name LIKE '%' || CAST(#{q.jobName} AS TEXT) || '%' </if>
+        <bind name="companyName" value="q.companyName == null ? null : q.companyName.trim()" />
+        <bind name="jobName" value="q.jobName == null ? null : q.jobName.trim()" />
+        <if test="companyName != null and companyName != ''">
+            AND (j.company_name LIKE '%' || #{companyName} || '%' OR c.name LIKE '%' || #{companyName} || '%')
+        </if>
+        <if test="q.employment != null or q.salaryType != null">
+            <choose>
+                <when test="q.employment == @com.zdmj.jobService.enums.JobEmploymentEnum@INTERN"> AND j.salary_type = 1 </when>
+                <when test="q.employment == @com.zdmj.jobService.enums.JobEmploymentEnum@FULL_TIME"> AND j.salary_type IN (2, 3) </when>
+                <otherwise> AND j.salary_type = #{q.salaryType} </otherwise>
+            </choose>
+            <if test="q.filterSalaryMin != null"> AND j.salary_min &gt;= #{q.filterSalaryMin} </if>
+            <if test="q.filterSalaryMax != null"> AND j.salary_max &lt;= #{q.filterSalaryMax} </if>
+        </if>
+        <if test="jobName != null and jobName != ''"> AND j.job_name LIKE '%' || #{jobName} || '%' </if>
     </sql>
 
     <select id="selectDetailById" resultMap="JobDetailDTOMap">

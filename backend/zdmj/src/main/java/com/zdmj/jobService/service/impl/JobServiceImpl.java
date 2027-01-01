@@ -19,7 +19,6 @@ import com.zdmj.jobService.dto.JobRequest;
 import com.zdmj.jobService.dto.JobResponse;
 import com.zdmj.jobService.entity.Company;
 import com.zdmj.jobService.entity.Job;
-import com.zdmj.jobService.enums.JobEmploymentEnum;
 import com.zdmj.jobService.mapper.CompanyMapper;
 import com.zdmj.jobService.mapper.JobMapper;
 import jakarta.validation.ConstraintViolation;
@@ -174,58 +173,33 @@ public class JobServiceImpl implements JobService {
      * @return 岗位分页结果
      */
     private PageDTO<JobListItemResponse> selectPage(Long userId, JobPageQueryDTO query) {
-        // 1. 读取查询条件
         JobPageQueryDTO q = query != null ? query : new JobPageQueryDTO();
         PageParameters paging = PageRequests.normalize(q.getPage(), q.getLimit());
-
-        q.setCompanySizes(emptyToNull(q.getCompanySizes()));
-        q.setFundingTypes(emptyToNull(q.getFundingTypes()));
-        q.setIndustries(emptyToNull(q.getIndustries()));
-        q.setCompanyName(StringUtils.hasText(q.getCompanyName()) ? q.getCompanyName().trim() : null);
-        q.setJobName(StringUtils.hasText(q.getJobName()) ? q.getJobName().trim() : null);
-        resolveSalaryQuery(q);
-
+        validateSalaryQuery(q);
         return PageDTO.from(jobMapper.selectJobPage(PageRequests.toPage(paging), q, userId));
     }
 
     /**
-     * 解析薪资查询条件，设置薪资范围和用工类型
-     * 
-     * @param q 查询条件
+     * 校验岗位薪资筛选条件，未指定单位时忽略薪资区间，无返回值。
+     *
+     * @param query 岗位查询条件
+     * @throws BusinessException 薪资类型无效或下限超过上限
      */
-    private static void resolveSalaryQuery(JobPageQueryDTO q) {
-        q.setFullTimeEmployment(null);
-        if (q.getEmployment() != null) {
-            if (q.getEmployment() == JobEmploymentEnum.INTERN) {
-                q.setResolvedSalaryType(1);
-            } else {
-                q.setResolvedSalaryType(null);
-                q.setFullTimeEmployment(true);
+    private static void validateSalaryQuery(JobPageQueryDTO query) {
+        if (query.getEmployment() == null) {
+            Integer type = query.getSalaryType();
+            if (type == null) {
+                return;
             }
-        } else if (q.getSalaryType() != null) {
-            int type = q.getSalaryType();
             if (type < 1 || type > 3) {
                 throw new BusinessException(ErrorCode.VALIDATION_ERROR, "salaryType 必须为 1、2 或 3");
             }
-            q.setResolvedSalaryType(type);
-        } else {
-            q.setResolvedSalaryType(null);
         }
-        if (q.getEmployment() == null && q.getResolvedSalaryType() == null
-                && !Boolean.TRUE.equals(q.getFullTimeEmployment())) {
-            q.setFilterSalaryMin(null);
-            q.setFilterSalaryMax(null);
-        } else {
-            Integer min = q.getFilterSalaryMin();
-            Integer max = q.getFilterSalaryMax();
-            if (min != null && max != null && min > max) {
-                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "最低薪资不能大于最高薪资");
-            }
+        Integer min = query.getFilterSalaryMin();
+        Integer max = query.getFilterSalaryMax();
+        if (min != null && max != null && min > max) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "最低薪资不能大于最高薪资");
         }
-    }
-
-    private static <T> List<T> emptyToNull(List<T> list) {
-        return list == null || list.isEmpty() ? null : list;
     }
 
     /**
