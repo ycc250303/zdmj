@@ -146,7 +146,7 @@ public class JobStudentMatchServiceImpl implements JobStudentMatchService {
         PageParameters paging = PageRequests.normalize(page, limit);
         IPage<JobStudentMatchListItemResponse> result =
                 matchMapper.selectMyMatchPage(PageRequests.toPage(paging), userId);
-        return PageDTO.from(result);
+        return PageRequests.toResponse(result);
     }
 
     @Override
@@ -214,7 +214,7 @@ public class JobStudentMatchServiceImpl implements JobStudentMatchService {
         JobStudentMatchResponse aiResult;
         try {
             aiResult = modelGateway.generateStructured(actor,
-                    new ModelRequest(userMessage, PromptSpec.of(promptName)), JobStudentMatchResponse.class);
+                    new ModelRequest(userMessage, new PromptSpec(promptName)), JobStudentMatchResponse.class);
         } catch (IllegalStateException e) {
             log.error("人岗匹配结构化输出解析失败 jobId={} userId={}", jobId, userId, e);
             throw new BusinessException(ErrorCode.MATCH_GENERATION_FAILED);

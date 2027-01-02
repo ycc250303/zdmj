@@ -389,7 +389,7 @@ public class KnowledgeRagServiceImpl implements KnowledgeRagService {
         try {
             queryText = modelGateway.generate(
                     actor,
-                    new ModelRequest(rawText, PromptSpec.of(PromptName.KNOWLEDGEBASE_QUERY_REWRITE.key())));
+                    new ModelRequest(rawText, new PromptSpec(PromptName.KNOWLEDGEBASE_QUERY_REWRITE.key())));
         } catch (BusinessException exception) {
             throw new BusinessException(exception.getErrorCode(), exception.getErrorCode().getMessage(), exception);
         } catch (IllegalArgumentException | IllegalStateException | NullPointerException exception) {

@@ -95,7 +95,7 @@ public class ContractProbeController {
     Result<PageDTO<ConversationResponse>> serialization() {
         var conversation = new ConversationResponse(7L, 1L, "求职准备", null, 0L, 2,
                 LocalDateTime.of(2024, 9, 1, 8, 30, 0));
-        return Result.success(PageDTO.of(List.of(conversation), 1, 2, 20));
+        return Result.success(new PageDTO<>(List.of(conversation), 1, 2, 20, 1));
     }
 
     @GetMapping("/time")

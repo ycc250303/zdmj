@@ -1,5 +1,6 @@
 package com.zdmj.agentService.dto;
 
+import com.zdmj.conversationService.dto.ToolCallRecord;
 import org.springframework.util.Assert;
 
 /**
@@ -16,14 +17,5 @@ public record AgentEvent(String text, ToolCallRecord toolCall) {
      */
     public AgentEvent {
         Assert.isTrue((text == null) != (toolCall == null), "事件必须且只能携带正文或工具记录");
-    }
-
-    /**
-     * 创建回答增量，保留空格及换行。
-     * @param text 模型生成的文本片段
-     * @return 正文事件
-     */
-    public static AgentEvent delta(String text) {
-        return new AgentEvent(text, null);
     }
 }

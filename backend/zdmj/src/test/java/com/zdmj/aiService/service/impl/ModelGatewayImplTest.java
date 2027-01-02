@@ -67,7 +67,7 @@ class ModelGatewayImplTest {
     @Test
     void 同步入口_身份缺失_立即抛出未登录异常() {
         ModelGatewayImpl gateway = gateway();
-        ModelRequest request = new ModelRequest("问题", PromptSpec.of("knowledgebase-query-rewrite"));
+        ModelRequest request = new ModelRequest("问题", new PromptSpec("knowledgebase-query-rewrite"));
 
         assertEquals(ErrorCode.USER_NOT_LOGIN, assertThrows(BusinessException.class,
                 () -> gateway.generate(null, request)).getErrorCode());
@@ -95,7 +95,7 @@ class ModelGatewayImplTest {
         ModelGatewayImpl gateway = gateway();
 
         BusinessException ex = assertThrows(BusinessException.class,
-                () -> gateway.generate(new CurrentActor(1L), new ModelRequest("hi", PromptSpec.of("knowledgebase-query-rewrite"))));
+                () -> gateway.generate(new CurrentActor(1L), new ModelRequest("hi", new PromptSpec("knowledgebase-query-rewrite"))));
 
         assertEquals(ErrorCode.USER_LLM_NOT_CONFIGURED.getCode(), ex.getCode());
         verify(clients, never()).buildUserModel(any(), any());
@@ -108,7 +108,7 @@ class ModelGatewayImplTest {
 
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> gateway.generateStructured(new CurrentActor(1L),
-                        new ModelRequest("resume", PromptSpec.of("resume-import-parse")), String.class));
+                        new ModelRequest("resume", new PromptSpec("resume-import-parse")), String.class));
 
         assertEquals(ErrorCode.USER_LLM_NOT_CONFIGURED.getCode(), ex.getCode());
         verify(clients, never()).buildUserModel(any(), any());
@@ -117,7 +117,7 @@ class ModelGatewayImplTest {
     @Test
     void operationParameters_whenMissing_shouldRejectBeforeBuildingClient() {
         ModelGatewayImpl gateway = gateway();
-        ModelRequest input = new ModelRequest("hi", PromptSpec.of("knowledgebase-query-rewrite"));
+        ModelRequest input = new ModelRequest("hi", new PromptSpec("knowledgebase-query-rewrite"));
 
         assertThrows(IllegalArgumentException.class,
                 () -> gateway.generateStructured(new CurrentActor(1L), input, null));
@@ -148,7 +148,7 @@ class ModelGatewayImplTest {
                 ObservationRegistry.NOOP, new AiObservations(new tools.jackson.databind.ObjectMapper(), false, "test", 20000));
 
         assertSame(model, gateway.getChatModel(actor));
-        assertEquals("reply", gateway.generate(actor, new ModelRequest("plain", PromptSpec.of("knowledgebase-query-rewrite"))));
+        assertEquals("reply", gateway.generate(actor, new ModelRequest("plain", new PromptSpec("knowledgebase-query-rewrite"))));
         assertSame(model, gateway.getChatModel(actor));
         var prompt = ArgumentCaptor.forClass(Prompt.class);
         verify(model).call(prompt.capture());
@@ -158,7 +158,7 @@ class ModelGatewayImplTest {
         verify(clients).buildUserModel(first.model(), first.apiKey());
         verify(clients, Mockito.times(2)).buildUserModel(updated.model(), updated.apiKey());
         assertEquals(ErrorCode.USER_LLM_NOT_CONFIGURED, assertThrows(BusinessException.class,
-                () -> gateway.generate(actor, new ModelRequest("deleted", PromptSpec.of("knowledgebase-query-rewrite")))).getErrorCode());
+                () -> gateway.generate(actor, new ModelRequest("deleted", new PromptSpec("knowledgebase-query-rewrite")))).getErrorCode());
     }
 
     private ModelGatewayImpl gateway() {

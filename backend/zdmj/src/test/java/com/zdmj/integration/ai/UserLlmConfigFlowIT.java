@@ -344,7 +344,7 @@ class UserLlmConfigFlowIT extends IntegrationTestBase {
                 Integer.class, actor.userId())).isZero();
         assertThat(JsonPath.<Boolean>read(ApiClient.requireOk(api.get(token, "/users/llm-config")),
                 "$.data.configured")).isFalse();
-        assertThatThrownBy(() -> gateway.generate(actor, new ModelRequest("hi", PromptSpec.of("knowledgebase-query-rewrite"))))
+        assertThatThrownBy(() -> gateway.generate(actor, new ModelRequest("hi", new PromptSpec("knowledgebase-query-rewrite"))))
                 .isInstanceOfSatisfying(BusinessException.class,
                         failure -> assertThat(failure.getErrorCode()).isEqualTo(ErrorCode.USER_LLM_NOT_CONFIGURED));
         assertThatThrownBy(() -> gateway.getChatModel(actor))
@@ -541,7 +541,7 @@ class UserLlmConfigFlowIT extends IntegrationTestBase {
 
     private void assertReplies(String expected) {
         realConfigChecker.requireConfig(actor);
-        assertThat(gateway.generate(actor, new ModelRequest("hi", PromptSpec.of("knowledgebase-query-rewrite")))).isEqualTo(expected);
+        assertThat(gateway.generate(actor, new ModelRequest("hi", new PromptSpec("knowledgebase-query-rewrite")))).isEqualTo(expected);
         assertThat(gateway.getChatModel(actor).stream(new Prompt("hi"))
                 .map(reply -> reply.getResult().getOutput().getText()).collectList().block(Duration.ofSeconds(10))).containsExactly(expected);
     }

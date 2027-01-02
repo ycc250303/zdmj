@@ -1,12 +1,12 @@
 package com.zdmj.knowledgeService.service.impl;
 
+import com.zdmj.conversationService.dto.ConversationConfig;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.classic.spi.ThrowableProxyUtil;
 import ch.qos.logback.core.read.ListAppender;
 
 import tools.jackson.databind.ObjectMapper;
-import com.zdmj.agentService.dto.AgentRequest;
 import com.zdmj.agentService.tools.SearchKnowledgeTool;
 import com.zdmj.agentService.tools.AgentToolInterceptor;
 import com.alibaba.cloud.ai.graph.agent.interceptor.ToolCallRequest;
@@ -14,8 +14,6 @@ import com.alibaba.cloud.ai.graph.agent.interceptor.ToolCallResponse;
 import org.springframework.ai.chat.model.ToolContext;
 import com.zdmj.knowledgeService.service.EmbeddingService;
 import com.zdmj.modelService.service.ModelGateway;
-import com.zdmj.modelService.dto.ModelHistoryMessage;
-import com.zdmj.modelService.enums.ModelMessageRole;
 import com.zdmj.modelService.dto.ModelRequest;
 import com.zdmj.modelService.dto.PromptSpec;
 import com.zdmj.common.context.CurrentActor;
@@ -158,14 +156,15 @@ class KnowledgeRagServiceImplTest {
         });
         var service = new KnowledgeRagServiceImpl(embeddingService, ragConfig,
                 knowledgeDocumentMapper, knowledgeVectorMapper, modelGateway, observationRegistry, aiObservations);
-        var request = agentRequest(1L, "问题");
-        var round = new AgentToolInterceptor(actor, request, List.of(new SearchKnowledgeTool(service)),
+        var toolContext = new ToolContext(Map.of("actor", actor, "conversationId", 1L,
+                "config", new ConversationConfig(false, null)));
+        var round = new AgentToolInterceptor(actor, 1L, List.of(new SearchKnowledgeTool(service)),
                 record -> { }, observationRegistry, null);
         var callback = round.callbacks().getFirst();
         var call = new ToolCallRequest("search_knowledge", "{\"query\":\"问题\"}", "id", Map.of());
         var subscription = Mono.fromCallable(() -> round.interceptToolCall(call, input ->
                 ToolCallResponse.success(input.getToolCallId(), input.getToolName(),
-                        callback.call(input.getArguments(), new ToolContext(Map.of("actor", actor, "request", request))))))
+                        callback.call(input.getArguments(), toolContext))))
                 .subscribeOn(Schedulers.boundedElastic())
                 .subscribe(ignored -> { }, ignored -> { });
         try {
@@ -245,7 +244,7 @@ class KnowledgeRagServiceImplTest {
     void 普通检索保留查询改写并返回命中正文() {
         actor = new CurrentActor(403L);
         ragConfig.getRewrite().setEnabled(true);
-        when(modelGateway.generate(same(actor), eq(new ModelRequest("raw question", PromptSpec.of("knowledgebase-query-rewrite")))))
+        when(modelGateway.generate(same(actor), eq(new ModelRequest("raw question", new PromptSpec("knowledgebase-query-rewrite")))))
                 .thenReturn("rewritten question");
 
         when(embeddingService.embed(List.of("raw question", "rewritten question")))
@@ -378,7 +377,7 @@ class KnowledgeRagServiceImplTest {
     void retrieveRankedRewriteEnabled_shouldSearchRawAndRewrittenThenMerge() {
         actor = new CurrentActor(407L);
         ragConfig.getRewrite().setEnabled(true);
-        when(modelGateway.generate(same(actor), eq(new ModelRequest("raw question", PromptSpec.of("knowledgebase-query-rewrite")))))
+        when(modelGateway.generate(same(actor), eq(new ModelRequest("raw question", new PromptSpec("knowledgebase-query-rewrite")))))
                 .thenReturn("rewritten question");
         mockVectors(0.3f, 0.4f);
 
@@ -410,7 +409,7 @@ class KnowledgeRagServiceImplTest {
     void retrieveRankedShortQuery_shouldRewriteBecauseDualPathKeepsOriginal() {
         actor = new CurrentActor(408L);
         ragConfig.getRewrite().setEnabled(true);
-        when(modelGateway.generate(same(actor), eq(new ModelRequest("Java", PromptSpec.of("knowledgebase-query-rewrite")))))
+        when(modelGateway.generate(same(actor), eq(new ModelRequest("Java", new PromptSpec("knowledgebase-query-rewrite")))))
                 .thenReturn("Java 后端开发");
         mockVectors(0.3f, 0.4f);
 
@@ -788,12 +787,5 @@ class KnowledgeRagServiceImplTest {
 
     private static KnowledgeHit hit(long documentId, int chunk, String text) {
         return new KnowledgeHit(documentId * 10 + chunk, documentId, chunk, text, 0.9, null, null, null);
-    }
-
-    private static AgentRequest agentRequest(Long conversationId, String message) {
-        return new AgentRequest(conversationId, message,
-                List.of(new ModelHistoryMessage(ModelMessageRole.USER, "之前的任务"),
-                        new ModelHistoryMessage(ModelMessageRole.ASSISTANT, "部分回复")),
-                null, false);
     }
 }

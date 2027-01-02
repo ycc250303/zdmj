@@ -46,7 +46,7 @@ public final class JobRoleDetectionServiceImpl implements JobRoleDetectionServic
         }
 
         JobRoleModelResponse result = modelGateway.generateStructured(actor,
-                new ModelRequest(text, PromptSpec.of(PromptName.JOB_DETECT.key())), JobRoleModelResponse.class);
+                new ModelRequest(text, new PromptSpec(PromptName.JOB_DETECT.key())), JobRoleModelResponse.class);
         if (result == null || !StringUtils.hasText(result.roleCode())) {
             throw new IllegalStateException("模型未返回岗位方向");
         }

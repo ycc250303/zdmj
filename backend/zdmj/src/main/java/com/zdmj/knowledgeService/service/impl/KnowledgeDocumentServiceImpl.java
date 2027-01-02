@@ -159,7 +159,7 @@ public class KnowledgeDocumentServiceImpl implements KnowledgeDocumentService {
     public PageDTO<KnowledgeDocumentResponse> page(CurrentActor actor, Integer page, Integer limit) {
         var result = knowledgeDocumentMapper.pageOwned(
                 PageRequests.toPage(PageRequests.normalize(page, limit)), actor.userId());
-        return PageDTO.from(result, result.getRecords().stream().map(this::toView).toList());
+        return PageRequests.toResponse(result, result.getRecords().stream().map(this::toView).toList());
     }
 
     /**

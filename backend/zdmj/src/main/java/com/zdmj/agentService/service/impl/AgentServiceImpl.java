@@ -4,27 +4,23 @@ import com.alibaba.cloud.ai.graph.agent.ReactAgent;
 import com.alibaba.cloud.ai.graph.agent.hook.modelcalllimit.ModelCallLimitExceededException;
 import com.alibaba.cloud.ai.graph.agent.hook.modelcalllimit.ModelCallLimitHook;
 import com.zdmj.agentService.dto.AgentEvent;
-import com.zdmj.agentService.dto.AgentRequest;
+import com.zdmj.agentService.dto.ChatStreamRequest;
+import com.zdmj.agentService.service.AgentContextService;
 import com.zdmj.agentService.service.AgentService;
-import com.zdmj.agentService.enums.ToolCallStatus;
-import com.zdmj.agentService.tools.AgentTool;
 import com.zdmj.agentService.tools.AgentToolInterceptor;
 import com.zdmj.common.context.AiObservations;
 import com.zdmj.common.context.CurrentActor;
+import com.zdmj.conversationService.dto.GenerationSnapshot;
+import com.zdmj.conversationService.enums.ToolCallStatus;
 import com.zdmj.modelService.service.ModelGateway;
-import com.zdmj.modelService.service.PromptService;
 import io.micrometer.observation.Observation;
 import io.micrometer.observation.ObservationRegistry;
 import io.micrometer.observation.contextpropagation.ObservationThreadLocalAccessor;
 import java.time.Duration;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeoutException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.ai.chat.messages.AssistantMessage;
-import org.springframework.ai.chat.messages.Message;
-import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.template.NoOpTemplateRenderer;
 import org.springframework.ai.tool.execution.DefaultToolExecutionExceptionProcessor;
 import org.springframework.stereotype.Service;
@@ -41,8 +37,7 @@ public class AgentServiceImpl implements AgentService {
 
     private static final Duration ROUND_TIMEOUT = Duration.ofSeconds(180);
     private final ModelGateway modelGateway;
-    private final PromptService prompts;
-    private final List<AgentTool> tools;
+    private final AgentContextService contextService;
     private final ObservationRegistry registry;
     private final AiObservations observations;
 
@@ -50,11 +45,12 @@ public class AgentServiceImpl implements AgentService {
      * 每次订阅独立执行一轮对话，准备阶段和流式执行共用同一截止时间。
      *
      * @param actor   已认证的操作者
-     * @param request 本轮问题、历史及已授权的知识范围
+     * @param request 已校验归属的会话编号与当前问题
+     * @param snapshot 已提交的助手消息编号、历史和检索范围
      * @return 有序的工具状态和回答增量，取消时停止当前执行
      */
     @Override
-    public Flux<AgentEvent> streamAnswer(CurrentActor actor, AgentRequest request) {
+    public Flux<AgentEvent> streamAnswer(CurrentActor actor, ChatStreamRequest request, GenerationSnapshot snapshot) {
         return Flux.deferContextual(context -> {
             var parent = context.<Observation>getOrDefault(
                     ObservationThreadLocalAccessor.KEY, registry.getCurrentObservation());
@@ -63,7 +59,7 @@ public class AgentServiceImpl implements AgentService {
             var answer = observations.isCaptureContentEnabled() ? new StringBuilder() : null;
             // 1.总时限覆盖模型准备和全部工具循环，收到增量时不重新计时
             long deadline = System.nanoTime() + ROUND_TIMEOUT.toNanos();
-            return Flux.defer(() -> startRound(actor, request, agent))
+            return Flux.defer(() -> startRound(actor, request, snapshot, agent))
                     .subscribeOn(Schedulers.boundedElastic())
                     .timeout(Mono.delay(ROUND_TIMEOUT),
                             event -> Mono.delay(Duration.ofNanos(deadline - System.nanoTime())))
@@ -83,30 +79,19 @@ public class AgentServiceImpl implements AgentService {
      * 根据用户模型、会话授权范围和历史消息准备一轮 ReAct 执行。
      *
      * @param actor   服务端操作者
-     * @param request 本轮会话输入
+     * @param request 已校验归属的会话编号与当前问题
+     * @param snapshot 已提交的助手消息编号、历史和检索范围
      * @param observation 本轮 Agent 观测
      * @return 合并后的执行事件流
      */
-    private Flux<AgentEvent> startRound(CurrentActor actor, AgentRequest request, Observation observation) {
-        // 1.获取用户模型与提示词，关联本轮观测
+    private Flux<AgentEvent> startRound(CurrentActor actor, ChatStreamRequest request,
+            GenerationSnapshot snapshot, Observation observation) {
+        // 1.获取用户模型和本轮执行上下文
         var model = modelGateway.getChatModel(actor);
-        var prompt = prompts.getAgentSystemPrompt();
-        observations.associatePrompt(observation, prompt.name(), prompt.version());
-        // 2.每轮只准备一次工具和环境信息，保留原始系统模板供其他会话复用
-        var available = new ArrayList<AgentTool>();
-        var systemPrompt = new StringBuilder(prompt.system());
-        for (var tool : tools) {
-            var preparation = tool.prepareContext(actor, request);
-            if (preparation.available()) {
-                available.add(tool);
-            }
-            if (!preparation.context().isEmpty()) {
-                systemPrompt.append("\n\n").append(preparation.context());
-            }
-        }
+        var context = contextService.prepare(actor, request, snapshot, observation);
         var progress = Sinks.many().unicast().<AgentEvent>onBackpressureBuffer();
-        // 3.创建本轮工具执行控制与状态事件
-        var round = new AgentToolInterceptor(actor, request, available,
+        // 2.创建本轮工具执行控制与状态事件
+        var round = new AgentToolInterceptor(actor, request.conversationId(), context.tools(),
                 record -> {
                     if (record.status() == ToolCallStatus.LIMIT_EXCEEDED || record.status() == ToolCallStatus.TIMEOUT) {
                         observation.getContext().put(ToolCallStatus.class, record.status());
@@ -114,31 +99,27 @@ public class AgentServiceImpl implements AgentService {
                     progress.emitNext(new AgentEvent(null, record), Sinks.EmitFailureHandler.FAIL_FAST);
                 }, registry, observation);
 
-        // 4.配置由 ReactAgent 驱动的模型与工具循环
+        // 3.配置由 ReactAgent 驱动的模型与工具循环
         var agent = ReactAgent.builder().name("career_agent").model(model)
-                .systemPrompt(systemPrompt.toString())
+                .systemPrompt(context.systemPrompt())
                 .templateRenderer(new NoOpTemplateRenderer())
                 .observationRegistry(registry)
                 .hooks(ModelCallLimitHook.builder().runLimit(8).exitBehavior(ModelCallLimitHook.ExitBehavior.ERROR)
                         .build())
                 .tools(round.callbacks())
-                .toolContext(Map.of("actor", actor, "request", request))
+                .toolContext(Map.of("actor", actor, "conversationId", request.conversationId(), "config", snapshot.config()))
                 .interceptors(round)
                 .parallelToolExecution(false)
                 .toolExecutionExceptionProcessor(new DefaultToolExecutionExceptionProcessor(true))
                 .build();
 
-        // 5.按原顺序加载历史，再追加一次当前问题
-        List<Message> messages = new ArrayList<>();
-        request.history().forEach(item -> messages.add(item.toMessage()));
-        messages.add(new UserMessage(request.message()));
-        // 6.仅转发模型回答正文和工具事件，取消时终止当前工具
-        var replies = Mono.fromCallable(() -> agent.streamMessages(messages)).flatMapMany(events -> events)
+        // 4.仅转发模型回答正文和工具事件，取消时终止当前工具
+        var replies = Mono.fromCallable(() -> agent.streamMessages(context.messages())).flatMapMany(events -> events)
                 .ofType(AssistantMessage.class)
                 .filter(message -> !message.hasToolCalls())
                 .mapNotNull(AssistantMessage::getText)
                 .filter(text -> !text.isEmpty())
-                .map(AgentEvent::delta)
+                .map(text -> new AgentEvent(text, null))
                 .doOnComplete(() -> progress.emitComplete(Sinks.EmitFailureHandler.FAIL_FAST));
 
         return Flux.merge(progress.asFlux(), replies).doOnCancel(round::cancel);

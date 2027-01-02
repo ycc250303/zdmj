@@ -176,7 +176,7 @@ public class JobServiceImpl implements JobService {
         JobPageQueryDTO q = query != null ? query : new JobPageQueryDTO();
         PageParameters paging = PageRequests.normalize(q.getPage(), q.getLimit());
         validateSalaryQuery(q);
-        return PageDTO.from(jobMapper.selectJobPage(PageRequests.toPage(paging), q, userId));
+        return PageRequests.toResponse(jobMapper.selectJobPage(PageRequests.toPage(paging), q, userId));
     }
 
     /**

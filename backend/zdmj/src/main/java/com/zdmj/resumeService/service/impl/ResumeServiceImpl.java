@@ -248,7 +248,7 @@ public class ResumeServiceImpl implements ResumeService {
         try {
             parsed = modelGateway.generateStructured(
                     actor,
-                    new ModelRequest(sourceText, PromptSpec.of(PromptName.RESUME_IMPORT_PARSE.key())), ResumeImportParseResponse.class);
+                    new ModelRequest(sourceText, new PromptSpec(PromptName.RESUME_IMPORT_PARSE.key())), ResumeImportParseResponse.class);
         } catch (BusinessException e) {
             throw e;
         } catch (IllegalStateException e) {

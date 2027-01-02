@@ -29,23 +29,11 @@ public record PromptSpec(String name, Map<String, Object> variables) {
     }
 
     /**
-     * 创建无需额外变量的提示词配置，使用空映射表达无变量。
+     * 构造无额外变量的提示词配置。
      *
-     * @param name 提示词完整名称
-     * @return 变量映射为空的不可变提示词配置
+     * @param name 非空白的提示词完整名称
      */
-    public static PromptSpec of(String name) {
-        return new PromptSpec(name, Map.of());
-    }
-
-    /**
-     * 创建包含本次业务变量的提示词配置。
-     *
-     * @param name 提示词完整名称
-     * @param variables 非空的本次业务变量映射，允许映射内有空值
-     * @return 已复制变量映射的不可变提示词配置
-     */
-    public static PromptSpec of(String name, Map<String, Object> variables) {
-        return new PromptSpec(name, variables);
+    public PromptSpec(String name) {
+        this(name, Map.of());
     }
 }

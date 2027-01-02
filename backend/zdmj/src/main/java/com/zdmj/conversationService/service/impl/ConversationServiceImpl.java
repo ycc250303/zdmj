@@ -74,18 +74,18 @@ public class ConversationServiceImpl implements ConversationService {
     }
 
     /**
-     * 确认会话存在且属于当前用户。
+     * 确认会话存在且属于当前用户，无返回值。
      *
      * @param actor 已认证操作者，包含用户编号
      * @param id 会话编号
-     * @return 当前用户的会话编号和归属信息
      * @throws BusinessException 编号为空、会话不存在或无权访问
      */
-    public Conversation requireOwned(CurrentActor actor, Long id) {
+    @Override
+    public void requireOwned(CurrentActor actor, Long id) {
         if (id == null) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "会话ID不能为空");
         }
-        return checkOwner(actor, conversationMapper.selectIdentity(id));
+        checkOwner(actor, conversationMapper.selectIdentity(id));
     }
 
     /**
@@ -118,7 +118,7 @@ public class ConversationServiceImpl implements ConversationService {
         var result = conversationMapper.selectPage(PageRequests.toPage(PageRequests.normalize(page, limit)),
                 new LambdaQueryWrapper<Conversation>().eq(Conversation::getUserId, actor.userId())
                         .orderByDesc(Conversation::getUpdatedAt).orderByDesc(Conversation::getId));
-        return PageDTO.from(result, result.getRecords().stream().map(this::convertToResponse).toList());
+        return PageRequests.toResponse(result, result.getRecords().stream().map(this::convertToResponse).toList());
     }
 
     /**
