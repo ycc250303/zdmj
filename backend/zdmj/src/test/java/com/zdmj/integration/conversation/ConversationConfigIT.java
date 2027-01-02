@@ -3,12 +3,12 @@ package com.zdmj.integration.conversation;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.conversationService.dto.ConversationConfig;
-import com.zdmj.conversationService.dto.ChatStreamRequest;
+import com.zdmj.agentService.dto.ChatStreamRequest;
 import com.zdmj.conversationService.entity.Message;
 import com.zdmj.conversationService.mapper.ConversationMapper;
 import com.zdmj.conversationService.mapper.MessageMapper;
 import com.zdmj.conversationService.service.ConversationService;
-import com.zdmj.conversationService.service.MessageService;
+import com.zdmj.agentService.service.AgentChatService;
 import com.zdmj.knowledgeService.service.KnowledgeRagService;
 import com.zdmj.testsupport.ApiClient;
 import com.zdmj.testsupport.DatabaseCleaner;
@@ -62,7 +62,7 @@ class ConversationConfigIT extends IntegrationTestBase {
     @Autowired
     private ConversationService service;
     @Autowired
-    private MessageService messageService;
+    private AgentChatService agentChatService;
     @Autowired
     private TestUsers users;
     @Autowired
@@ -360,7 +360,7 @@ class ConversationConfigIT extends IntegrationTestBase {
     }
 
     private void send(CurrentActor actor, long id) {
-        messageService.createStream(actor, new ChatStreamRequest(id, "测试问题")).collectList().block(Duration.ofSeconds(10));
+        agentChatService.createStream(actor, new ChatStreamRequest(id, "测试问题")).collectList().block(Duration.ofSeconds(10));
     }
 
     /** 暂停首次锁定后的业务步骤，其他请求仍通过真实数据库连接竞争同一会话。 */

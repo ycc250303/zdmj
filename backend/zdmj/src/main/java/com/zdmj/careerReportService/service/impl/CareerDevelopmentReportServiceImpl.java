@@ -180,7 +180,7 @@ public class CareerDevelopmentReportServiceImpl
 
         CareerReportCheckResponse modelCheck = modelGateway.generateStructured(actor,
                 new ModelRequest(toJson(reportContent),
-                        PromptSpec.of(PromptName.CAREER_REPORT_INTEGRITY_CHECK.key())), CareerReportCheckResponse.class);
+                        new PromptSpec(PromptName.CAREER_REPORT_INTEGRITY_CHECK.key())), CareerReportCheckResponse.class);
         CareerReportCheckResponse check = mergeIntegrityChecks(local, modelCheck);
         Integer completenessScore = check.completenessScore();
         Integer status = Boolean.TRUE.equals(check.passed()) ? STATUS_CHECKED : STATUS_CHECK_FAILED;
@@ -251,7 +251,7 @@ public class CareerDevelopmentReportServiceImpl
         LlmReportPayload payload;
         try {
             payload = modelGateway.generateStructured(actor,
-                    new ModelRequest(message, PromptSpec.of(prompt, variables)), LlmReportPayload.class);
+                    new ModelRequest(message, new PromptSpec(prompt, variables)), LlmReportPayload.class);
         } catch (RuntimeException exception) {
             throw new BusinessException(failure, exception);
         }

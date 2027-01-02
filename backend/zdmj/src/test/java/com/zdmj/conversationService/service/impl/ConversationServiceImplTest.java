@@ -254,7 +254,7 @@ class ConversationServiceImplTest {
 
         when(conversationMapper.selectOwnedForUpdate(24L, 1L)).thenReturn(owned);
         conversationService.delete(actor, 24L);
-        verify(events).publishEvent(new ConversationDeletedEvent(actor, 24L));
+        verify(events).publishEvent(new ConversationDeletedEvent(24L));
 
         verify(conversationMapper).selectOwnedForUpdate(24L, 1L);
         verify(messageMapper).delete(any(Wrapper.class));

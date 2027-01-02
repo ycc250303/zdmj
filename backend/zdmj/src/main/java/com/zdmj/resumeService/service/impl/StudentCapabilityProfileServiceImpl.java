@@ -186,7 +186,7 @@ public class StudentCapabilityProfileServiceImpl implements StudentCapabilityPro
         StudentCapabilityAnalysis analysis;
         try {
             analysis = modelGateway.generateStructured(actor,
-                    new ModelRequest(sourceText, PromptSpec.of(promptName)), StudentCapabilityAnalysis.class);
+                    new ModelRequest(sourceText, new PromptSpec(promptName)), StudentCapabilityAnalysis.class);
         } catch (BusinessException e) {
             throw e;
         } catch (IllegalStateException e) {

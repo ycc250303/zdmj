@@ -6,8 +6,7 @@ import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.common.model.PageDTO;
 import com.zdmj.common.model.PageParameters;
 import com.zdmj.common.model.PageRequests;
-import com.zdmj.conversationService.dto.ConversationConfig;
-import com.zdmj.conversationService.dto.GenerationSnapshot;
+import com.zdmj.conversationService.dto.ConversationTurn;
 import com.zdmj.conversationService.dto.MessageHistory;
 import com.zdmj.conversationService.dto.MessageResponse;
 import com.zdmj.conversationService.dto.ToolCallRecord;
@@ -49,7 +48,7 @@ public class MessageServiceImpl implements MessageService {
      * @return 助手消息编号、写入前的历史和会话配置
      */
     @Override
-    public GenerationSnapshot beginGeneration(CurrentActor actor, Long conversationId, String questionText, int maxTurns) {
+    public ConversationTurn beginGeneration(CurrentActor actor, Long conversationId, String questionText, int maxTurns) {
         if (maxTurns <= 0) {
             throw new IllegalArgumentException("历史轮数必须为正数");
         }
@@ -70,7 +69,7 @@ public class MessageServiceImpl implements MessageService {
      * @param maxTurns 历史问题的最大轮数
      * @return 待提交的问答及历史快照
      */
-    private GenerationSnapshot insertMessages(Long conversationId, Long userId, String questionText, int maxTurns) {
+    private ConversationTurn insertMessages(Long conversationId, Long userId, String questionText, int maxTurns) {
         // 1.获取会话
         Conversation conversation = conversationMapper.selectOwnedForUpdate(conversationId, userId);
         if (conversation == null) {
@@ -119,30 +118,26 @@ public class MessageServiceImpl implements MessageService {
             }
         }
         // 7.保留行锁内读取的配置和当前问题写入前的历史
-        Long[] ids = conversation.getRagDocumentIds();
-        var config = new ConversationConfig(conversation.isUseSystemKnowledge(), ids == null ? null : List.of(ids));
-        return new GenerationSnapshot(answer.getId(), history, config);
+        return new ConversationTurn(answer.getId(), history, ConversationMapper.toConfig(conversation));
     }
 
     /**
-     * 将历史消息的角色与生成状态转换为对应枚举。
+     * 校验历史问答的角色和回复状态，提取消息角色与原文。
      *
      * @param message 历史问答记录
-     * @return 保留原文和状态的历史消息
+     * @return 已校验的历史消息
      */
     private MessageHistory toHistory(Message message) {
         var role = MessageRoleEnum.fromCode(message.getRole());
-        if (role == MessageRoleEnum.USER) {
-            return new MessageHistory(role, message.getContent(), null);
-        }
-        if (role != MessageRoleEnum.ASSISTANT) {
+        if (role == MessageRoleEnum.ASSISTANT) {
+            var state = MessageGenerationStatusEnum.fromCode(message.getGenerationStatus());
+            if (state == MessageGenerationStatusEnum.PROCESSING) {
+                throw new IllegalStateException("历史回复仍在生成");
+            }
+        } else if (role != MessageRoleEnum.USER) {
             throw new IllegalStateException("历史问答角色非法");
         }
-        var state = MessageGenerationStatusEnum.fromCode(message.getGenerationStatus());
-        if (state == MessageGenerationStatusEnum.PROCESSING) {
-            throw new IllegalStateException("历史回复仍在生成");
-        }
-        return new MessageHistory(role, message.getContent(), state);
+        return new MessageHistory(role, message.getContent());
     }
 
     /**

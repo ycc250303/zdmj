@@ -16,7 +16,6 @@ import com.zdmj.conversationService.mapper.MessageMapper;
 import com.zdmj.conversationService.service.ConversationService;
 import java.time.Clock;
 import java.time.LocalDateTime;
-import java.util.Arrays;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
@@ -226,7 +225,7 @@ public class ConversationServiceImpl implements ConversationService {
         if (deleted != 1) {
             throw new BusinessException(ErrorCode.CONVERSATION_DELETE_FAILED);
         }
-        events.publishEvent(new ConversationDeletedEvent(actor, id));
+        events.publishEvent(new ConversationDeletedEvent(id));
     }
 
     /**
@@ -247,10 +246,8 @@ public class ConversationServiceImpl implements ConversationService {
      * @return 会话详情
      */
     private ConversationResponse convertToResponse(Conversation conversation) {
-        Long[] ids = conversation.getRagDocumentIds();
-        var config = new ConversationConfig(conversation.isUseSystemKnowledge(), ids == null ? null : Arrays.asList(ids));
         return new ConversationResponse(conversation.getId(), conversation.getUserId(),
-                conversation.getTitle(), config, conversation.getConfigVersion(), conversation.getMessageCount(),
-                conversation.getLastMessageAt());
+                conversation.getTitle(), ConversationMapper.toConfig(conversation), conversation.getConfigVersion(),
+                conversation.getMessageCount(), conversation.getLastMessageAt());
     }
 }

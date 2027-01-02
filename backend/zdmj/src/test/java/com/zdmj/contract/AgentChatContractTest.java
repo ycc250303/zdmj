@@ -1,7 +1,7 @@
 package com.zdmj.contract;
 
 import com.zdmj.conversationService.dto.ConversationConfig;
-import com.zdmj.conversationService.dto.GenerationSnapshot;
+import com.zdmj.conversationService.dto.ConversationTurn;
 import com.zdmj.conversationService.dto.MessageHistory;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
@@ -484,8 +484,9 @@ class AgentChatContractTest {
         Mockito.verifyNoInteractions(agentService);
     }
 
-    @Test
-    void createStream_shouldPassHistoryAndKnowledgeScopeToAgent() {
+    @ParameterizedTest
+    @EnumSource(value = MessageGenerationStatusEnum.class, names = {"COMPLETED", "CANCELLED", "FAILED", "LEGACY_UNKNOWN"})
+    void createStream_shouldPassHistoryAndKnowledgeScopeToAgent(MessageGenerationStatusEnum status) {
         ChatStreamRequest dto = new ChatStreamRequest(306L, "ask");
 
         Conversation conversation = new Conversation();
@@ -498,7 +499,7 @@ class AgentChatContractTest {
         question.setContent("介绍项目");
         Message partial = new Message();
         partial.setRole(MessageRoleEnum.ASSISTANT.getCode());
-        partial.setGenerationStatus(MessageGenerationStatusEnum.CANCELLED.getCode());
+        partial.setGenerationStatus(status.getCode());
         partial.setContent("项目使用了");
         doReturn(List.of(question, partial)).when(messageMapper).selectContextHistory(1L, 306L, 20);
         doReturn(4).when(conversationMapper).incrementMessageCountAndGet(eq(306L), anyLong(), eq(2), any(LocalDateTime.class));
@@ -508,9 +509,9 @@ class AgentChatContractTest {
             return 1;
         }).when(messageMapper).insert(any(Message.class));
         doReturn(1).when(messageMapper).finishAssistant(anyLong(), anyLong(), anyLong(), anyString(), anyInt(), anyList());
-        var expected = new GenerationSnapshot(903L, List.of(
-                new MessageHistory(MessageRoleEnum.USER, "介绍项目", null),
-                new MessageHistory(MessageRoleEnum.ASSISTANT, "项目使用了", MessageGenerationStatusEnum.CANCELLED)),
+        var expected = new ConversationTurn(903L, List.of(
+                new MessageHistory(MessageRoleEnum.USER, "介绍项目"),
+                new MessageHistory(MessageRoleEnum.ASSISTANT, "项目使用了")),
                 new ConversationConfig(true, List.of(9L)));
         doReturn(Flux.just(new AgentEvent("ok", null))).when(agentService).streamAnswer(actor, dto, expected);
 
@@ -754,12 +755,12 @@ class AgentChatContractTest {
                     () -> agentChatService.createStream(otherActor, request).collectList()
                             .block(Duration.ofSeconds(5))).getErrorCode());
             verify(agentService, never()).streamAnswer(eq(otherActor), any(), any());
-            agentChatService.cancelDeletedConversation(new ConversationDeletedEvent(actor, 999L));
+            agentChatService.cancelDeletedConversation(new ConversationDeletedEvent(999L));
             assertFalse(cancelled.get());
             assertFalse(completed.isDone());
             assertEquals(ErrorCode.CONVERSATION_GENERATING, assertThrows(BusinessException.class,
                     () -> agentChatService.createStream(actor, request).collectList().block(Duration.ofSeconds(5))).getErrorCode());
-            agentChatService.cancelDeletedConversation(new ConversationDeletedEvent(actor, 502L));
+            agentChatService.cancelDeletedConversation(new ConversationDeletedEvent(502L));
             assertEquals(1, completed.get(5, TimeUnit.SECONDS).size());
             assertTrue(cancelled.get());
             verify(messageMapper, never()).finishAssistant(anyLong(), anyLong(), anyLong(), anyString(), anyInt(), anyList());
@@ -792,7 +793,7 @@ class AgentChatContractTest {
         Disposable second = null;
         try {
             assertTrue(saving.await(5, TimeUnit.SECONDS));
-            agentChatService.cancelDeletedConversation(new ConversationDeletedEvent(actor, 503L));
+            agentChatService.cancelDeletedConversation(new ConversationDeletedEvent(503L));
             second = agentChatService.createStream(actor, request).subscribe(event -> received.countDown());
             assertTrue(received.await(5, TimeUnit.SECONDS));
             release.countDown();
@@ -844,8 +845,8 @@ class AgentChatContractTest {
      * @param assistantMessageId 本轮助手消息编号
      * @return 对应的会话快照
      */
-    private GenerationSnapshot emptySnapshot(Long assistantMessageId) {
-        return new GenerationSnapshot(assistantMessageId, List.of(), new ConversationConfig(false, null));
+    private ConversationTurn emptySnapshot(Long assistantMessageId) {
+        return new ConversationTurn(assistantMessageId, List.of(), new ConversationConfig(false, null));
     }
 
     private ChatStreamRequest prepareStream(long id) {

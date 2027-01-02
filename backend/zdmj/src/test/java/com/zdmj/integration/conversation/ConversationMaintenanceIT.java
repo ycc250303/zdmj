@@ -2,8 +2,8 @@ package com.zdmj.integration.conversation;
 
 import com.jayway.jsonpath.JsonPath;
 import com.zdmj.common.context.CurrentActor;
-import com.zdmj.conversationService.dto.ChatStreamRequest;
-import com.zdmj.conversationService.service.MessageService;
+import com.zdmj.agentService.dto.ChatStreamRequest;
+import com.zdmj.agentService.service.AgentChatService;
 import com.zdmj.testsupport.ApiClient;
 import com.zdmj.testsupport.DatabaseCleaner;
 import com.zdmj.testsupport.IntegrationTestBase;
@@ -35,7 +35,7 @@ class ConversationMaintenanceIT extends IntegrationTestBase {
     @Autowired private MockMvc mvc;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private MutableClock clock;
-    @Autowired private MessageService messages;
+    @Autowired private AgentChatService agentChatService;
 
     @Autowired
     ConversationMaintenanceIT(DatabaseCleaner cleaner) { super(cleaner); }
@@ -99,7 +99,7 @@ class ConversationMaintenanceIT extends IntegrationTestBase {
         ApiClient.requireOk(api.put(token, "/conversations/" + id + "/config?configVersion=0", "{\"useSystemKnowledge\":false,\"ragDocumentIds\":[]}"));
         assertThat(times(id).get("updated_at")).isEqualTo(Timestamp.valueOf(created.plusSeconds(20)));
         clock.setInstant(start.plusSeconds(30));
-        messages.createStream(new CurrentActor(user.getId()), new ChatStreamRequest(id, "问题")).blockLast(Duration.ofSeconds(10));
+        agentChatService.createStream(new CurrentActor(user.getId()), new ChatStreamRequest(id, "问题")).blockLast(Duration.ofSeconds(10));
         assertThat(times(id)).containsEntry("created_at", Timestamp.valueOf(created))
                 .containsEntry("updated_at", Timestamp.valueOf(created.plusSeconds(30)))
                 .containsEntry("last_message_at", Timestamp.valueOf(created.plusSeconds(30)));

@@ -1,14 +1,14 @@
 package com.zdmj.agentService.tools;
 
+import com.zdmj.conversationService.dto.ConversationConfig;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.alibaba.cloud.ai.graph.agent.ReactAgent;
 import com.alibaba.cloud.ai.graph.agent.interceptor.ToolCallRequest;
 import com.alibaba.cloud.ai.graph.agent.interceptor.ToolCallResponse;
-import com.zdmj.agentService.dto.AgentRequest;
-import com.zdmj.agentService.dto.ToolCallRecord;
-import com.zdmj.agentService.enums.ToolCallStatus;
+import com.zdmj.conversationService.dto.ToolCallRecord;
+import com.zdmj.conversationService.enums.ToolCallStatus;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.knowledgeService.service.KnowledgeRagService;
 import com.zdmj.resumeService.dto.ResumeContent;
@@ -63,7 +63,7 @@ class AgentToolTest extends AgentTool {
     private final CountDownLatch interrupted = new CountDownLatch(1);
     private final CountDownLatch started = new CountDownLatch(1);
     private final KnowledgeRagService knowledge = mock(KnowledgeRagService.class);
-    private final AgentRequest request = new AgentRequest(42L, "问题", List.of(), List.of(3L), true);
+    private final ConversationConfig config = new ConversationConfig(true, List.of(3L));
     private final SearchKnowledgeTool search = new SearchKnowledgeTool(knowledge);
     private final List<ToolCallRecord> events = new ArrayList<>();
 
@@ -85,35 +85,36 @@ class AgentToolTest extends AgentTool {
     }
 
     private AgentToolInterceptor round(AgentTool... tools) {
-        return new AgentToolInterceptor(actor, request, List.of(tools),
+        return new AgentToolInterceptor(actor, 42L, List.of(tools),
                 events::add, ObservationRegistry.create(), null);
     }
 
     private String call(AgentToolInterceptor round, String name, String input) {
-        return call(round, name, input, actor, request);
+        return call(round, name, input, actor, 42L, config);
     }
 
     private String call(AgentToolInterceptor round, String name, String input,
-            CurrentActor actor, AgentRequest request) {
+            CurrentActor actor, Long conversationId, ConversationConfig config) {
         var call = new ToolCallRequest(name, input, "id", Map.of());
         return round.interceptToolCall(call, req -> {
             var callback = round.callbacks().stream()
                     .filter(tool -> tool.getToolDefinition().name().equals(name)).findFirst().orElseThrow();
-            return ToolCallResponse.success(req.getToolCallId(), name, callback.call(req.getArguments(), new ToolContext(Map.of("actor", actor, "request", request))));
+            var context = new ToolContext(Map.of("actor", actor, "conversationId", conversationId, "config", config));
+            return ToolCallResponse.success(req.getToolCallId(), name, callback.call(req.getArguments(), context));
         }).getResult();
     }
 
     @Test
     void 同一单例工具绑定不同用户和会话时保持范围隔离() {
         var other = new CurrentActor(8L);
-        var otherRequest = new AgentRequest(43L, "问题", List.of(), List.of(4L), false);
+        var otherConfig = new ConversationConfig(false, List.of(4L));
         when(knowledge.retrieveAgentContext(actor, 42L, "Java", List.of(3L), true)).thenReturn("本人资料");
         when(knowledge.retrieveAgentContext(other, 43L, "Java", List.of(4L), false)).thenReturn("另一用户资料");
         var first = round(search);
-        var second = new AgentToolInterceptor(other, otherRequest, List.of(search),
+        var second = new AgentToolInterceptor(other, 43L, List.of(search),
                 events::add, ObservationRegistry.create(), null);
         assertThat(call(first, "search_knowledge", "{\"query\":\"Java\"}")).contains("本人资料").doesNotContain("另一用户");
-        assertThat(call(second, "search_knowledge", "{\"query\":\"Java\"}", other, otherRequest)).contains("另一用户资料");
+        assertThat(call(second, "search_knowledge", "{\"query\":\"Java\"}", other, 43L, otherConfig)).contains("另一用户资料");
         assertThat(call(first, "search_knowledge", "{\"query\":\"Java\"}")).contains("本人资料");
         verify(knowledge, times(2)).retrieveAgentContext(actor, 42L, "Java", List.of(3L), true);
         verify(knowledge).retrieveAgentContext(other, 43L, "Java", List.of(4L), false);
@@ -122,14 +123,16 @@ class AgentToolTest extends AgentTool {
 
     @Test
     void 服务端身份或会话输入缺失或类型错误时禁止访问业务服务() {
-        var missingActor = new ToolContext(Map.of("request", request));
-        var invalidActor = new ToolContext(Map.of("actor", 7L, "request", request));
-        var missingRequest = new ToolContext(Map.of("actor", actor));
-        var invalidRequest = new ToolContext(Map.of("actor", actor, "request", "伪造会话"));
+        var missingActor = new ToolContext(Map.of("conversationId", 42L, "config", config));
         assertThatThrownBy(() -> tool.readResume(missingActor)).isInstanceOf(IllegalStateException.class);
-        assertThatThrownBy(() -> search.searchKnowledge("Java", invalidActor)).isInstanceOf(IllegalStateException.class);
-        assertThatThrownBy(() -> search.searchKnowledge("Java", missingRequest)).isInstanceOf(IllegalStateException.class);
-        assertThatThrownBy(() -> search.searchKnowledge("Java", invalidRequest)).isInstanceOf(IllegalStateException.class);
+        for (var invalid : List.of(
+                new ToolContext(Map.of("actor", 7L, "conversationId", 42L, "config", config)),
+                new ToolContext(Map.of("actor", actor, "config", config)),
+                new ToolContext(Map.of("actor", actor, "conversationId", "伪造会话", "config", config)),
+                new ToolContext(Map.of("actor", actor, "conversationId", 42L)),
+                new ToolContext(Map.of("actor", actor, "conversationId", 42L, "config", "伪造范围")))) {
+            assertThatThrownBy(() -> search.searchKnowledge("Java", invalid)).isInstanceOf(IllegalStateException.class);
+        }
         verifyNoInteractions(resumes, knowledge);
     }
 
@@ -140,7 +143,7 @@ class AgentToolTest extends AgentTool {
         var titles = new ArrayList<>(List.of(special));
         titles.addAll(Collections.nCopies(6, longTitle));
         when(knowledge.listSearchablePersonalTitles(eq(actor), eq(List.of(3L)))).thenReturn(titles);
-        String context = search.prepareContext(actor, request).context();
+        String context = search.prepareContext(actor, config).context();
         assertThat(context).contains("系统知识库覆盖");
         String array = context.substring(context.lastIndexOf('\n') + 1);
         assertThat(new ObjectMapper().readValue(array, String[].class)).containsExactlyElementsOf(titles);
@@ -187,7 +190,7 @@ class AgentToolTest extends AgentTool {
         }
         assertThat(events.stream().filter(event -> event.status() != ToolCallStatus.RUNNING))
                 .allMatch(event -> event.status() == ToolCallStatus.FAILED);
-        assertThat(search.isAvailable(new AgentRequest(42L, "问题", List.of(), List.of(), false))).isFalse();
+        assertThat(search.isAvailable(new ConversationConfig(false, List.of()))).isFalse();
         verifyNoInteractions(knowledge);
     }
 
@@ -207,7 +210,7 @@ class AgentToolTest extends AgentTool {
         when(model.getOptions()).thenReturn(OpenAiChatOptions.builder().build());
         when(model.stream(any(Prompt.class))).thenReturn(Flux.just(new ChatResponse(List.of(new Generation(message)))));
         var agent = ReactAgent.builder().name("career_agent").model(model)
-                .tools(round.callbacks()).toolContext(Map.of("actor", actor, "request", request)).interceptors(round).parallelToolExecution(false).build();
+                .tools(round.callbacks()).toolContext(Map.of("actor", actor, "conversationId", 42L, "config", config)).interceptors(round).parallelToolExecution(false).build();
         assertThatThrownBy(() -> agent.streamMessages("简历与岗位要求").blockLast(Duration.ofSeconds(5)))
                 .hasStackTraceContaining("本轮工具调用总次数已达上限");
         verify(resumes).getMyResumeContent(actor);

@@ -2,7 +2,7 @@ package com.zdmj.conversationService.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
-import com.zdmj.agentService.dto.ToolCallRecord;
+import com.zdmj.conversationService.dto.ToolCallRecord;
 import com.zdmj.conversationService.entity.Message;
 import java.util.List;
 import org.apache.ibatis.annotations.Mapper;

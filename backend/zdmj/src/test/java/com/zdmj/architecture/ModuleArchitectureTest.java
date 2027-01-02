@@ -167,11 +167,12 @@ class ModuleArchitectureTest {
                                     && call.getName().equals("generate"))));
 
     @ArchTest
-    static final ArchRule messages_use_agent_for_answers = noClasses()
-            .that().haveFullyQualifiedName("com.zdmj.conversationService.service.impl.MessageServiceImpl")
-            .should().dependOnClassesThat().haveFullyQualifiedName("com.zdmj.knowledgeService.service.KnowledgeRagService")
-            .orShould().dependOnClassesThat().haveFullyQualifiedName("com.zdmj.modelService.service.ModelGateway")
-            .as("消息服务通过 Agent 发起对话");
+    static final ArchRule conversation_is_independent_of_agent_and_model = noClasses()
+            .that().resideInAPackage("com.zdmj.conversationService..")
+            .should().dependOnClassesThat().resideInAnyPackage("com.zdmj.agentService..",
+                    "com.zdmj.modelService..", "com.zdmj.knowledgeService..", "org.springframework.ai..",
+                    "com.alibaba.cloud.ai..")
+            .as("会话模块独立管理消息数据，不依赖 Agent、模型和知识检索");
 
     @ArchTest
     static final ArchRule career_report_does_not_access_foreign_internals = foreignInternalsRule("careerReportService");

@@ -6,7 +6,7 @@ import com.zdmj.agentService.service.AgentContextService;
 import com.zdmj.agentService.tools.AgentTool;
 import com.zdmj.common.context.AiObservations;
 import com.zdmj.common.context.CurrentActor;
-import com.zdmj.conversationService.dto.GenerationSnapshot;
+import com.zdmj.conversationService.dto.ConversationTurn;
 import com.zdmj.modelService.service.PromptService;
 import io.micrometer.observation.Observation;
 import java.util.ArrayList;
@@ -36,7 +36,7 @@ public class AgentContextServiceImpl implements AgentContextService {
      * @return 本轮执行上下文
      */
     @Override
-    public AgentContext prepare(CurrentActor actor, ChatStreamRequest request, GenerationSnapshot snapshot,
+    public AgentContext prepare(CurrentActor actor, ChatStreamRequest request, ConversationTurn snapshot,
             Observation observation) {
         // 1.按原顺序保留历史问题和非空回复，包括失败或取消前收到的正文
         List<Message> messages = new ArrayList<>(snapshot.history().size() + 1);

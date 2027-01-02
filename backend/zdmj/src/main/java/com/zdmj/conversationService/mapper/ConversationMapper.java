@@ -1,8 +1,10 @@
 package com.zdmj.conversationService.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.zdmj.conversationService.dto.ConversationConfig;
 import com.zdmj.conversationService.entity.Conversation;
 import java.time.LocalDateTime;
+import java.util.Arrays;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
@@ -11,6 +13,17 @@ import org.apache.ibatis.annotations.Param;
  */
 @Mapper
 public interface ConversationMapper extends BaseMapper<Conversation> {
+
+    /**
+     * 从会话中提取系统知识库开关和个人文档检索范围。
+     *
+     * @param conversation 包含检索配置的会话
+     * @return 会话检索配置，文档编号为 null 表示全部，空列表表示关闭个人检索
+     */
+    static ConversationConfig toConfig(Conversation conversation) {
+        Long[] ids = conversation.getRagDocumentIds();
+        return new ConversationConfig(conversation.isUseSystemKnowledge(), ids == null ? null : Arrays.asList(ids));
+    }
 
     /**
      * 仅查询会话身份，避免在权限检查时解析检索配置。

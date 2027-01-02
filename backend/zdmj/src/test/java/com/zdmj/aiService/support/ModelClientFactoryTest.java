@@ -1,5 +1,8 @@
 package com.zdmj.aiService.support;
 
+import com.zdmj.agentService.dto.ChatStreamRequest;
+import com.zdmj.conversationService.dto.ConversationTurn;
+import com.zdmj.conversationService.dto.ConversationConfig;
 import com.openai.client.OpenAIClient;
 import com.openai.client.OpenAIClientAsync;
 import com.openai.core.ClientOptions;
@@ -182,11 +185,14 @@ class ModelClientFactoryTest {
             org.mockito.Mockito.when(gateway.getChatModel(actor)).thenReturn(client);
             org.mockito.Mockito.when(prompts.getAgentSystemPrompt()).thenReturn(
                     new com.zdmj.modelService.dto.PromptTemplate("system", 5, "回答用户问题", null));
-            var agent = new com.zdmj.agentService.service.impl.AgentServiceImpl(gateway, prompts, List.of(),
-                    ObservationRegistry.NOOP,
-                    new com.zdmj.common.context.AiObservations(new tools.jackson.databind.ObjectMapper(), false, "test", 1000));
+            var observations = new com.zdmj.common.context.AiObservations(
+                    new tools.jackson.databind.ObjectMapper(), false, "test", 1000);
+            var context = new com.zdmj.agentService.service.impl.AgentContextServiceImpl(prompts, List.of(), observations);
+            var agent = new com.zdmj.agentService.service.impl.AgentServiceImpl(
+                    gateway, context, ObservationRegistry.NOOP, observations);
             subscription = agent.streamAnswer(actor,
-                    new com.zdmj.agentService.dto.AgentRequest(42L, "hi", List.of(), List.of(), false))
+                    new ChatStreamRequest(42L, "hi"),
+                    new ConversationTurn(2L, List.of(), new ConversationConfig(false, List.of())))
                     .subscribe(response -> received.countDown());
             assertTrue(received.await(5, TimeUnit.SECONDS));
             subscription.dispose();

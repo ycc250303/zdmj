@@ -1,6 +1,6 @@
-package com.zdmj.agentService.dto;
+package com.zdmj.conversationService.dto;
 
-import com.zdmj.agentService.enums.ToolCallStatus;
+import com.zdmj.conversationService.enums.ToolCallStatus;
 import java.util.Map;
 
 /**

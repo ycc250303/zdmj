@@ -1,10 +1,10 @@
-package com.zdmj.conversationService.controller;
+package com.zdmj.agentService.controller;
 
 import com.zdmj.common.context.RequestTraceFilter;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.context.TraceIdAccessor;
-import com.zdmj.conversationService.dto.ChatStreamRequest;
-import com.zdmj.conversationService.service.MessageService;
+import com.zdmj.agentService.dto.ChatStreamRequest;
+import com.zdmj.agentService.service.AgentChatService;
 import io.micrometer.observation.Observation;
 import io.micrometer.observation.ObservationRegistry;
 import io.micrometer.observation.contextpropagation.ObservationThreadLocalAccessor;
@@ -29,20 +29,20 @@ import static org.mockito.Mockito.when;
 
 /** 验证流式入口仅传递请求编号和框架当前观测，保持业务委托不变。 */
 @ExtendWith(MockitoExtension.class)
-class MessageControllerTest {
+class AgentControllerTest {
 
-    @Mock private MessageService messageService;
+    @Mock private AgentChatService agentChatService;
     @Mock private ObservationRegistry observationRegistry;
     @Mock private Observation httpObservation;
 
     private final CurrentActor actor = new CurrentActor(1L);
     private final ChatStreamRequest request = new ChatStreamRequest(1L, "问题");
     private final AtomicReference<ContextView> receivedContext = new AtomicReference<>();
-    private MessageController controller;
+    private AgentController controller;
 
     @BeforeEach
     void setUp() {
-        controller = new MessageController(messageService, observationRegistry);
+        controller = new AgentController(agentChatService, observationRegistry);
     }
 
     @Test
@@ -77,12 +77,12 @@ class MessageControllerTest {
         assertThatThrownBy(() -> controller.chatStream(actor, request, new MockHttpServletRequest(),
                 new MockHttpServletResponse()))
                 .isInstanceOf(IllegalStateException.class).hasMessage("HTTP 请求缺少日志关联编号");
-        verifyNoInteractions(messageService, observationRegistry);
+        verifyNoInteractions(agentChatService, observationRegistry);
     }
 
     /** 记录服务实际订阅时收到的上下文；无输入参数，无返回值。 */
     private void stubStream() {
-        when(messageService.createStream(actor, request)).thenReturn(Flux.deferContextual(context -> {
+        when(agentChatService.createStream(actor, request)).thenReturn(Flux.deferContextual(context -> {
             receivedContext.set(context);
             return Flux.just(ServerSentEvent.<String>builder().event("delta").data("回复").build());
         }));

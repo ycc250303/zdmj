@@ -11,6 +11,14 @@ import com.zdmj.conversationService.dto.ConversationResponse;
 public interface ConversationService {
 
     /**
+     * 校验会话存在且归属当前用户，无返回值。
+     *
+     * @param actor 已认证操作者
+     * @param id 会话编号
+     */
+    void requireOwned(CurrentActor actor, Long id);
+
+    /**
      * 创建会话
      *
      * @param actor 已认证操作者，包含用户编号

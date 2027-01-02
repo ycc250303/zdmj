@@ -10,7 +10,7 @@ import com.zdmj.agentService.service.AgentService;
 import com.zdmj.agentService.tools.AgentToolInterceptor;
 import com.zdmj.common.context.AiObservations;
 import com.zdmj.common.context.CurrentActor;
-import com.zdmj.conversationService.dto.GenerationSnapshot;
+import com.zdmj.conversationService.dto.ConversationTurn;
 import com.zdmj.conversationService.enums.ToolCallStatus;
 import com.zdmj.modelService.service.ModelGateway;
 import io.micrometer.observation.Observation;
@@ -50,7 +50,7 @@ public class AgentServiceImpl implements AgentService {
      * @return 有序的工具状态和回答增量，取消时停止当前执行
      */
     @Override
-    public Flux<AgentEvent> streamAnswer(CurrentActor actor, ChatStreamRequest request, GenerationSnapshot snapshot) {
+    public Flux<AgentEvent> streamAnswer(CurrentActor actor, ChatStreamRequest request, ConversationTurn snapshot) {
         return Flux.deferContextual(context -> {
             var parent = context.<Observation>getOrDefault(
                     ObservationThreadLocalAccessor.KEY, registry.getCurrentObservation());
@@ -85,7 +85,7 @@ public class AgentServiceImpl implements AgentService {
      * @return 合并后的执行事件流
      */
     private Flux<AgentEvent> startRound(CurrentActor actor, ChatStreamRequest request,
-            GenerationSnapshot snapshot, Observation observation) {
+            ConversationTurn snapshot, Observation observation) {
         // 1.获取用户模型和本轮执行上下文
         var model = modelGateway.getChatModel(actor);
         var context = contextService.prepare(actor, request, snapshot, observation);

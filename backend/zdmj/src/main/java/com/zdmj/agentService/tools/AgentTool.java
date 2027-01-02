@@ -5,9 +5,9 @@ import com.networknt.schema.InputFormat;
 import com.networknt.schema.Schema;
 import com.networknt.schema.SchemaRegistry;
 import com.networknt.schema.SpecificationVersion;
-import com.zdmj.agentService.dto.AgentRequest;
 import com.zdmj.agentService.dto.ToolPreparation;
 import com.zdmj.common.context.CurrentActor;
+import com.zdmj.conversationService.dto.ConversationConfig;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.Map;
@@ -51,10 +51,10 @@ public abstract class AgentTool {
     /**
      * 准备本轮工具和环境信息，默认直接开放工具，需要额外资料的子类负责按权限读取。
      * @param actor 已认证操作者
-     * @param request 本轮会话输入
+     * @param config 本轮会话的检索范围
      * @return 仅本轮生效的工具可用性和环境信息
      */
-    public ToolPreparation prepareContext(CurrentActor actor, AgentRequest request) {
+    public ToolPreparation prepareContext(CurrentActor actor, ConversationConfig config) {
         return new ToolPreparation(true, "");
     }
 

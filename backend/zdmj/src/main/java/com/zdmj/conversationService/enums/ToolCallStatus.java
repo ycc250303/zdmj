@@ -1,4 +1,4 @@
-package com.zdmj.agentService.enums;
+package com.zdmj.conversationService.enums;
 
 /** 标识单次工具调用的执行阶段和最终结果，枚举名用于事件和历史记录。 */
 public enum ToolCallStatus {

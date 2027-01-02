@@ -1,16 +1,18 @@
 package com.zdmj.agentService.service.impl;
 
+import com.zdmj.agentService.dto.ChatStreamRequest;
+import com.zdmj.conversationService.dto.ConversationTurn;
+import com.zdmj.conversationService.dto.ConversationConfig;
+import com.zdmj.conversationService.dto.MessageHistory;
+import com.zdmj.conversationService.enums.MessageRoleEnum;
 import com.zdmj.agentService.dto.AgentEvent;
-import com.zdmj.agentService.dto.AgentRequest;
-import com.zdmj.agentService.enums.ToolCallStatus;
+import com.zdmj.conversationService.enums.ToolCallStatus;
 import com.zdmj.agentService.tools.ReadResumeTool;
 import com.zdmj.agentService.tools.SearchKnowledgeTool;
 import com.zdmj.common.context.AiObservations;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.knowledgeService.service.KnowledgeRagService;
 import com.zdmj.modelService.service.ModelGateway;
-import com.zdmj.modelService.dto.ModelHistoryMessage;
-import com.zdmj.modelService.enums.ModelMessageRole;
 import com.zdmj.modelService.dto.PromptTemplate;
 import com.zdmj.modelService.service.PromptService;
 import com.zdmj.resumeService.dto.ResumeContent;
@@ -63,8 +65,14 @@ class AgentServiceImplTest {
     private final ChatModel model = mock(ChatModel.class);
     private final PromptService prompts = mock(PromptService.class);
     private final ResumeService resumes = mock(ResumeService.class);
-    private final AgentServiceImpl agent = new AgentServiceImpl(gateway, prompts, List.of(new ReadResumeTool(resumes), new SearchKnowledgeTool(knowledge)), ObservationRegistry.NOOP, new AiObservations(new ObjectMapper(), false, "test", 1000));
-    private final AgentRequest request = new AgentRequest(42L, "匹配岗位", List.of(), List.of(8L), false);
+    private final AiObservations observations = new AiObservations(new ObjectMapper(), false, "test", 1000);
+    private final AgentContextServiceImpl contextService = new AgentContextServiceImpl(prompts,
+            List.of(new ReadResumeTool(resumes), new SearchKnowledgeTool(knowledge)), observations);
+    private final AgentServiceImpl agent = new AgentServiceImpl(gateway, contextService, ObservationRegistry.NOOP,
+            observations);
+    private final ChatStreamRequest request = new ChatStreamRequest(42L, "匹配岗位");
+    private final ConversationTurn snapshot = new ConversationTurn(2L, List.of(),
+            new ConversationConfig(false, List.of(8L)));
 
     @BeforeEach
     void configure() {
@@ -76,10 +84,10 @@ class AgentServiceImplTest {
     @ParameterizedTest
     @MethodSource("knowledgeScopes")
     void 按需检索并保留授权范围和历史快照(List<Long> ids, boolean system) {
-        var history = new ArrayList<>(List.of(new ModelHistoryMessage(ModelMessageRole.USER, "介绍项目"),
-                new ModelHistoryMessage(ModelMessageRole.ASSISTANT, "项目使用了")));
+        var history = new ArrayList<>(List.of(new MessageHistory(MessageRoleEnum.USER, "介绍项目"),
+                new MessageHistory(MessageRoleEnum.ASSISTANT, "项目使用了")));
         var selected = ids == null ? null : new ArrayList<>(ids);
-        var input = new AgentRequest(42L, "继续", history, selected, system);
+        var input = new ConversationTurn(4L, history, new ConversationConfig(system, selected));
         history.clear();
         if (selected != null) {
             selected.add(99L);
@@ -90,13 +98,13 @@ class AgentServiceImplTest {
             when(knowledge.listSearchablePersonalTitles(eq(actor), eq(ids))).thenReturn(List.of("项目复盘"));
         }
         when(knowledge.retrieveAgentContext(actor, 42L, "项目", ids, system)).thenReturn("项目资料");
-        var answer = agent.streamAnswer(actor, input);
+        var answer = agent.streamAnswer(actor, new ChatStreamRequest(42L, "继续"), input);
         verifyNoInteractions(knowledge, gateway);
         var events = answer.collectList().block(Duration.ofSeconds(5));
         assertThat(events).hasSize(3);
         assertThat(events.getFirst().toolCall().status()).isEqualTo(ToolCallStatus.RUNNING);
         assertThat(events.get(1).toolCall().status()).isEqualTo(ToolCallStatus.SUCCESS);
-        assertThat(events.getLast()).isEqualTo(AgentEvent.delta("回答"));
+        assertThat(events.getLast()).isEqualTo(new AgentEvent("回答", null));
         var calls = ArgumentCaptor.forClass(Prompt.class);
         verify(model, times(2)).stream(calls.capture());
         var first = calls.getAllValues().getFirst();
@@ -118,12 +126,12 @@ class AgentServiceImplTest {
 
     @Test
     void 关闭知识库时仅提供简历并允许直接追问() {
-        var input = new AgentRequest(42L, "帮我规划", List.of(), List.of(), false);
+        var input = new ConversationTurn(2L, List.of(), new ConversationConfig(false, List.of()));
         when(model.stream(any(Prompt.class))).thenReturn(reply("目标岗位是什么？"));
-        var answer = agent.streamAnswer(actor, input);
+        var answer = agent.streamAnswer(actor, new ChatStreamRequest(42L, "帮我规划"), input);
         for (int i = 0; i < 2; i++) {
             assertThat(answer.collectList().block(Duration.ofSeconds(5)))
-                    .containsExactly(AgentEvent.delta("目标岗位是什么？"));
+                    .containsExactly(new AgentEvent("目标岗位是什么？", null));
         }
         verify(gateway, times(2)).getChatModel(actor);
         var calls = ArgumentCaptor.forClass(Prompt.class);
@@ -140,8 +148,8 @@ class AgentServiceImplTest {
                 .thenReturn(List.of(), List.of("更新后的标题"));
         when(model.stream(any(Prompt.class))).thenReturn(reply("回答"));
         for (int i = 0; i < 2; i++) {
-            assertThat(agent.streamAnswer(actor, request).collectList().block(Duration.ofSeconds(5)))
-                    .containsExactly(AgentEvent.delta("回答"));
+            assertThat(agent.streamAnswer(actor, request, snapshot).collectList().block(Duration.ofSeconds(5)))
+                    .containsExactly(new AgentEvent("回答", null));
         }
         var calls = ArgumentCaptor.forClass(Prompt.class);
         verify(model, times(2)).stream(calls.capture());
@@ -158,7 +166,7 @@ class AgentServiceImplTest {
     void 目录查询失败时直接传播异常且不发起模型调用() {
         var failure = new IllegalStateException("目录查询失败");
         when(knowledge.listSearchablePersonalTitles(eq(actor), eq(List.of(8L)))).thenThrow(failure);
-        assertThatThrownBy(() -> agent.streamAnswer(actor, request).blockLast(Duration.ofSeconds(5))).isSameAs(failure);
+        assertThatThrownBy(() -> agent.streamAnswer(actor, request, snapshot).blockLast(Duration.ofSeconds(5))).isSameAs(failure);
         verify(model, never()).stream(any(Prompt.class));
     }
 
@@ -171,9 +179,9 @@ class AgentServiceImplTest {
         when(knowledge.retrieveAgentContext(actor, 42L, "Java", List.of(8L), false)).thenReturn("岗位要求");
         when(model.stream(any(Prompt.class))).thenReturn(tool("1", "read_resume", "{}"),
                 search("2", "后端"), search("3", "Java"), reply("匹配"));
-        var events = agent.streamAnswer(actor, request).collectList().block(Duration.ofSeconds(5));
+        var events = agent.streamAnswer(actor, request, snapshot).collectList().block(Duration.ofSeconds(5));
         assertThat(events).hasSize(7);
-        assertThat(events.getLast()).isEqualTo(AgentEvent.delta("匹配"));
+        assertThat(events.getLast()).isEqualTo(new AgentEvent("匹配", null));
         var calls = ArgumentCaptor.forClass(Prompt.class);
         verify(model, times(4)).stream(calls.capture());
         verify(knowledge).listSearchablePersonalTitles(eq(actor), eq(List.of(8L)));
@@ -192,7 +200,7 @@ class AgentServiceImplTest {
         when(knowledge.retrieveAgentContext(actor, 42L, "Java", List.of(8L), false))
                 .thenThrow(new IllegalStateException("检索失败"));
         var events = new ArrayList<AgentEvent>();
-        assertThatThrownBy(() -> agent.streamAnswer(actor, request).doOnNext(events::add).blockLast(Duration.ofSeconds(5)))
+        assertThatThrownBy(() -> agent.streamAnswer(actor, request, snapshot).doOnNext(events::add).blockLast(Duration.ofSeconds(5)))
                 .hasStackTraceContaining("检索失败");
         assertThat(events).extracting(e -> e.toolCall().status()).containsExactly(ToolCallStatus.RUNNING, ToolCallStatus.FAILED);
         verify(model).stream(any(Prompt.class));
@@ -214,7 +222,7 @@ class AgentServiceImplTest {
         when(model.stream(any(Prompt.class))).thenReturn(source.doOnCancel(cancelled::countDown));
         var received = new CountDownLatch(1);
         var error = new AtomicReference<Throwable>();
-        var subscription = service.streamAnswer(actor, request)
+        var subscription = service.streamAnswer(actor, request, snapshot)
                 .subscribe(event -> received.countDown(), error::set);
         try {
             assertThat(received.await(3, TimeUnit.SECONDS)).isTrue();
@@ -251,7 +259,7 @@ class AgentServiceImplTest {
         var service = observedAgent(stopped);
         var failure = new IllegalStateException("模型配置不可用");
         when(gateway.getChatModel(actor)).thenThrow(failure);
-        assertThatThrownBy(() -> service.streamAnswer(actor, request).blockLast(Duration.ofSeconds(5)))
+        assertThatThrownBy(() -> service.streamAnswer(actor, request, snapshot).blockLast(Duration.ofSeconds(5)))
                 .isSameAs(failure);
         org.awaitility.Awaitility.await().untilAsserted(() -> assertThat(stopped).hasSize(1));
         var observation = stopped.getFirst();
@@ -274,7 +282,7 @@ class AgentServiceImplTest {
         // 1.手动触发整轮截止信号，保留真实的模型订阅和取消过程
         try (var clock = Mockito.mockStatic(Mono.class, Mockito.CALLS_REAL_METHODS)) {
             clock.when(() -> Mono.delay(Duration.ofSeconds(180))).thenReturn(timer.asMono());
-            var subscription = service.streamAnswer(actor, request).subscribe(event -> { }, error::set);
+            var subscription = service.streamAnswer(actor, request, snapshot).subscribe(event -> { }, error::set);
             try {
                 assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
                 assertThat(timer.tryEmitValue(0L)).isEqualTo(Sinks.EmitResult.OK);
@@ -303,8 +311,8 @@ class AgentServiceImplTest {
             return null;
         }).when(handler).onStop(any());
         registry.observationConfig().observationHandler(handler);
-        return new AgentServiceImpl(gateway, prompts, List.of(), registry,
-                new AiObservations(new ObjectMapper(), true, "test", 1000));
+        var helper = new AiObservations(new ObjectMapper(), true, "test", 1000);
+        return new AgentServiceImpl(gateway, new AgentContextServiceImpl(prompts, List.of(), helper), registry, helper);
     }
 
     private static String result(Prompt prompt) {
