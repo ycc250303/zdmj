@@ -11,6 +11,7 @@ import com.zdmj.conversationService.dto.ConversationTurn;
 import com.zdmj.conversationService.enums.MessageGenerationStatusEnum;
 import com.zdmj.conversationService.service.ConversationService;
 import com.zdmj.conversationService.service.MessageService;
+import com.zdmj.modelService.service.PromptService;
 import com.zdmj.modelService.service.UserLlmConfigChecker;
 import io.micrometer.observation.ObservationRegistry;
 import java.time.Duration;
@@ -43,8 +44,10 @@ class AgentChatServiceImplTest {
     @BeforeEach
     void setUp() {
         var mapper = new ObjectMapper();
-        agentChatService = new AgentChatServiceImpl(conversationService, messages, agentService,
-                ObservationRegistry.NOOP, new AiObservations(mapper, false, "test", 1000), configChecker, mapper);
+        var observations = new AiObservations(mapper, false, "test", 1000);
+        var contextService = new AgentContextServiceImpl(Mockito.mock(PromptService.class), List.of(), observations);
+        agentChatService = new AgentChatServiceImpl(conversationService, messages, contextService, agentService,
+                ObservationRegistry.NOOP, observations, configChecker, mapper);
     }
 
     @Test

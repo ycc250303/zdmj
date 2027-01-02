@@ -10,6 +10,7 @@ import com.zdmj.agentService.dto.AgentEvent;
 import com.zdmj.agentService.dto.ChatStreamRequest;
 import com.zdmj.agentService.service.AgentService;
 import com.zdmj.agentService.service.impl.AgentChatServiceImpl;
+import com.zdmj.agentService.service.impl.AgentContextServiceImpl;
 import com.zdmj.common.context.AiObservations;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.context.TraceIdAccessor;
@@ -26,6 +27,7 @@ import com.zdmj.conversationService.mapper.ConversationMapper;
 import com.zdmj.conversationService.mapper.MessageMapper;
 import com.zdmj.conversationService.service.ConversationService;
 import com.zdmj.conversationService.service.impl.MessageServiceImpl;
+import com.zdmj.modelService.service.PromptService;
 import com.zdmj.modelService.service.UserLlmConfigChecker;
 import io.micrometer.observation.Observation;
 import io.micrometer.observation.ObservationHandler;
@@ -124,7 +126,8 @@ class AgentChatContractTest {
                 .thenReturn(new Conversation());
         var messages = new MessageServiceImpl(messageMapper, conversationService, conversationMapper,
                 transactionTemplate, Clock.system(ZoneId.of("Asia/Shanghai")));
-        agentChatService = new AgentChatServiceImpl(conversationService, messages, agentService,
+        var contextService = new AgentContextServiceImpl(Mockito.mock(PromptService.class), List.of(), aiObservations);
+        agentChatService = new AgentChatServiceImpl(conversationService, messages, contextService, agentService,
                 observationRegistry, aiObservations, configChecker,
                 JsonMapper.builder().addMixIn(ProblemDetail.class, ProblemDetailJacksonMixin.class).build());
         lenient().doReturn(2).when(conversationMapper).incrementMessageCountAndGet(anyLong(), anyLong(), anyInt(), any(LocalDateTime.class));

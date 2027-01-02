@@ -6,8 +6,15 @@ import com.zdmj.common.context.CurrentActor;
 import com.zdmj.conversationService.dto.ConversationTurn;
 import io.micrometer.observation.Observation;
 
-/** 组装历史消息、系统提示词和本轮工具环境。 */
+/** 定义历史窗口并组装模型消息、系统提示词和本轮工具上下文。 */
 public interface AgentContextService {
+
+    /**
+     * 获取本轮提问前应读取的历史问答轮数上限，无参数。
+     *
+     * @return 按用户问题计数的历史轮数上限
+     */
+    int historyTurnLimit();
 
     /**
      * 组装本轮系统提示词、可用工具和模型消息。

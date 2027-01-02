@@ -149,7 +149,7 @@ export function useChatCatalog(showError: (text: string) => void) {
     syncConfig();
   }
 
-  async function persistConfig() {
+  async function persistConfig(preserveDocumentRange = false) {
     const saved = currentConversation.value;
     if (!saved) return true;
     const { id, configVersion } = saved;
@@ -157,8 +157,9 @@ export function useChatCatalog(showError: (text: string) => void) {
     const preserveDraft = knowledgeSelectionEmpty.value;
     configSaving.value = true;
     try {
-      // 指定文档尚未选完时，沿用已保存的范围，避免切换系统知识库时误关个人检索。
-      const config = buildConversationConfig(preserveDraft ? saved.config.ragDocumentIds : selectedDocumentIds.value);
+      const config = buildConversationConfig(
+        preserveDocumentRange ? saved.config.ragDocumentIds : selectedDocumentIds.value
+      );
       const { data, error } = await fetchUpdateConversationConfig(id, config, configVersion);
       if (selection !== selectionRequest || currentConversationId.value !== id) return false;
       if (error?.response?.status === 409) {
@@ -192,13 +193,14 @@ export function useChatCatalog(showError: (text: string) => void) {
     const ids = selectedDocumentIds.value ?? [];
     if (enabled) selectedDocumentIds.value = ids.includes(documentId) ? ids : [...ids, documentId];
     else selectedDocumentIds.value = ids.filter(id => id !== documentId);
-    if (selectedDocumentIds.value.length > 0) await persistConfig();
+    await persistConfig();
   }
 
   async function toggleSystemKnowledge(enabled: boolean) {
     if (configSaving.value || configFrozen.value) return;
     useSystemKnowledge.value = enabled;
-    await persistConfig();
+    // 指定文档尚未选完时，切换系统知识库沿用已保存的个人文档范围。
+    await persistConfig(knowledgeSelectionEmpty.value);
   }
 
   function isDocumentEnabled(id: number) {

@@ -11,10 +11,12 @@ import com.zdmj.modelService.service.PromptService;
 import io.micrometer.observation.Observation;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.stereotype.Service;
 
 /** 根据会话历史和当前用户的工具权限组装本轮模型上下文。 */
@@ -22,9 +24,20 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 public class AgentContextServiceImpl implements AgentContextService {
 
+    private static final int HISTORY_TURNS = 20;
     private final PromptService prompts;
     private final List<AgentTool> tools;
     private final AiObservations observations;
+
+    /**
+     * 获取本轮提问前应读取的历史问答轮数上限，无参数。
+     *
+     * @return 按用户问题计数的历史轮数上限
+     */
+    @Override
+    public int historyTurnLimit() {
+        return HISTORY_TURNS;
+    }
 
     /**
      * 组装本轮系统提示词、可用工具和模型消息。
@@ -73,6 +86,9 @@ public class AgentContextServiceImpl implements AgentContextService {
                 systemPrompt.append("\n\n").append(preparation.context());
             }
         }
-        return new AgentContext(systemPrompt.toString(), available, messages);
+        // 4.为工具回调绑定本轮身份、会话和检索范围
+        var toolContext = new ToolContext(Map.of(
+                "actor", actor, "conversationId", request.conversationId(), "config", snapshot.config()));
+        return new AgentContext(systemPrompt.toString(), available, toolContext, messages);
     }
 }

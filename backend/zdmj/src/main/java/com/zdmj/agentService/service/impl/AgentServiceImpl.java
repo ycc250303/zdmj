@@ -17,7 +17,6 @@ import io.micrometer.observation.Observation;
 import io.micrometer.observation.ObservationRegistry;
 import io.micrometer.observation.contextpropagation.ObservationThreadLocalAccessor;
 import java.time.Duration;
-import java.util.Map;
 import java.util.concurrent.TimeoutException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -107,7 +106,7 @@ public class AgentServiceImpl implements AgentService {
                 .hooks(ModelCallLimitHook.builder().runLimit(8).exitBehavior(ModelCallLimitHook.ExitBehavior.ERROR)
                         .build())
                 .tools(round.callbacks())
-                .toolContext(Map.of("actor", actor, "conversationId", request.conversationId(), "config", snapshot.config()))
+                .toolContext(context.toolContext().getContext())
                 .interceptors(round)
                 .parallelToolExecution(false)
                 .toolExecutionExceptionProcessor(new DefaultToolExecutionExceptionProcessor(true))

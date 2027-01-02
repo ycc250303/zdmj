@@ -37,8 +37,14 @@ class AgentContextServiceImplTest {
         var snapshot = new ConversationTurn(6L, history, new ConversationConfig(true, List.of(8L, 9L)));
 
         var request = new ChatStreamRequest(42L, "当前问题");
-        var context = contextService.prepare(new CurrentActor(1L), request, snapshot, Observation.NOOP);
+        var actor = new CurrentActor(1L);
+        var context = contextService.prepare(actor, request, snapshot, Observation.NOOP);
 
+        assertThat(contextService.historyTurnLimit()).isEqualTo(20);
+        assertThat(context.toolContext().getContext()).hasSize(3)
+                .containsEntry("actor", actor)
+                .containsEntry("conversationId", request.conversationId())
+                .containsEntry("config", snapshot.config());
         assertThat(context.systemPrompt()).isEqualTo("求职助手");
         assertThat(context.messages()).extracting(Message::getText)
                 .containsExactly("第一问", "已收到的正文", "第二问", "当前问题");

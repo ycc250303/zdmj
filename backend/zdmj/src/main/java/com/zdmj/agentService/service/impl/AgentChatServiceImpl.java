@@ -4,6 +4,7 @@ import com.zdmj.agentService.dto.AgentEvent;
 import com.zdmj.agentService.dto.ChatStreamRequest;
 import com.zdmj.agentService.dto.ConversationGeneration;
 import com.zdmj.agentService.service.AgentChatService;
+import com.zdmj.agentService.service.AgentContextService;
 import com.zdmj.agentService.service.AgentService;
 import com.zdmj.common.context.AiObservations;
 import com.zdmj.common.context.CurrentActor;
@@ -43,9 +44,9 @@ import tools.jackson.databind.ObjectMapper;
 @Service
 public class AgentChatServiceImpl implements AgentChatService {
 
-    private static final int HISTORY_TURNS = 20;
     private final ConversationService conversationService;
     private final MessageService messageService;
+    private final AgentContextService contextService;
     private final AgentService agentService;
     private final ObservationRegistry observationRegistry;
     private final AiObservations aiObservations;
@@ -165,7 +166,7 @@ public class AgentChatServiceImpl implements AgentChatService {
             }
             // 7.事务提交成功后才登记助手消息，避免回滚后执行结束保存
             snapshot = messageService.beginGeneration(generation.getActor(), request.conversationId(),
-                    request.message(), HISTORY_TURNS);
+                    request.message(), contextService.historyTurnLimit());
             generation.setAssistantMessageId(snapshot.assistantMessageId());
             log.info("会话消息准备完成 conversationId={} messageId={}",
                     generation.getConversationId(), snapshot.assistantMessageId());
