@@ -5,11 +5,12 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
-import com.zdmj.common.typehandler.JsonbStringTypeHandler;
+import com.zdmj.common.config.JsonbTypeHandler;
+import com.zdmj.conversationService.dto.ToolCallRecord;
 import com.zdmj.conversationService.enums.MessageRoleEnum;
-import lombok.Data;
-
 import java.time.LocalDateTime;
+import java.util.List;
+import lombok.Data;
 
 /**
  * 消息实体类
@@ -36,7 +37,7 @@ public class Message {
     private Long userId;
 
     /**
-     * 消息角色（1=user/2=assistant/3=system）
+     * 消息角色，对应 messages.role，码值由 {@link MessageRoleEnum} 定义。
      */
     private Integer role;
 
@@ -56,27 +57,13 @@ public class Message {
     /** 生成状态：1生成中、2完成、3失败、4取消、5历史未知；仅助手消息设置。 */
     private Integer generationStatus;
 
-    /** messages.tool_calls 的 JSON 数组原文，无调用为 []，历史消息、占位及其他角色可为空。 */
-    @TableField(typeHandler = JsonbStringTypeHandler.class)
-    private String toolCalls;
+    /** 按调用序号保存的最新工具记录，对应 tool_calls。无调用时为空列表，历史消息及占位消息允许为空。 */
+    @TableField(typeHandler = JsonbTypeHandler.class)
+    private List<ToolCallRecord> toolCalls;
 
     /**
      * 消息创建时间
      */
     @TableField(value = "created_at", fill = FieldFill.INSERT)
     private LocalDateTime createdAt;
-
-    /**
-     * 获取消息角色枚举（字段仍使用整数存储）
-     */
-    public MessageRoleEnum getRoleEnum() {
-        return MessageRoleEnum.fromCode(this.role);
-    }
-
-    /**
-     * 设置消息角色枚举（字段仍使用整数存储）
-     */
-    public void setRoleEnum(MessageRoleEnum roleEnum) {
-        this.role = roleEnum != null ? roleEnum.getCode() : null;
-    }
 }

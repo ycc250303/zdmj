@@ -6,8 +6,8 @@ import com.zdmj.matchService.dto.JobStudentMatchResponse;
 import com.zdmj.matchService.entity.JobStudentMatch;
 import com.zdmj.matchService.mapper.JobStudentMatchMapper;
 import com.zdmj.matchService.service.JobStudentMatchService;
-import com.zdmj.modelService.api.ModelGateway;
-import com.zdmj.modelService.api.ModelRequest;
+import com.zdmj.modelService.service.ModelGateway;
+import com.zdmj.modelService.dto.ModelRequest;
 import com.zdmj.resumeService.service.StudentCapabilityProfileService;
 import com.zdmj.testsupport.*;
 import java.nio.file.Files;
@@ -19,6 +19,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.exc.MismatchedInputException;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentMatchers;
@@ -56,6 +57,22 @@ class MatchCasIT extends IntegrationTestBase {
         this.users = users;
         this.jwt = jwt;
         this.jdbc = jdbc;
+    }
+
+    @Test
+    void 匹配维度明细的值类型非法时拒绝读取且不修改匹配结果() throws Exception {
+        var owner = users.createPair().userA();
+        String token = jwt.authorize(owner);
+        long job = prepare(token, owner.getId());
+        ApiClient.requireOk(api.post(token, "/matches/jobs/" + job, "{}"));
+        jdbc.update("""
+                UPDATE job_student_matches SET dimension_detail='{"basic":true}' WHERE job_id=?
+                """, job);
+        var before = jdbc.queryForMap("SELECT * FROM job_student_matches WHERE job_id=?", job);
+        var result = api.get(token, "/matches/jobs/" + job);
+        ApiClient.assertProblem(result, 500, 1008);
+        assertThat(result.getResolvedException()).hasRootCauseInstanceOf(MismatchedInputException.class);
+        assertThat(jdbc.queryForMap("SELECT * FROM job_student_matches WHERE job_id=?", job)).isEqualTo(before);
     }
 
     @ParameterizedTest

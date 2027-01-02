@@ -13,6 +13,7 @@ import com.zdmj.knowledgeService.enums.KnowledgeScopeEnum;
 import com.zdmj.knowledgeService.mapper.KnowledgeDocumentMapper;
 import com.zdmj.knowledgeService.mapper.KnowledgeVectorMapper;
 import com.zdmj.knowledgeService.service.EmbeddingService;
+import com.zdmj.knowledgeService.service.KnowledgeDocumentService;
 import com.zdmj.knowledgeService.service.KnowledgeEmbeddingService;
 import com.zdmj.knowledgeService.service.KnowledgeFileStorageService;
 import java.io.IOException;
@@ -133,7 +134,8 @@ public class KnowledgeEmbeddingServiceImpl implements KnowledgeEmbeddingService 
      */
     @Override
     public PreparedKnowledgeDocument prepare(KnowledgeDocument previous, KnowledgeDocumentSource source) {
-        if (previous != null && source.hash().equals(previous.getContentHash()) && previous.searchable()) {
+        if (previous != null && source.hash().equals(previous.getContentHash())
+                && KnowledgeDocumentService.isSearchable(previous.getFileStatus(), previous.getEmbeddingStatus())) {
             return new PreparedKnowledgeDocument(source, true, previous.getChunkCount(), List.of());
         }
         var rows = generate(source.reader().get());

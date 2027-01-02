@@ -4,8 +4,13 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.zdmj.common.config.JsonbTypeHandler;
 import com.zdmj.common.model.BaseEntity;
-import com.zdmj.common.typehandler.JsonbStringTypeHandler;
+import com.zdmj.knowledgeService.dto.KnowledgeReference;
+import com.zdmj.matchService.dto.JobStudentMatchResponse;
+import com.zdmj.resumeService.dto.StudentProfileSnapshot;
+import java.util.List;
+import java.util.Map;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 
@@ -42,35 +47,25 @@ public class CareerDevelopmentReport extends BaseEntity {
      */
     private Long matchId;
 
-    /**
-     * 生成时的学生能力画像快照（JSONB）
-     */
-    @TableField(typeHandler = JsonbStringTypeHandler.class)
-    private String studentProfileSnapshot;
+    /** 生成时的学生能力画像，对应 student_profile_snapshot，历史记录可为空。 */
+    @TableField(typeHandler = JsonbTypeHandler.class)
+    private StudentProfileSnapshot studentProfileSnapshot;
 
-    /**
-     * 生成时的人岗匹配结果快照（JSONB）
-     */
-    @TableField(typeHandler = JsonbStringTypeHandler.class)
-    private String matchSnapshot;
+    /** 生成时的匹配结果，对应 match_snapshot，历史记录可为空。 */
+    @TableField(typeHandler = JsonbTypeHandler.class)
+    private JobStudentMatchResponse matchSnapshot;
 
-    /**
-     * RAG 命中的知识来源列表（JSONB）
-     */
-    @TableField(typeHandler = JsonbStringTypeHandler.class)
-    private String knowledgeSources;
+    /** 有序知识引用快照，对应 knowledge_sources，历史记录可为空，读取时复核权限。 */
+    @TableField(typeHandler = JsonbTypeHandler.class)
+    private List<KnowledgeReference> knowledgeSources;
 
-    /**
-     * 报告结构化正文（JSONB）
-     */
-    @TableField(typeHandler = JsonbStringTypeHandler.class)
-    private String reportContent;
+    /** 按章节组织的报告正文，对应非空列 report_content。 */
+    @TableField(typeHandler = JsonbTypeHandler.class)
+    private Map<String, Object> reportContent;
 
-    /**
-     * 完整性检查与质量标记（JSONB）
-     */
-    @TableField(typeHandler = JsonbStringTypeHandler.class)
-    private String qualityFlags;
+    /** 完整性检查与质量标记，对应 quality_flags，未检查时可为空。 */
+    @TableField(typeHandler = JsonbTypeHandler.class)
+    private Map<String, Object> qualityFlags;
 
     /**
      * 状态：1=草稿/2=已校验/3=已发布/4=校验未通过

@@ -1,49 +1,37 @@
 package com.zdmj.matchService.dto;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
-import lombok.Data;
 
 /**
- * 单一维度的匹配对比结构。
+ * 表示人岗匹配中一个维度的不可变对比结果，对应 dimension_detail 中的单项内容。
  *
- * <p>用于「基础要求 / 职业技能 / 职业素养 / 发展潜力」四维中每一维的双向呈现：</p>
- * <ul>
- *   <li>{@code jobSide}：岗位画像中该维度的要求摘要</li>
- *   <li>{@code studentSide}：学生画像中该维度的表现摘要</li>
- *   <li>{@code score}：模型对该维度匹配度的打分（0~100）</li>
- *   <li>{@code gap}：差距描述（自然语言）</li>
- *   <li>{@code evidence}：支撑判断的关键证据片段（命中或差距）</li>
- * </ul>
- *
- * <p>模型结果整理过程中需要修改评分和证据，因此保留可变字段。</p>
+ * @param jobSide 岗位侧要求摘要
+ * @param studentSide 学生侧表现摘要
+ * @param score 维度评分，约定范围为 0～100，模型可能未提供
+ * @param gap 岗位要求与学生表现之间的差距
+ * @param evidence 支撑判断的证据，可为空，保留顺序和空元素
  */
-@Data
 @JsonIgnoreProperties(ignoreUnknown = true)
-public class DimensionMatchResponse {
+public record DimensionMatchResponse(
+        String jobSide,
+        String studentSide,
+        Integer score,
+        String gap,
+        List<String> evidence) {
 
     /**
-     * 岗位侧要求摘要（2~4 句中文）。
+     * 创建独立于原始证据列表的维度结果。
+     *
+     * @param jobSide 岗位要求
+     * @param studentSide 学生表现
+     * @param score 维度评分
+     * @param gap 差距说明
+     * @param evidence 原始证据列表，可为空
      */
-    private String jobSide;
-
-    /**
-     * 学生侧表现摘要（2~4 句中文）。
-     */
-    private String studentSide;
-
-    /**
-     * 该维度匹配度评分（0~100，整数）。
-     */
-    private Integer score;
-
-    /**
-     * 差距描述（围绕该维度，指明学生离岗位要求的具体落差）。
-     */
-    private String gap;
-
-    /**
-     * 支撑该维度判断的证据片段（命中关键词、原文摘录、缺失项）。
-     */
-    private List<String> evidence;
+    public DimensionMatchResponse {
+        evidence = evidence == null ? null : Collections.unmodifiableList(new ArrayList<>(evidence));
+    }
 }

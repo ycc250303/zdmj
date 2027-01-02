@@ -5,29 +5,39 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.math.BigDecimal;
 
 import org.junit.jupiter.api.Test;
 
-import tools.jackson.databind.ObjectMapper;
-import com.zdmj.conversationService.dto.ConversationRequest;
+import com.zdmj.common.config.WebMvcConfig;
+import tools.jackson.databind.json.JsonMapper;
+import com.zdmj.conversationService.dto.ConversationConfig;
 import com.zdmj.jobService.dto.JobRoleModelResponse;
-import com.zdmj.knowledgeService.api.KnowledgeHit;
+import com.zdmj.knowledgeService.dto.KnowledgeHit;
+import com.zdmj.knowledgeService.dto.KnowledgeReference;
 import com.zdmj.knowledgeService.dto.KnowledgeRetrievalRequest;
 import com.zdmj.matchService.dto.JobStudentMatchResponse;
 import com.zdmj.matchService.dto.KeywordMatchResult;
 import com.zdmj.modelService.dto.UserLlmConfigResponse;
 import com.zdmj.modelService.enums.ModelCode;
 import com.zdmj.resumeService.dto.ResumeImportParseResponse;
-import com.zdmj.resumeService.dto.StudentCapabilityProfileResponse;
+import com.zdmj.resumeService.dto.StudentCapabilityAnalysis;
 import com.zdmj.userAuthService.dto.UserUpdateRequest;
 
 class RecordDtoSerializationContractTest {
 
-    private final ObjectMapper mapper = new ObjectMapper();
+    private final JsonMapper mapper = new JsonMapper();
+
+    @Test
+    void 请求类型限制不改变应用共享映射器() {
+        var http = WebMvcConfig.httpMapper(mapper);
+        String json = "{\"useSystemKnowledge\":false,\"ragDocumentIds\":[\"3\"]}";
+        assertThatThrownBy(() -> http.readValue(json, ConversationConfig.class))
+                .hasMessageContaining("ragDocumentIds");
+        assertThat(mapper.readValue(json, ConversationConfig.class).ragDocumentIds()).containsExactly(3L);
+    }
 
     @Test
     void 请求集合_构造后修改来源_结构独立且保留空值和空列表语义() {
@@ -42,14 +52,18 @@ class RecordDtoSerializationContractTest {
         assertThat(new KnowledgeRetrievalRequest("查询", null, false).ragDocumentIds()).isNull();
         assertThat(new KnowledgeRetrievalRequest("查询", List.of(), false).ragDocumentIds()).isEmpty();
 
-        var config = new LinkedHashMap<String, Object>();
-        config.put("optional", null);
-        var conversation = new ConversationRequest(config);
-        config.put("later", true);
-        assertThat(conversation.config()).containsEntry("optional", null).doesNotContainKey("later");
-        assertThat(mapper.valueToTree(conversation).toString()).isEqualTo("{\"config\":{\"optional\":null}}");
-        assertThatThrownBy(() -> conversation.config().put("later", true))
+        ids.add(9L);
+        var config = new ConversationConfig(false, ids);
+        ids.clear();
+        assertThat(config.ragDocumentIds()).containsExactly(9L);
+        assertThat(mapper.readTree(mapper.writeValueAsString(config))).isEqualTo(mapper.readTree("""
+                {"useSystemKnowledge":false,"ragDocumentIds":[9]}
+                """));
+        assertThatThrownBy(() -> config.ragDocumentIds().add(1L))
                 .isInstanceOf(UnsupportedOperationException.class);
+        var defaults = new ConversationConfig(false, null);
+        assertThat(mapper.valueToTree(defaults).toString())
+                .isEqualTo("{\"useSystemKnowledge\":false,\"ragDocumentIds\":null}");
     }
 
     @Test
@@ -82,17 +96,24 @@ class RecordDtoSerializationContractTest {
         assertThat(mapper.readValue("{}", ResumeImportParseResponse.class).getEducations()).isEmpty();
         assertThat(mapper.readValue("{\"educations\":null}", ResumeImportParseResponse.class)
                 .getEducations()).isNull();
+    }
 
+    @Test
+    void 画像模型输出_保留评分别名并排除服务端确定的字段() {
         var profile = mapper.readValue("""
-                {"scoreDetail":{"jobMatchTechDepthScore":32,"projectPracticeScore":16,
+                {"certificates":"竞赛获奖","targetRoleType":"frontend","competitivenessScore":99,
+                 "scoreDetail":{"jobMatchTechDepthScore":32,"projectPracticeScore":16,
                   "structureExpressionScore":12,"professionalPotentialScore":8,"extra":true},
                  "suggestions":[{"category":"技能缺失","issue":"补充实践","unknown":1}]}
-                """, StudentCapabilityProfileResponse.class);
-        assertThat(profile.getScoreDetail().projectExperienceScore()).isEqualTo(32);
-        assertThat(profile.getScoreDetail().skillMatchScore()).isEqualTo(16);
-        assertThat(profile.getScoreDetail().structureClarityScore()).isEqualTo(12);
-        assertThat(profile.getScoreDetail().expressionProfessionalismScore()).isEqualTo(8);
-        assertThat(profile.getSuggestions().getFirst().issue()).isEqualTo("补充实践");
+                """, StudentCapabilityAnalysis.class);
+        assertThat(profile.honorsAndAwards()).isEqualTo("竞赛获奖");
+        assertThat(mapper.valueToTree(profile).has("targetRoleType")).isFalse();
+        assertThat(mapper.valueToTree(profile).has("competitivenessScore")).isFalse();
+        assertThat(profile.scoreDetail().projectExperienceScore()).isEqualTo(32);
+        assertThat(profile.scoreDetail().skillMatchScore()).isEqualTo(16);
+        assertThat(profile.scoreDetail().structureClarityScore()).isEqualTo(12);
+        assertThat(profile.scoreDetail().expressionProfessionalismScore()).isEqualTo(8);
+        assertThat(profile.suggestions().getFirst().issue()).isEqualTo("补充实践");
         assertThat(mapper.valueToTree(profile).at("/scoreDetail/projectExperienceScore").asInt()).isEqualTo(32);
         assertThat(mapper.valueToTree(profile).at("/suggestions/0/issue").asText()).isEqualTo("补充实践");
     }
@@ -115,16 +136,16 @@ class RecordDtoSerializationContractTest {
     }
 
     @Test
-    void 公开响应子结构_保留来源字段名称与模型目录层次() {
+    void 公开响应子结构_知识来源使用独立字段并保留模型目录层次() {
         var hit = new KnowledgeHit(1L, 7L, 0, "正文", 0.8, "学习笔记", "技术", "/download/7");
         var hitJson = mapper.valueToTree(hit);
-        assertThat(hitJson.get("metadata")).isEqualTo(mapper.valueToTree(Map.of(
-                "DocumentId", "7", "source", "/download/7",
-                "documentTitle", "学习笔记", "docCategory", "技术")));
-        var referenceJson = mapper.valueToTree(hit.reference());
-        assertThat(referenceJson.at("/metadata/documentTitle").asText()).isEqualTo("学习笔记");
-        assertThat(referenceJson.at("/metadata/docCategory").asText()).isEqualTo("技术");
-        assertThat(referenceJson.get("metadata").size()).isEqualTo(2);
+        assertThat(hitJson).isEqualTo(mapper.valueToTree(Map.of(
+                "id", 1L, "documentId", 7L, "chunkIndex", 0, "content", "正文", "score", 0.8,
+                "title", "学习笔记", "docCategory", "技术", "downloadPath", "/download/7")));
+        var referenceJson = mapper.valueToTree(new KnowledgeReference(7L, 0, 0.8, "学习笔记", "摘要", "技术", "/download/7"));
+        assertThat(referenceJson).isEqualTo(mapper.valueToTree(Map.of(
+                "documentId", 7L, "chunkIndex", 0, "score", 0.8, "title", "学习笔记",
+                "snippet", "摘要", "docCategory", "技术")));
         assertThat(referenceJson.has("downloadPath")).isFalse();
 
         var config = new UserLlmConfigResponse(false, null, null, null,
@@ -148,16 +169,22 @@ class RecordDtoSerializationContractTest {
     }
 
     @Test
-    void 匹配模型输出_缺少后端字段_允许解析并保留维度对象的处理能力() throws Exception {
+    void 匹配模型输出_缺少后端字段_保留评分和证据并忽略未知字段() throws Exception {
         var result = mapper.readValue("""
-                {"targetRoleType":"java-backend","dimensions":{"basic":{"score":70}},"extra":true}
+                {"targetRoleType":"java-backend","dimensions":{"basic":{"score":70,"evidence":["示例",null],"extra":true}},
+                 "weights":{"basic":0.20,"professionalSkill":0.45,"professionalQuality":0.15,"developmentPotential":0.20},
+                 "extra":true}
                 """, JobStudentMatchResponse.class);
         assertThat(result.id()).isNull();
         assertThat(result.jobId()).isNull();
         assertThat(result.overallScore()).isNull();
-        assertThat(result.dimensions().get("basic").getScore()).isEqualTo(70);
-        result.dimensions().get("basic").setScore(80);
-        assertThat(result.dimensions().get("basic").getScore()).isEqualTo(80);
+        var basic = result.dimensions().get("basic");
+        assertThat(basic.score()).isEqualTo(70);
+        assertThat(basic.evidence()).containsExactly("示例", null);
+        assertThatThrownBy(() -> basic.evidence().clear()).isInstanceOf(UnsupportedOperationException.class);
+        assertThat(mapper.writeValueAsString(result.weights())).isEqualTo(
+                """
+                {"basic":0.20,"professionalSkill":0.45,"professionalQuality":0.15,"developmentPotential":0.20}""");
     }
 
     @Test

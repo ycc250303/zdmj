@@ -1,6 +1,6 @@
 package com.zdmj.jobService.dto;
 
-import com.zdmj.jobService.api.JobRole;
+import com.zdmj.jobService.enums.JobRole;
 
 /**
  * 岗位方向的关键词评分结果。

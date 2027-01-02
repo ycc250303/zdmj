@@ -167,54 +167,13 @@ async function refreshJobAnalysisAfterReport() {
   await loadMatchResult();
 }
 
-function isPlaceholderDocTitle(title: string): boolean {
-  return /^文档\s*#\d+$/.test(title.trim());
-}
-
-function parseTitleFromSnippet(snippet?: string): string {
-  if (!snippet?.trim()) return '';
-  const match = snippet.match(/#\s*([^#·]+?)(?:\s*##|\s*·|$)/);
-  return match?.[1]?.trim() || '';
-}
-
-function hasValue<T>(value: T | null | undefined): value is T {
-  return value !== null && value !== undefined;
-}
-
-function knowledgeSourceTitle(src: CareerReportApi.KnowledgeSource, index: number) {
-  const meta = (src.metadata ?? {}) as Record<string, unknown>;
-  const file = String(meta.documentTitle ?? meta.sourceFile ?? meta.content ?? '').trim();
-  const fromFile = file ? file.replace(/\.md$/i, '') : '';
-  const candidates = [src.title?.trim(), fromFile, parseTitleFromSnippet(src.snippet)];
-  const title = candidates.find(item => item && !isPlaceholderDocTitle(item));
-  if (title) {
-    return title;
-  }
-  return hasValue(src.documentId) ? `学习路线 #${src.documentId}` : `来源 ${index + 1}`;
-}
-
-function knowledgeSourceSnippet(src: CareerReportApi.KnowledgeSource) {
-  const scoreText =
-    hasValue(src.score) && !Number.isNaN(Number(src.score)) ? `相似度 ${(Number(src.score) * 100).toFixed(1)}%` : '';
-  const chunkText = hasValue(src.chunkIndex) ? `块 #${src.chunkIndex}` : '';
-  return src.snippet?.trim() || [scoreText, chunkText].filter(Boolean).join(' · ');
-}
-
-function normalizeKnowledgeSource(
-  src: CareerReportApi.KnowledgeSource,
-  index: number
-): { title: string; snippet: string; url?: string } {
-  return {
-    title: knowledgeSourceTitle(src, index),
-    snippet: knowledgeSourceSnippet(src),
-    url: src.url
-  };
-}
-
 const knowledgeSourcesDisplay = computed(() => {
-  const raw = careerReport.value?.knowledgeSources;
-  if (!Array.isArray(raw)) return [];
-  return raw.map((src, i) => normalizeKnowledgeSource(src, i));
+  const sources = careerReport.value?.knowledgeSources ?? [];
+  return sources.map(({ title, snippet, score, chunkIndex }) => {
+    const scoreText = typeof score === 'number' ? `相似度 ${(score * 100).toFixed(1)}%` : '';
+    const chunkText = typeof chunkIndex === 'number' ? `块 #${chunkIndex}` : '';
+    return { title, snippet: snippet?.trim() || [scoreText, chunkText].filter(Boolean).join(' · ') };
+  });
 });
 
 async function applyCareerReportSuccess(data: CareerReportApi.CareerReport) {
@@ -1248,16 +1207,7 @@ onMounted(() => {
         >
           <ul class="text-sm space-y-2">
             <li v-for="(src, i) in knowledgeSourcesDisplay" :key="'ks-' + i" class="text-slate-700 dark:text-gray-300">
-              <a
-                v-if="src.url"
-                :href="src.url"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="text-blue-500 font-medium hover:underline"
-              >
-                {{ src.title }}
-              </a>
-              <span v-else class="font-medium">{{ src.title }}</span>
+              <span class="font-medium">{{ src.title }}</span>
               <span v-if="src.snippet" class="ml-2 text-slate-500 dark:text-gray-400">— {{ src.snippet }}</span>
             </li>
           </ul>

@@ -1,8 +1,8 @@
 package com.zdmj.aiService.service.impl;
 
 import com.sun.net.httpserver.HttpServer;
-import com.zdmj.modelService.api.ModelRequest;
-import com.zdmj.modelService.api.PromptSpec;
+import com.zdmj.modelService.dto.ModelRequest;
+import com.zdmj.modelService.dto.PromptSpec;
 import com.zdmj.modelService.service.impl.PromptServiceImpl;
 import com.zdmj.testsupport.MutableClock;
 import java.net.InetSocketAddress;
@@ -103,9 +103,9 @@ class PromptServiceImplTest {
                 "config", Map.of("temperature", "ignored", "max_tokens", 0),
                 "prompt", List.of(Map.of("role", "system", "content", "日期 {{currentDate}}，示例 {\"a\":1}"),
                         Map.of("role", "user", "content", "{{ currentDate }} 报告：{{message}}")));
-        assertThatThrownBy(() -> service.render(new ModelRequest("输入", PromptSpec.of(name))))
+        assertThatThrownBy(() -> service.render(new ModelRequest("输入", new PromptSpec(name))))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("currentDate");
-        var result = service.render(new ModelRequest("原始{{currentDate}}", PromptSpec.of(name, Map.of("currentDate", "今天"))));
+        var result = service.render(new ModelRequest("原始{{currentDate}}", new PromptSpec(name, Map.of("currentDate", "今天"))));
         assertThat(result.system()).isEqualTo("日期 今天，示例 {\"a\":1}");
         assertThat(result.userMessage()).isEqualTo("今天 报告：原始{{currentDate}}");
         assertThat(path).isEqualTo("/api/public/v2/prompts/career-report%2Fgenerate?label=production");
@@ -114,7 +114,7 @@ class PromptServiceImplTest {
     @Test
     void 查询改写从本轮消息取值且只允许一个输入占位符() {
         String name = "knowledgebase-query-rewrite";
-        var request = new ModelRequest("Java {{message}}", PromptSpec.of(name));
+        var request = new ModelRequest("Java {{message}}", new PromptSpec(name));
         for (String user : List.of("{{question}}", "{{message}} {{message}}")) {
             response = rewrite(user);
             assertThatThrownBy(() -> service.render(request)).isInstanceOf(IllegalStateException.class)

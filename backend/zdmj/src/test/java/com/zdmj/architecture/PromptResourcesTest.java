@@ -1,7 +1,7 @@
 package com.zdmj.architecture;
 
-import com.zdmj.jobService.api.JobRole;
-import com.zdmj.modelService.api.PromptName;
+import com.zdmj.jobService.enums.JobRole;
+import com.zdmj.modelService.enums.PromptName;
 
 import java.util.HashSet;
 import java.util.List;

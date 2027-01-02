@@ -41,7 +41,7 @@ public class Education extends BaseEntity {
     private String major;
 
     /**
-     * 学历层次
+     * 学历层次，对应 educations.degree，码值由 {@link EducationDegreeEnum} 定义。
      */
     private Integer degree;
 
@@ -61,18 +61,4 @@ public class Education extends BaseEntity {
      * 绩点
      */
     private String gpa;
-
-    /**
-     * 获取学历枚举（字段仍使用整数存储）
-     */
-    public EducationDegreeEnum getDegreeEnum() {
-        return EducationDegreeEnum.fromCode(this.degree);
-    }
-
-    /**
-     * 设置学历枚举（字段仍使用整数存储）
-     */
-    public void setDegreeEnum(EducationDegreeEnum degreeEnum) {
-        this.degree = degreeEnum != null ? degreeEnum.getCode() : null;
-    }
 }

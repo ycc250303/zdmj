@@ -4,28 +4,24 @@ import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
+import com.zdmj.conversationService.dto.ConversationConfig;
+import com.zdmj.common.config.WebMvcConfig;
+import tools.jackson.databind.json.JsonMapper;
 import com.zdmj.conversationService.dto.ConversationDeletedEvent;
-import com.zdmj.conversationService.dto.ConversationRequest;
 import com.zdmj.conversationService.dto.ConversationResponse;
 import com.zdmj.conversationService.entity.Conversation;
 import com.zdmj.conversationService.mapper.ConversationMapper;
 import com.zdmj.conversationService.mapper.MessageMapper;
-import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
-import java.util.Arrays;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.Arguments;
-import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
@@ -34,8 +30,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -49,6 +43,9 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class ConversationServiceImplTest {
 
+    private static final ConversationConfig ENABLE_SYSTEM = new ConversationConfig(true, null);
+
+    private final JsonMapper json = WebMvcConfig.httpMapper(new JsonMapper());
     private final CurrentActor actor = new CurrentActor(1L);
 
     @Mock
@@ -67,8 +64,8 @@ class ConversationServiceImplTest {
     }
 
     @Test
-    void createConversation_withDto_shouldReturnConversationAndMessageCountZero() {
-        ConversationRequest dto = new ConversationRequest(Map.of("model", "gpt", "useSystemKnowledge", true, "ragDocumentIds", List.of(1, 2)));
+    void createConversation_withConfig_shouldReturnConversationAndMessageCountZero() {
+        var config = new ConversationConfig(true, List.of(1L, 2L));
 
         doAnswer(invocation -> {
             Conversation saved = invocation.getArgument(0);
@@ -76,14 +73,13 @@ class ConversationServiceImplTest {
             return 1;
         }).when(conversationMapper).insert(any(Conversation.class));
 
-        ConversationResponse actual = conversationService.create(actor, dto);
+        ConversationResponse actual = conversationService.create(actor, config);
 
         assertEquals(1L, actual.id());
         assertEquals(1L, actual.userId());
         assertEquals(0, actual.messageCount());
-        assertFalse(actual.config().containsKey("model"));
-        assertEquals(true, actual.config().get("useSystemKnowledge"));
-        assertEquals(List.of(1L, 2L), actual.config().get("ragDocumentIds"));
+        assertTrue(actual.config().useSystemKnowledge());
+        assertEquals(List.of(1L, 2L), actual.config().ragDocumentIds());
         verify(conversationMapper).insert(any(Conversation.class));
     }
 
@@ -92,7 +88,7 @@ class ConversationServiceImplTest {
         when(conversationMapper.insert(any(Conversation.class))).thenReturn(0);
 
         BusinessException ex = assertThrows(BusinessException.class,
-                () -> conversationService.create(actor, new ConversationRequest(null)));
+                () -> conversationService.create(actor, new ConversationConfig(false, null)));
 
         assertEquals(ErrorCode.CONVERSATION_CREATE_FAILED.getCode(), ex.getCode());
         assertEquals(ErrorCode.CONVERSATION_CREATE_FAILED.getMessage(), ex.getMessage());
@@ -100,18 +96,18 @@ class ConversationServiceImplTest {
     }
 
     @Test
-    void register_createConversation_withNullDto_shouldDefaultMessageCountZero() {
+    void createConversation_withAllDocuments_shouldKeepNullRangeAndZeroMessageCount() {
         doAnswer(invocation -> {
             Conversation saved = invocation.getArgument(0);
             saved.setId(2L);
             return 1;
         }).when(conversationMapper).insert(any(Conversation.class));
 
-        ConversationResponse actual = conversationService.create(actor, null);
+        ConversationResponse actual = conversationService.create(actor, new ConversationConfig(false, null));
 
         assertEquals(1L, actual.userId());
         assertEquals(0, actual.messageCount());
-        assertEquals(Map.of("useSystemKnowledge", false), actual.config());
+        assertEquals(new ConversationConfig(false, null), actual.config());
         verify(conversationMapper).insert(any(Conversation.class));
     }
 
@@ -187,7 +183,8 @@ class ConversationServiceImplTest {
         owned.setId(15L);
         owned.setUserId(1L);
         owned.setMessageCount(4);
-        when(conversationMapper.selectById(15L)).thenReturn(owned, refreshedTitle());
+        when(conversationMapper.selectIdentity(15L)).thenReturn(owned);
+        when(conversationMapper.selectById(15L)).thenReturn(refreshedTitle());
         when(conversationMapper.updateTitleByIdAndUserId(eq(15L), eq(1L), eq("new title"), any(LocalDateTime.class))).thenReturn(1);
 
         ConversationResponse out = conversationService.updateTitle(actor, 15L, "  new title  ");
@@ -202,7 +199,7 @@ class ConversationServiceImplTest {
         Conversation other = new Conversation();
         other.setId(16L);
         other.setUserId(2L);
-        when(conversationMapper.selectById(16L)).thenReturn(other);
+        when(conversationMapper.selectIdentity(16L)).thenReturn(other);
 
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> conversationService.updateTitle(actor, 16L, "new"));
@@ -217,7 +214,7 @@ class ConversationServiceImplTest {
         Conversation owned = new Conversation();
         owned.setId(17L);
         owned.setUserId(1L);
-        when(conversationMapper.selectById(17L)).thenReturn(owned);
+        when(conversationMapper.selectIdentity(17L)).thenReturn(owned);
         when(conversationMapper.updateTitleByIdAndUserId(eq(17L), eq(1L), eq("updated"), any(LocalDateTime.class))).thenReturn(0);
 
         BusinessException ex = assertThrows(BusinessException.class,
@@ -233,7 +230,7 @@ class ConversationServiceImplTest {
         Conversation owned = new Conversation();
         owned.setId(21L);
         owned.setUserId(1L);
-        when(conversationMapper.selectById(21L)).thenReturn(owned);
+        when(conversationMapper.selectIdentity(21L)).thenReturn(owned);
         when(conversationMapper.selectOwnedForUpdate(21L, 1L)).thenReturn(owned);
         when(messageMapper.delete(any(Wrapper.class))).thenReturn(0);
         when(conversationMapper.delete(any(Wrapper.class))).thenReturn(0);
@@ -251,13 +248,13 @@ class ConversationServiceImplTest {
         Conversation owned = new Conversation();
         owned.setId(24L);
         owned.setUserId(1L);
-        when(conversationMapper.selectById(24L)).thenReturn(owned);
+        when(conversationMapper.selectIdentity(24L)).thenReturn(owned);
         when(messageMapper.delete(any(Wrapper.class))).thenReturn(3);
         when(conversationMapper.delete(any(Wrapper.class))).thenReturn(1);
 
         when(conversationMapper.selectOwnedForUpdate(24L, 1L)).thenReturn(owned);
         conversationService.delete(actor, 24L);
-        verify(events).publishEvent(new ConversationDeletedEvent(actor, 24L));
+        verify(events).publishEvent(new ConversationDeletedEvent(24L));
 
         verify(conversationMapper).selectOwnedForUpdate(24L, 1L);
         verify(messageMapper).delete(any(Wrapper.class));
@@ -269,7 +266,7 @@ class ConversationServiceImplTest {
         Conversation other = new Conversation();
         other.setId(22L);
         other.setUserId(2L);
-        when(conversationMapper.selectById(22L)).thenReturn(other);
+        when(conversationMapper.selectIdentity(22L)).thenReturn(other);
 
         BusinessException ex = assertThrows(BusinessException.class, () -> conversationService.delete(actor, 22L));
 
@@ -280,39 +277,37 @@ class ConversationServiceImplTest {
     }
 
     @Test
-    void updateConfig_whenIdle_shouldSanitizeAndUpdate() {
+    void updateConfig_whenIdle_shouldReplaceEntireScope() {
         Conversation owned = new Conversation();
         owned.setId(23L);
         owned.setUserId(1L);
         owned.setMessageCount(0);
-        owned.setConfig(new HashMap<>(Map.of("useSystemKnowledge", false)));
-        Conversation locked = new Conversation();
-        locked.setId(23L);
-        locked.setUserId(1L);
+        var locked = new Conversation();
         locked.setMessageCount(0);
-        locked.setConfig(Map.of("useSystemKnowledge", true));
+        locked.setUseSystemKnowledge(true);
         Conversation refreshed = new Conversation();
         refreshed.setId(23L);
         refreshed.setUserId(1L);
         refreshed.setMessageCount(0);
-        refreshed.setConfig(Map.of(
-                "useSystemKnowledge", true,
-                "ragDocumentIds", List.of(1L, 2L)));
-        when(conversationMapper.selectById(23L)).thenReturn(owned, refreshed);
+        refreshed.setRagDocumentIds(new Long[]{1L, 2L});
+        refreshed.setConfigVersion(1L);
+        when(conversationMapper.selectIdentity(23L)).thenReturn(owned);
+        when(conversationMapper.selectById(23L)).thenReturn(refreshed);
         when(conversationMapper.selectOwnedForUpdate(23L, 1L)).thenReturn(locked);
         when(conversationMapper.updateConfigByIdAndUserId(eq(23L), eq(1L), any(), any(LocalDateTime.class))).thenReturn(1);
 
-        ConversationResponse out = conversationService.updateConfig(actor, 23L, Map.of(
-                "ragDocumentIds", List.of(1L, 2L),
-                "model", "gpt"));
+        ConversationResponse out = conversationService.updateConfig(actor, 23L,
+                new ConversationConfig(false, List.of(1L, 2L)), 0L);
 
-        assertTrue(Boolean.TRUE.equals(out.config().get("useSystemKnowledge")));
-        ArgumentCaptor<Map<String, Object>> configCaptor = ArgumentCaptor.forClass(Map.class);
+        assertFalse(out.config().useSystemKnowledge());
+        assertEquals(1L, out.configVersion());
+        ArgumentCaptor<Conversation> configCaptor = ArgumentCaptor.forClass(Conversation.class);
         verify(conversationMapper).updateConfigByIdAndUserId(eq(23L), eq(1L), configCaptor.capture(), any(LocalDateTime.class));
-        assertEquals(Map.of("useSystemKnowledge", true, "ragDocumentIds", List.of(1L, 2L)), configCaptor.getValue());
-        assertEquals(Map.of("useSystemKnowledge", false), owned.getConfig());
+        assertFalse(configCaptor.getValue().isUseSystemKnowledge());
+        assertEquals(List.of(1L, 2L), List.of(configCaptor.getValue().getRagDocumentIds()));
+        assertEquals(0L, configCaptor.getValue().getConfigVersion());
         var order = Mockito.inOrder(conversationMapper);
-        order.verify(conversationMapper).selectById(23L);
+        order.verify(conversationMapper).selectIdentity(23L);
         order.verify(conversationMapper).selectOwnedForUpdate(23L, 1L);
         order.verify(conversationMapper).updateConfigByIdAndUserId(eq(23L), eq(1L), any(), any(LocalDateTime.class));
         order.verify(conversationMapper).selectById(23L);
@@ -324,13 +319,13 @@ class ConversationServiceImplTest {
         owned.setId(25L);
         owned.setUserId(1L);
         owned.setMessageCount(0);
-        Conversation locked = new Conversation();
+        var locked = new Conversation();
         locked.setMessageCount(2);
-        when(conversationMapper.selectById(25L)).thenReturn(owned);
+        when(conversationMapper.selectIdentity(25L)).thenReturn(owned);
         when(conversationMapper.selectOwnedForUpdate(25L, 1L)).thenReturn(locked);
 
         BusinessException ex = assertThrows(BusinessException.class,
-                () -> conversationService.updateConfig(actor, 25L, Map.of("useSystemKnowledge", true)));
+                () -> conversationService.updateConfig(actor, 25L, ENABLE_SYSTEM, 0L));
 
         assertEquals(ErrorCode.CONVERSATION_CONFIG_LOCKED.getCode(), ex.getCode());
         verify(conversationMapper, never()).updateConfigByIdAndUserId(any(), any(), any(), any(LocalDateTime.class));
@@ -340,10 +335,10 @@ class ConversationServiceImplTest {
     void updateConfig_deletedBeforeLock_shouldReturnNotFound() {
         Conversation owned = new Conversation();
         owned.setUserId(actor.userId());
-        when(conversationMapper.selectById(23L)).thenReturn(owned);
+        when(conversationMapper.selectIdentity(23L)).thenReturn(owned);
 
         BusinessException failure = assertThrows(BusinessException.class,
-                () -> conversationService.updateConfig(actor, 23L, Map.of("useSystemKnowledge", true)));
+                () -> conversationService.updateConfig(actor, 23L, ENABLE_SYSTEM, 0L));
 
         assertEquals(ErrorCode.CONVERSATION_NOT_FOUND.getCode(), failure.getCode());
         verify(conversationMapper).selectOwnedForUpdate(23L, 1L);
@@ -354,134 +349,63 @@ class ConversationServiceImplTest {
     @ValueSource(ints = {0, 2})
     void updateConfig_unexpectedRowsAfterLock_shouldFailImmediately(int rows) {
         Conversation owned = new Conversation();
+        owned.setMessageCount(0);
         owned.setUserId(actor.userId());
-        when(conversationMapper.selectById(23L)).thenReturn(owned);
+        when(conversationMapper.selectIdentity(23L)).thenReturn(owned);
         when(conversationMapper.selectOwnedForUpdate(23L, 1L)).thenReturn(owned);
         when(conversationMapper.updateConfigByIdAndUserId(eq(23L), eq(1L), any(), any(LocalDateTime.class))).thenReturn(rows);
 
         IllegalStateException failure = assertThrows(IllegalStateException.class,
-                () -> conversationService.updateConfig(actor, 23L, Map.of("useSystemKnowledge", true)));
+                () -> conversationService.updateConfig(actor, 23L, ENABLE_SYSTEM, 0L));
 
         assertTrue(failure.getMessage().contains("conversationId=23"));
         assertTrue(failure.getMessage().contains("rows=" + rows));
-        verify(conversationMapper).selectById(23L);
+        verify(conversationMapper).selectIdentity(23L);
     }
 
     @Test
-    void updateConfig_invalidRequest_shouldRejectAndKeepStoredConfig() {
+    void updateConfig_invalidRequest_shouldRejectBeforeWriting() {
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> conversationService.updateConfig(actor, 23L, null, 0L));
+        assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), error.getCode());
+        Mockito.verifyNoInteractions(conversationMapper);
+    }
+
+    @Test
+    void updateConfig_staleVersion_shouldRejectBeforeWriting() {
         Conversation owned = new Conversation();
-        owned.setId(23L);
-        owned.setUserId(1L);
-        owned.setConfig(Map.of("useSystemKnowledge", true, "ragDocumentIds", List.of(2L)));
-        when(conversationMapper.selectById(23L)).thenReturn(owned);
+        owned.setUserId(actor.userId());
+        owned.setMessageCount(0);
+        owned.setConfigVersion(1L);
+        when(conversationMapper.selectIdentity(23L)).thenReturn(owned);
         when(conversationMapper.selectOwnedForUpdate(23L, 1L)).thenReturn(owned);
-        BusinessException updateError = assertThrows(BusinessException.class,
-                () -> conversationService.updateConfig(actor, 23L, Map.of("useSystemKnowledge", "true")));
-        assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), updateError.getCode());
-        verify(conversationMapper, never()).updateConfigByIdAndUserId(any(), any(), any(), any(LocalDateTime.class));
-        assertEquals(Map.of("useSystemKnowledge", true, "ragDocumentIds", List.of(2L)), owned.getConfig());
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"useSystemKnowledge", "ragDocumentIds"})
-    void updateConfig_invalidStoredConfig_shouldFailEvenWhenRequestReplacesValue(String key) {
-        Conversation owned = new Conversation();
-        owned.setId(23L);
-        owned.setUserId(1L);
-        owned.setConfig(Map.of(key, "invalid"));
-        when(conversationMapper.selectById(23L)).thenReturn(owned);
-        when(conversationMapper.selectOwnedForUpdate(23L, 1L)).thenReturn(owned);
-        IllegalStateException error = assertThrows(IllegalStateException.class,
-                () -> conversationService.updateConfig(actor, 23L,
-                        Map.of("useSystemKnowledge", false, "ragDocumentIds", List.of())));
-        assertTrue(error.getMessage().contains("conversationId=23"));
-        assertTrue(error.getCause() instanceof IllegalArgumentException);
-        verify(conversationMapper, never()).updateConfigByIdAndUserId(any(), any(), any(), any(LocalDateTime.class));
-        assertEquals(Map.of(key, "invalid"), owned.getConfig());
-    }
-
-    @ParameterizedTest
-    @MethodSource("invalidConfig")
-    void invalidConfig_shouldRejectRequestAndReportStoredConfigAsSystemFailure(String key, Object value, String detail) {
-        Map<String, Object> config = Map.of(key, value);
-        ConversationRequest request = new ConversationRequest(config);
-        IllegalArgumentException fieldError = assertThrows(IllegalArgumentException.class, () -> {
-            if (key.equals("ragDocumentIds")) {
-                ConversationServiceImpl.parseRagDocumentIds(request.config());
-            } else {
-                ConversationServiceImpl.parseUseSystemKnowledge(request.config());
-            }
-        });
-        assertEquals(detail, fieldError.getMessage());
-        BusinessException requestError = assertThrows(BusinessException.class,
-                () -> conversationService.create(actor, request));
-        assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), requestError.getCode());
-        assertEquals(detail, requestError.getMessage());
-        assertInstanceOf(IllegalArgumentException.class, requestError.getCause());
-        verify(conversationMapper, never()).insert(any(Conversation.class));
-
-        Conversation conversation = new Conversation();
-        conversation.setId(23L);
-        conversation.setUserId(actor.userId());
-        conversation.setConfig(config);
-        when(conversationMapper.selectById(23L)).thenReturn(conversation);
-        when(conversationMapper.selectOwnedForUpdate(23L, 1L)).thenReturn(conversation);
-        IllegalStateException storedError = assertThrows(IllegalStateException.class,
-                () -> conversationService.updateConfig(actor, 23L, Map.of("model", "ignored")));
-        assertTrue(storedError.getMessage().contains("conversationId=23"));
-        assertInstanceOf(IllegalArgumentException.class, storedError.getCause());
-        assertEquals(detail, storedError.getCause().getMessage());
-        verify(conversationMapper, never()).updateConfigByIdAndUserId(any(), any(), any(), any(LocalDateTime.class));
-        if (value instanceof List<?> list && !list.isEmpty() && list.get(0) instanceof BigInteger) {
-            assertInstanceOf(ArithmeticException.class, fieldError.getCause());
-            assertInstanceOf(ArithmeticException.class, requestError.getCause().getCause());
-            assertInstanceOf(ArithmeticException.class, storedError.getCause().getCause());
-        }
-    }
-
-    static Stream<Arguments> invalidConfig() {
-        Stream<Arguments> invalidArrays = Stream.of("10", 10, true, Map.of("id", 10))
-                .map(value -> Arguments.of("ragDocumentIds", value, "ragDocumentIds 必须为数组或 null"));
-        Stream<Arguments> invalidElements = Stream.of("10", 10.0d, 10.0f, new BigDecimal("10.0"), true, List.of(10), Map.of())
-                .map(value -> Arguments.of("ragDocumentIds", List.of(1, value), "ragDocumentIds[1] 必须为整数"));
-        Stream<Arguments> invalidValues = Stream.of(
-                Arguments.of("ragDocumentIds", Arrays.asList(1, null), "ragDocumentIds[1] 必须为整数"),
-                Arguments.of("ragDocumentIds", List.of(0), "ragDocumentIds[0] 必须为正整数"),
-                Arguments.of("ragDocumentIds", List.of(-1L), "ragDocumentIds[0] 必须为正整数"),
-                Arguments.of("ragDocumentIds", List.of(BigInteger.valueOf(Long.MAX_VALUE).add(BigInteger.ONE)), "ragDocumentIds[0] 超出编号取值范围"),
-                Arguments.of("ragDocumentIds", List.of(BigInteger.valueOf(Long.MIN_VALUE).subtract(BigInteger.ONE)), "ragDocumentIds[0] 超出编号取值范围"));
-        Stream<Arguments> invalidFlags = Stream.of("true", "false", "1", "", 0, 1, 1.0, List.of(), Map.of())
-                .map(value -> Arguments.of("useSystemKnowledge", value, "useSystemKnowledge 必须为布尔值"));
-        return Stream.of(invalidArrays, invalidElements, invalidValues, invalidFlags).flatMap(stream -> stream);
+        var error = assertThrows(BusinessException.class,
+                () -> conversationService.updateConfig(actor, 23L, ENABLE_SYSTEM, 0L));
+        assertEquals(ErrorCode.CONVERSATION_CONFIG_CONFLICT.getCode(), error.getCode());
+        verify(conversationMapper, never()).updateConfigByIdAndUserId(any(), any(), any(), any());
     }
 
     @Test
     void integerIds_shouldKeepOrderDuplicatesAndLongBoundary() {
         List<Object> raw = List.of((byte) 1, (short) 2, 3, 4L, BigInteger.valueOf(Long.MAX_VALUE), 3);
         List<Long> expected = List.of(1L, 2L, 3L, 4L, Long.MAX_VALUE, 3L);
-        ConversationRequest request = new ConversationRequest(Map.of("ragDocumentIds", raw));
-        assertEquals(expected, ConversationServiceImpl.parseRagDocumentIds(request.config()));
+        ConversationConfig config = json.readValue(json.writeValueAsString(
+                Map.of("useSystemKnowledge", false, "ragDocumentIds", raw)), ConversationConfig.class);
+        assertEquals(expected, config.ragDocumentIds());
         doAnswer(invocation -> {
             Conversation saved = invocation.getArgument(0);
             saved.setId(1L);
             return 1;
         }).when(conversationMapper).insert(any(Conversation.class));
-        assertEquals(expected, conversationService.create(actor, request).config().get("ragDocumentIds"));
+        assertEquals(expected, conversationService.create(actor, config).config().ragDocumentIds());
     }
 
     @Test
     void explicitNullAndEmptyIds_shouldPreserveRetrievalSemantics() {
-        Map<String, Object> config = new HashMap<>();
-        config.put("ragDocumentIds", null);
-        config.put("useSystemKnowledge", null);
-        assertNull(ConversationServiceImpl.parseRagDocumentIds(config));
-        assertFalse(ConversationServiceImpl.parseUseSystemKnowledge(config));
-        assertNull(ConversationServiceImpl.parseRagDocumentIds(null));
-        assertFalse(ConversationServiceImpl.parseUseSystemKnowledge(null));
-        assertNull(ConversationServiceImpl.parseRagDocumentIds(Map.of()));
-        assertFalse(ConversationServiceImpl.parseUseSystemKnowledge(Map.of()));
-        config.put("ragDocumentIds", List.of());
-        assertEquals(List.of(), ConversationServiceImpl.parseRagDocumentIds(config));
+        var all = json.readValue("{\"ragDocumentIds\":null,\"useSystemKnowledge\":false}", ConversationConfig.class);
+        assertEquals(new ConversationConfig(false, null), all);
+        var none = json.readValue("{\"ragDocumentIds\":[],\"useSystemKnowledge\":false}", ConversationConfig.class);
+        assertEquals(List.of(), none.ragDocumentIds());
     }
 
     private static Conversation refreshedTitle() {

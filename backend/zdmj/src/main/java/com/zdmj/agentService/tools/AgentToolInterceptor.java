@@ -4,10 +4,9 @@ import com.alibaba.cloud.ai.graph.agent.interceptor.ToolCallHandler;
 import com.alibaba.cloud.ai.graph.agent.interceptor.ToolCallRequest;
 import com.alibaba.cloud.ai.graph.agent.interceptor.ToolCallResponse;
 import com.alibaba.cloud.ai.graph.agent.interceptor.ToolInterceptor;
-import com.zdmj.agentService.api.AgentRequest;
-import com.zdmj.agentService.api.ToolCallRecord;
-import com.zdmj.agentService.enums.ToolCallStatus;
 import com.zdmj.common.context.CurrentActor;
+import com.zdmj.conversationService.dto.ToolCallRecord;
+import com.zdmj.conversationService.enums.ToolCallStatus;
 import io.micrometer.common.KeyValue;
 import io.micrometer.context.ContextSnapshotFactory;
 import io.micrometer.observation.Observation;
@@ -52,16 +51,16 @@ public final class AgentToolInterceptor extends ToolInterceptor {
      * 创建单轮 ReactAgent 工具拦截器，工具与额度仅对本轮有效。
      *
      * @param actor 已认证操作者
-     * @param request 已校验归属的本轮输入
+     * @param conversationId 已校验归属的会话编号
      * @param tools 本轮可用的工具定义
      * @param events 接收调用开始和终态快照的事件处理器
      * @param registry 工具追踪使用的应用观测注册器
      * @param parent 本轮生成观测，未启用观测时可以为空
      */
-    public AgentToolInterceptor(CurrentActor actor, AgentRequest request, List<AgentTool> tools,
+    public AgentToolInterceptor(CurrentActor actor, Long conversationId, List<AgentTool> tools,
             Consumer<ToolCallRecord> events, ObservationRegistry registry, Observation parent) {
         this.userId = Objects.requireNonNull(actor, "当前操作者不能为空").userId();
-        this.conversationId = request.conversationId();
+        this.conversationId = conversationId;
         this.events = Objects.requireNonNull(events);
         this.registry = Objects.requireNonNull(registry);
         this.parent = parent;

@@ -16,10 +16,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.Assert;
 import org.springframework.web.client.RestClient;
 
-import com.zdmj.modelService.api.ModelRequest;
-import com.zdmj.modelService.api.PromptName;
+import com.zdmj.modelService.dto.ModelRequest;
+import com.zdmj.modelService.enums.PromptName;
 import com.zdmj.modelService.dto.PromptTemplate;
-import com.zdmj.modelService.api.PromptService;
+import com.zdmj.modelService.service.PromptService;
 
 import tools.jackson.databind.JsonNode;
 

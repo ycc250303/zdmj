@@ -9,8 +9,8 @@ import com.zdmj.careerReportService.dto.CareerReportPolishRequest;
 import com.zdmj.careerReportService.dto.CareerReportUpdateRequest;
 import com.zdmj.careerReportService.service.CareerDevelopmentReportService;
 import com.zdmj.careerReportService.dto.CareerReportCheckResponse;
-import com.zdmj.common.annotation.RateLimit;
-import com.zdmj.common.annotation.RateLimitDimension;
+import com.zdmj.common.ratelimit.RateLimit;
+import com.zdmj.common.ratelimit.RateLimitDimension;
 import com.zdmj.common.model.Result;
 
 import java.util.concurrent.TimeUnit;

@@ -4,12 +4,12 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import com.jayway.jsonpath.JsonPath;
 import com.zdmj.common.context.CurrentActor;
-import com.zdmj.modelService.api.ModelGateway;
-import com.zdmj.modelService.api.ModelRequest;
-import com.zdmj.resumeService.api.StudentCapabilityScoreDetail;
+import com.zdmj.modelService.service.ModelGateway;
+import com.zdmj.modelService.dto.ModelRequest;
+import com.zdmj.resumeService.dto.StudentCapabilityScoreDetail;
 import com.zdmj.resumeService.service.StudentCapabilityProfileService;
 import com.zdmj.resumeService.dto.ResumeTextRequest;
-import com.zdmj.resumeService.dto.StudentCapabilityProfileResponse;
+import com.zdmj.resumeService.dto.StudentCapabilityAnalysis;
 import com.zdmj.resumeService.entity.StudentCapabilityProfile;
 import com.zdmj.resumeService.mapper.StudentCapabilityProfileMapper;
 import com.zdmj.testsupport.ApiClient;
@@ -33,6 +33,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.exc.MismatchedInputException;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -104,7 +105,7 @@ class ProfileCasIT extends IntegrationTestBase {
         doAnswer(call -> {
             ModelRequest request = call.getArgument(1);
             Class<?> resultType = call.getArgument(2);
-            boolean profileCall = resultType == StudentCapabilityProfileResponse.class;
+            boolean profileCall = resultType == StudentCapabilityAnalysis.class;
             if (request.message().contains("旧请求")) {
                 oldModelCalls.incrementAndGet();
             }
@@ -113,10 +114,9 @@ class ProfileCasIT extends IntegrationTestBase {
                 assertThat(releaseModel.await(20, TimeUnit.SECONDS)).as("等待新请求保存").isTrue();
             }
             Object result = call.callRealMethod();
-            if (result instanceof StudentCapabilityProfileResponse response) {
-                response.setProfessionalSkills(request.message().contains("旧请求") ? "旧分析结果" : "新分析结果");
-                response.setStrengths(List.of(request.message().contains("旧请求") ? "旧优势" : "新优势"));
-                response.setSummary(request.message().contains("旧请求") ? "旧评价" : "新评价");
+            if (result instanceof StudentCapabilityAnalysis) {
+                String prefix = request.message().contains("旧请求") ? "旧" : "新";
+                return analysis(prefix + "分析结果", List.of(prefix + "优势"), prefix + "评价");
             }
             return result;
         }).when(modelGateway).generateStructured(any(), any(ModelRequest.class), any());
@@ -149,41 +149,74 @@ class ProfileCasIT extends IntegrationTestBase {
         }
     }
 
+    /**
+     * 创建用于对比不同保存轮次的模型结果。
+     * @param skills 专业技能
+     * @param strengths 优势亮点
+     * @param summary 评价
+     * @return 本轮模型输出
+     */
+    private static StudentCapabilityAnalysis analysis(String skills, List<String> strengths, String summary) {
+        return new StudentCapabilityAnalysis(skills, null, null, null, null, null, null, null,
+                strengths, null, summary);
+    }
+
+    @Test
+    void 画像兼容历史评分字段且拒绝错误的评分和建议结构() throws Exception {
+        var owner = users.createPair().userA();
+        String token = jwt.authorize(owner);
+        jdbc.update("""
+                INSERT INTO student_capability_profiles (user_id, score_detail, suggestions)
+                VALUES (?, '{"jobMatchTechDepthScore":35}', '[{"category":"项目","issue":"缺量化"}]')
+                """, owner.getId());
+        String body = ApiClient.requireOk(api.get(token, "/capability-profile/current"));
+        assertThat(JsonPath.<Integer>read(body, "$.data.scoreDetail.projectExperienceScore")).isEqualTo(35);
+        assertThat(JsonPath.<String>read(body, "$.data.suggestions[0].issue")).isEqualTo("缺量化");
+        jdbc.update("UPDATE student_capability_profiles SET suggestions='null' WHERE user_id=?", owner.getId());
+        var nullSuggestions = api.get(token, "/capability-profile/current");
+        ApiClient.assertProblem(nullSuggestions, 500, 1008);
+        assertThat(nullSuggestions.getResolvedException()).hasRootCauseInstanceOf(org.apache.ibatis.type.TypeException.class);
+        jdbc.update("UPDATE student_capability_profiles SET suggestions='[true]' WHERE user_id=?", owner.getId());
+        var invalidSuggestion = api.get(token, "/capability-profile/current");
+        ApiClient.assertProblem(invalidSuggestion, 500, 1008);
+        assertThat(invalidSuggestion.getResolvedException()).hasRootCauseInstanceOf(MismatchedInputException.class);
+        jdbc.update("UPDATE student_capability_profiles SET score_detail='[]', suggestions='[]' WHERE user_id=?", owner.getId());
+        var before = jdbc.queryForMap("SELECT * FROM student_capability_profiles WHERE user_id=?", owner.getId());
+        var result = api.get(token, "/capability-profile/current");
+        ApiClient.assertProblem(result, 500, 1008);
+        assertThat(result.getResolvedException()).hasRootCauseInstanceOf(MismatchedInputException.class);
+        assertThat(jdbc.queryForMap("SELECT * FROM student_capability_profiles WHERE user_id=?", owner.getId()))
+                .isEqualTo(before);
+    }
+
     @Test
     void 优势和整体评价_生成后再次查询保留内容_更新支持空数组和清空() throws Exception {
         var owner = users.createPair().userA();
         String token = jwt.authorize(owner);
-        var result = new StudentCapabilityProfileResponse();
-        result.setStrengths(List.of("项目中使用 Redis 缓存", "能够解释\"并发控制\"方案"));
-        result.setSummary("具备后端开发基础\n建议补充性能指标");
-        doAnswer(call -> result).when(modelGateway).generateStructured(any(), any(),
-                ArgumentMatchers.eq(StudentCapabilityProfileResponse.class));
+        var results = List.of(
+                analysis(null, List.of("项目中使用 Redis 缓存", "能够解释\"并发控制\"方案"), "具备后端开发基础\n建议补充性能指标"),
+                analysis(null, List.of("更新后的项目优势"), "更新后的整体评价"),
+                analysis(null, List.of(), ""),
+                analysis(null, null, null));
         var json = new ObjectMapper();
-        for (int round = 0; round < 4; round++) {
-            if (round == 1) {
-                result.setStrengths(List.of("更新后的项目优势"));
-                result.setSummary("更新后的整体评价");
-            } else if (round == 2) {
-                result.setStrengths(List.of());
-                result.setSummary("");
-            } else if (round == 3) {
-                result.setStrengths(null);
-                result.setSummary(null);
-            }
+        for (int round = 0; round < results.size(); round++) {
+            var result = results.get(round);
+            doAnswer(call -> result).when(modelGateway).generateStructured(any(), any(),
+                    ArgumentMatchers.eq(StudentCapabilityAnalysis.class));
             String generated = ApiClient.requireOk(generate(token, "Java Spring Boot MySQL Redis"));
             String queried = ApiClient.requireOk(api.get(token, "/capability-profile/current"));
             assertThat(json.readTree(queried).get("data")).isEqualTo(json.readTree(generated).get("data"));
-            assertThat(json.readTree(queried).at("/data/strengths")).isEqualTo(json.valueToTree(result.getStrengths()));
-            assertThat(json.readTree(queried).at("/data/summary")).isEqualTo(json.valueToTree(result.getSummary()));
+            assertThat(json.readTree(queried).at("/data/strengths")).isEqualTo(json.valueToTree(result.strengths()));
+            assertThat(json.readTree(queried).at("/data/summary")).isEqualTo(json.valueToTree(result.summary()));
             var saved = jdbc.queryForMap("SELECT strengths::text, summary, revision FROM student_capability_profiles WHERE user_id = ?",
                     owner.getId());
-            assertThat(saved.get("summary")).isEqualTo(result.getSummary());
+            assertThat(saved.get("summary")).isEqualTo(result.summary());
             assertThat(saved.get("revision")).isEqualTo(round + 1L);
             assertThat(saved.get("strengths") == null ? json.nullNode() : json.readTree((String) saved.get("strengths")))
-                    .isEqualTo(json.valueToTree(result.getStrengths()));
+                    .isEqualTo(json.valueToTree(result.strengths()));
             var snapshot = profileService.getCurrentUserProfile(new CurrentActor(owner.getId()));
-            assertThat(snapshot.getStrengths()).isEqualTo(result.getStrengths());
-            assertThat(snapshot.getSummary()).isEqualTo(result.getSummary());
+            assertThat(snapshot.strengths()).isEqualTo(result.strengths());
+            assertThat(snapshot.summary()).isEqualTo(result.summary());
             assertThat(json.<JsonNode>valueToTree(
                     profileService.findVersionedProfile(new CurrentActor(owner.getId())).profile()))
                     .isEqualTo(json.readTree(queried).get("data"));
@@ -196,27 +229,18 @@ class ProfileCasIT extends IntegrationTestBase {
         String token = jwt.authorize(pair.userA());
         clock.setInstant(Instant.parse("2026-11-29T02:00:00Z"));
         doAnswer(call -> {
-            var response = (StudentCapabilityProfileResponse) call.callRealMethod();
-            response.setProfessionalSkills("专业技能");
-            response.setHonorsAndAwards("获奖经历");
-            response.setInnovationAbility("创新能力");
-            response.setLearningAbility("学习能力");
-            response.setPressureResistance("抗压能力");
-            response.setCommunicationAbility("沟通能力");
-            response.setPracticalAbility("实习能力");
-            response.setScoreDetail(new StudentCapabilityScoreDetail(20, 10, 5, 5, 5));
-            response.setSuggestions(List.of());
-            response.setStrengths(List.of("项目实践"));
-            response.setSummary("具备后端开发基础");
-            return response;
-        }).when(modelGateway).generateStructured(any(), any(), ArgumentMatchers.eq(StudentCapabilityProfileResponse.class));
+            call.callRealMethod();
+            return new StudentCapabilityAnalysis("专业技能", "获奖经历", "创新能力", "学习能力", "抗压能力",
+                    "沟通能力", "实习能力", new StudentCapabilityScoreDetail(20, 10, 5, 5, 5),
+                    List.of("项目实践"), List.of(), "具备后端开发基础");
+        }).when(modelGateway).generateStructured(any(), any(), ArgumentMatchers.eq(StudentCapabilityAnalysis.class));
         ApiClient.requireOk(generate(token, "Java Spring Boot MySQL Redis"));
         var before = jdbc.queryForMap("SELECT * FROM student_capability_profiles WHERE user_id = ?", pair.userA().getId());
         assertThat(before.get("revision")).isEqualTo(1L);
         assertThat(before.get("competitiveness_score")).isEqualTo(45);
         clock.setInstant(Instant.parse("2026-11-29T03:00:00Z"));
-        doAnswer(call -> new StudentCapabilityProfileResponse()).when(modelGateway)
-                .generateStructured(any(), any(), ArgumentMatchers.eq(StudentCapabilityProfileResponse.class));
+        doAnswer(call -> analysis(null, null, null)).when(modelGateway)
+                .generateStructured(any(), any(), ArgumentMatchers.eq(StudentCapabilityAnalysis.class));
         var body = ApiClient.requireOk(upload(token, "Java Spring Boot MySQL Redis"));
         assertThat(JsonPath.<Object>read(body, "$.data.professionalSkills")).isNull();
         var after = jdbc.queryForMap("SELECT * FROM student_capability_profiles WHERE user_id = ?", pair.userA().getId());
@@ -253,12 +277,9 @@ class ProfileCasIT extends IntegrationTestBase {
         }
         var before = jdbc.queryForList("SELECT * FROM student_capability_profiles");
         doAnswer(call -> {
-            var response = new StudentCapabilityProfileResponse();
-            response.setStrengths(List.of("待保存优势"));
-            response.setSummary("待保存评价");
-            return response;
+            return analysis(null, List.of("待保存优势"), "待保存评价");
         }).when(modelGateway).generateStructured(any(), any(),
-                ArgumentMatchers.eq(StudentCapabilityProfileResponse.class));
+                ArgumentMatchers.eq(StudentCapabilityAnalysis.class));
         if (existing) {
             doAnswer(call -> { call.callRealMethod(); return 2; }).when(profileMapper)
                     .replaceIfRevision(any(), ArgumentMatchers.anyLong());

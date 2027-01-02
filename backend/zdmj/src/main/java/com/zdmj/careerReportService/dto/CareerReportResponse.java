@@ -1,7 +1,7 @@
 package com.zdmj.careerReportService.dto;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
-import com.zdmj.knowledgeService.api.KnowledgeReference;
+import com.zdmj.knowledgeService.dto.KnowledgeReference;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;

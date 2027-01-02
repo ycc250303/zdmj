@@ -2,25 +2,24 @@ package com.zdmj.resumeService.service.impl;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
-import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
-import tools.jackson.databind.json.JsonMapper;
 
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.common.document.DocumentTextExtractor;
-import com.zdmj.jobService.api.JobRole;
-import com.zdmj.jobService.api.JobRoleDetectionResult;
+import com.zdmj.jobService.enums.JobRole;
+import com.zdmj.jobService.dto.JobRoleDetectionResult;
 import com.zdmj.jobService.service.impl.JobRoleDetectionServiceImpl;
-import com.zdmj.modelService.api.ModelGateway;
-import com.zdmj.modelService.api.ModelRequest;
-import com.zdmj.modelService.api.UserLlmConfigChecker;
-import com.zdmj.resumeService.api.StudentCapabilityScoreDetail;
-import com.zdmj.resumeService.api.StudentCapabilitySuggestion;
+import com.zdmj.modelService.service.ModelGateway;
+import com.zdmj.modelService.dto.ModelRequest;
+import com.zdmj.modelService.service.UserLlmConfigChecker;
+import com.zdmj.resumeService.dto.StudentCapabilityScoreDetail;
+import com.zdmj.resumeService.dto.StudentCapabilitySuggestion;
 import com.zdmj.resumeService.dto.ResumeTextRequest;
-import com.zdmj.resumeService.dto.StudentCapabilityProfileResponse;
+import com.zdmj.resumeService.dto.StudentCapabilityAnalysis;
+import com.zdmj.resumeService.dto.StudentProfileSnapshot;
 import com.zdmj.resumeService.entity.StudentCapabilityProfile;
 import com.zdmj.resumeService.mapper.StudentCapabilityProfileMapper;
 import com.zdmj.testsupport.MutableClock;
@@ -35,6 +34,7 @@ import java.util.List;
 import java.util.stream.Stream;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeEach;
+import org.apache.ibatis.type.TypeException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -100,7 +100,7 @@ class StudentCapabilityProfileServiceImplTest {
         initMybatisPlusLambdaCache();
         clock.setInstant(Instant.parse("2026-11-29T02:00:00Z"));
         lenient().when(transactionManager.getTransaction(any())).thenReturn(transactionStatus);
-        service = spy(new StudentCapabilityProfileServiceImpl(studentCapabilityProfileMapper, modelGateway, configChecker, JsonMapper.builder().configureForJackson2().build(),
+        service = spy(new StudentCapabilityProfileServiceImpl(studentCapabilityProfileMapper, modelGateway, configChecker,
                 textExtractor, new JobRoleDetectionServiceImpl(modelGateway), new TransactionTemplate(transactionManager), clock));
     }
 
@@ -135,38 +135,29 @@ class StudentCapabilityProfileServiceImplTest {
 
     @Test
     void 带版本画像读取_保留全部JSON字段并隔离集合修改() throws Exception {
-        var source = new StudentCapabilityProfileResponse();
-        source.setTargetRoleType("java-backend");
-        source.setProfessionalSkills("Java");
-        source.setHonorsAndAwards("竞赛获奖");
-        source.setInnovationAbility("创新实践");
-        source.setLearningAbility("自主学习");
-        source.setPressureResistance("按期交付");
-        source.setCommunicationAbility("协作沟通");
-        source.setPracticalAbility("实习实践");
-        source.setCompetitivenessScore(80);
-        source.setScoreDetail(new StudentCapabilityScoreDetail(30, 20, 10, 10, 10));
-        source.setStrengths(new ArrayList<>(Arrays.asList("Java", null)));
-        source.setSuggestions(new ArrayList<>(Arrays.asList(
-                new StudentCapabilitySuggestion("技能", "高", "缺少证据", "完善项目"), null)));
-        source.setSummary("画像评价");
+        var strengths = new ArrayList<>(Arrays.asList("Java", null));
+        var suggestions = new ArrayList<>(Arrays.asList(
+                new StudentCapabilitySuggestion("技能", "高", "缺少证据", "完善项目"), null));
+        var source = new StudentProfileSnapshot("java-backend", "Java", "竞赛获奖", "创新实践",
+                "自主学习", "按期交付", "协作沟通", "实习实践", 80,
+                new StudentCapabilityScoreDetail(30, 20, 10, 10, 10), strengths, suggestions, "画像评价");
         var json = new ObjectMapper();
         var entity = new StudentCapabilityProfile();
         entity.setId(1L);
         entity.setRevision(2L);
-        entity.setTargetRoleType(source.getTargetRoleType());
-        entity.setProfessionalSkills(source.getProfessionalSkills());
-        entity.setHonorsAndAwards(source.getHonorsAndAwards());
-        entity.setInnovationAbility(source.getInnovationAbility());
-        entity.setLearningAbility(source.getLearningAbility());
-        entity.setPressureResistance(source.getPressureResistance());
-        entity.setCommunicationAbility(source.getCommunicationAbility());
-        entity.setPracticalAbility(source.getPracticalAbility());
-        entity.setCompetitivenessScore(source.getCompetitivenessScore());
-        entity.setScoreDetail(json.writeValueAsString(source.getScoreDetail()));
-        entity.setStrengths(source.getStrengths());
-        entity.setSuggestions(json.writeValueAsString(source.getSuggestions()));
-        entity.setSummary(source.getSummary());
+        entity.setTargetRoleType(source.targetRoleType());
+        entity.setProfessionalSkills(source.professionalSkills());
+        entity.setHonorsAndAwards(source.honorsAndAwards());
+        entity.setInnovationAbility(source.innovationAbility());
+        entity.setLearningAbility(source.learningAbility());
+        entity.setPressureResistance(source.pressureResistance());
+        entity.setCommunicationAbility(source.communicationAbility());
+        entity.setPracticalAbility(source.practicalAbility());
+        entity.setCompetitivenessScore(source.competitivenessScore());
+        entity.setScoreDetail(source.scoreDetail());
+        entity.setStrengths(strengths);
+        entity.setSuggestions(source.suggestions());
+        entity.setSummary(source.summary());
         doReturn(entity).when(studentCapabilityProfileMapper).selectOne(any());
         var versioned = service.findVersionedProfile(actor);
         assertEquals(1L, versioned.id());
@@ -174,8 +165,10 @@ class StudentCapabilityProfileServiceImplTest {
         var snapshot = versioned.profile();
         assertThat(json.<JsonNode>valueToTree(snapshot))
                 .isEqualTo(json.<JsonNode>valueToTree(source));
-        source.getStrengths().clear();
-        source.getSuggestions().clear();
+        assertEquals(snapshot, service.getCurrentUserProfile(actor));
+        strengths.clear();
+        suggestions.clear();
+        assertEquals(source, snapshot);
         assertThat(snapshot.strengths()).containsExactly("Java", null);
         assertThat(snapshot.suggestions()).hasSize(2);
         assertThrows(UnsupportedOperationException.class, () -> snapshot.strengths().clear());
@@ -201,7 +194,7 @@ class StudentCapabilityProfileServiceImplTest {
         BusinessException ex = assertThrows(BusinessException.class, () -> service.generateProfile(actor, req));
 
         assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), ex.getCode());
-        verify(modelGateway, never()).generateStructured(any(), any(ModelRequest.class), eq(StudentCapabilityProfileResponse.class));
+        verify(modelGateway, never()).generateStructured(any(), any(ModelRequest.class), eq(StudentCapabilityAnalysis.class));
     }
 
     @ParameterizedTest
@@ -213,13 +206,13 @@ class StudentCapabilityProfileServiceImplTest {
         ResumeTextRequest req = new ResumeTextRequest("java spring boot redis mysql");
         RuntimeException failure = invalidSchema ? new IllegalStateException("bad schema") : new RuntimeException("timeout");
         doThrow(failure).when(modelGateway)
-                .generateStructured(any(), any(ModelRequest.class), eq(StudentCapabilityProfileResponse.class));
+                .generateStructured(any(), any(ModelRequest.class), eq(StudentCapabilityAnalysis.class));
 
         BusinessException ex = assertThrows(BusinessException.class, () -> service.generateProfile(actor, req));
 
         assertEquals(ErrorCode.CAPABILITY_PROFILE_GENERATION_FAILED.getCode(), ex.getCode());
         assertEquals(expectedMessage, ex.getMessage());
-        verify(modelGateway).generateStructured(any(), any(ModelRequest.class), eq(StudentCapabilityProfileResponse.class));
+        verify(modelGateway).generateStructured(any(), any(ModelRequest.class), eq(StudentCapabilityAnalysis.class));
     }
 
     @ParameterizedTest
@@ -228,33 +221,36 @@ class StudentCapabilityProfileServiceImplTest {
             Integer modelScore, int expectedScore) {
         ResumeTextRequest req = new ResumeTextRequest("java spring boot redis mysql");
 
-        StudentCapabilityProfileResponse ai = new StudentCapabilityProfileResponse();
-        ai.setScoreDetail(detail);
-        ai.setCompetitivenessScore(modelScore);
-        ai.setStrengths(List.of("技能匹配"));
-        ai.setSummary("可投递初级 Java 岗位");
-        StudentCapabilitySuggestion suggestion = new StudentCapabilitySuggestion(
-                "技能缺失", null, "缺少 JVM 调优相关实践", "补充压测数据");
-
-        ai.setSuggestions(List.of(suggestion));
-        doReturn(ai).when(modelGateway).generateStructured(any(), any(ModelRequest.class), eq(StudentCapabilityProfileResponse.class));
+        var json = new ObjectMapper();
+        var raw = json.createObjectNode();
+        raw.put("targetRoleType", "frontend");
+        raw.set("competitivenessScore", json.valueToTree(modelScore));
+        raw.set("scoreDetail", json.valueToTree(detail));
+        raw.putArray("strengths").add("技能匹配");
+        raw.put("summary", "可投递初级 Java 岗位");
+        raw.putArray("suggestions").addObject().put("category", "技能缺失")
+                .put("issue", "缺少 JVM 调优相关实践").put("recommendation", "补充压测数据");
+        var ai = json.treeToValue(raw, StudentCapabilityAnalysis.class);
+        doReturn(ai).when(modelGateway).generateStructured(any(), any(ModelRequest.class), eq(StudentCapabilityAnalysis.class));
         doReturn(null).when(studentCapabilityProfileMapper).selectOne(any());
         doAnswer(call -> {
             call.<StudentCapabilityProfile>getArgument(0).setId(99L);
             return 1;
         }).when(studentCapabilityProfileMapper).insertIfAbsent(any(StudentCapabilityProfile.class));
 
-        StudentCapabilityProfileResponse out = service.generateProfile(actor, req);
+        StudentProfileSnapshot out = service.generateProfile(actor, req);
 
         assertNotNull(out);
-        assertEquals(expectedScore, out.getCompetitivenessScore());
-        assertEquals(detail, out.getScoreDetail());
-        assertEquals("可投递初级 Java 岗位", out.getSummary());
-        assertEquals(1, out.getStrengths().size());
+        assertEquals("java-backend", out.targetRoleType());
+        assertEquals(ai.suggestions(), out.suggestions());
+        assertEquals(expectedScore, out.competitivenessScore());
+        assertEquals(detail, out.scoreDetail());
+        assertEquals("可投递初级 Java 岗位", out.summary());
+        assertEquals(1, out.strengths().size());
         var saved = ArgumentCaptor.forClass(StudentCapabilityProfile.class);
         verify(studentCapabilityProfileMapper).insertIfAbsent(saved.capture());
-        assertEquals(ai.getStrengths(), saved.getValue().getStrengths());
-        assertEquals(ai.getSummary(), saved.getValue().getSummary());
+        assertEquals(ai.strengths(), saved.getValue().getStrengths());
+        assertEquals(ai.summary(), saved.getValue().getSummary());
         assertEquals(expectedScore, saved.getValue().getCompetitivenessScore());
         if (detail == null) {
             assertNull(saved.getValue().getScoreDetail());
@@ -275,6 +271,15 @@ class StudentCapabilityProfileServiceImplTest {
                 Arguments.of(null, null, 0));
     }
 
+    /**
+     * 构造仅提供评分的专项评估。
+     * @param detail 模型评分明细，允许缺省
+     * @return 专项评估结果
+     */
+    private static StudentCapabilityAnalysis analysisWithScores(StudentCapabilityScoreDetail detail) {
+        return new StudentCapabilityAnalysis(null, null, null, null, null, null, null, detail, null, null, null);
+    }
+
     @Test
     void generateProfile_withFile_shouldExtractTextAndCloseStream() throws Exception {
         MultipartFile file = Mockito.mock(MultipartFile.class);
@@ -284,19 +289,18 @@ class StudentCapabilityProfileServiceImplTest {
         when(textExtractor.extractText(same(input), eq(100_000)))
                 .thenReturn("java spring boot redis mysql project experience");
 
-        StudentCapabilityProfileResponse ai = new StudentCapabilityProfileResponse();
         StudentCapabilityScoreDetail detail = new StudentCapabilityScoreDetail(20,
                 null, null, null, null);
 
-        ai.setScoreDetail(detail);
-        doReturn(ai).when(modelGateway).generateStructured(any(), any(ModelRequest.class), eq(StudentCapabilityProfileResponse.class));
+        var ai = analysisWithScores(detail);
+        doReturn(ai).when(modelGateway).generateStructured(any(), any(ModelRequest.class), eq(StudentCapabilityAnalysis.class));
         doReturn(null).when(studentCapabilityProfileMapper).selectOne(any());
         doAnswer(call -> {
             call.<StudentCapabilityProfile>getArgument(0).setId(99L);
             return 1;
         }).when(studentCapabilityProfileMapper).insertIfAbsent(any(StudentCapabilityProfile.class));
 
-        StudentCapabilityProfileResponse out = service.generateProfile(actor, file);
+        StudentProfileSnapshot out = service.generateProfile(actor, file);
 
         assertNotNull(out);
         verify(input).close();
@@ -317,13 +321,11 @@ class StudentCapabilityProfileServiceImplTest {
     void generateProfile_existingProfile_shouldReplaceExpectedRevision() {
         ResumeTextRequest req = new ResumeTextRequest("java spring boot redis mysql");
 
-        StudentCapabilityProfileResponse ai = new StudentCapabilityProfileResponse();
         StudentCapabilityScoreDetail detail = new StudentCapabilityScoreDetail(30,
                 15, 10, 8, 3);
 
-        ai.setScoreDetail(detail);
-        ai.setCompetitivenessScore(66);
-        doReturn(ai).when(modelGateway).generateStructured(any(), any(ModelRequest.class), eq(StudentCapabilityProfileResponse.class));
+        var ai = analysisWithScores(detail);
+        doReturn(ai).when(modelGateway).generateStructured(any(), any(ModelRequest.class), eq(StudentCapabilityAnalysis.class));
 
         StudentCapabilityProfile existing = new StudentCapabilityProfile();
         existing.setId(88L);
@@ -333,10 +335,10 @@ class StudentCapabilityProfileServiceImplTest {
         doReturn(existing).when(studentCapabilityProfileMapper).selectOne(any());
         doReturn(1).when(studentCapabilityProfileMapper).replaceIfRevision(any(StudentCapabilityProfile.class), eq(7L));
 
-        StudentCapabilityProfileResponse out = service.generateProfile(actor, req);
+        StudentProfileSnapshot out = service.generateProfile(actor, req);
 
         assertNotNull(out);
-        assertEquals(66, out.getCompetitivenessScore());
+        assertEquals(66, out.competitivenessScore());
         var saved = ArgumentCaptor.forClass(StudentCapabilityProfile.class);
         verify(studentCapabilityProfileMapper).replaceIfRevision(saved.capture(), eq(7L));
         assertEquals(88L, saved.getValue().getId());
@@ -361,8 +363,8 @@ class StudentCapabilityProfileServiceImplTest {
     @ParameterizedTest
     @CsvSource({"false,0", "true,0", "false,2", "true,2", "false,1"})
     void 保存结果异常_竞争返回业务冲突_无效行数或缺失编号终止事务(boolean existing, int affected) {
-        var ai = new StudentCapabilityProfileResponse();
-        doReturn(ai).when(modelGateway).generateStructured(any(), any(), eq(StudentCapabilityProfileResponse.class));
+        var ai = analysisWithScores(null);
+        doReturn(ai).when(modelGateway).generateStructured(any(), any(), eq(StudentCapabilityAnalysis.class));
         if (existing) {
             var expected = new StudentCapabilityProfile();
             expected.setId(88L);
@@ -388,8 +390,8 @@ class StudentCapabilityProfileServiceImplTest {
 
     @Test
     void 提交失败_传播原异常并终止返回成功结果() {
-        doReturn(new StudentCapabilityProfileResponse()).when(modelGateway)
-                .generateStructured(any(), any(), eq(StudentCapabilityProfileResponse.class));
+        doReturn(analysisWithScores(null)).when(modelGateway)
+                .generateStructured(any(), any(), eq(StudentCapabilityAnalysis.class));
         doAnswer(call -> {
             call.<StudentCapabilityProfile>getArgument(0).setId(99L);
             return 1;
@@ -406,62 +408,44 @@ class StudentCapabilityProfileServiceImplTest {
     void getCurrentUserProfileOrNull_notFound_shouldReturnNull() {
         doReturn(null).when(studentCapabilityProfileMapper).selectOne(any());
 
-        StudentCapabilityProfileResponse out = service.getCurrentUserProfileOrNull(actor);
+        StudentProfileSnapshot out = service.getCurrentUserProfileOrNull(actor);
 
         assertNull(out);
         verify(studentCapabilityProfileMapper).selectOne(any());
     }
 
     @Test
-    void getCurrentUserProfile_profileExistsAndJsonValid_shouldHydrateNestedFields() {
+    void 查询已保存画像_保留分项评分及改进建议() {
         StudentCapabilityProfile profile = new StudentCapabilityProfile();
         profile.setUserId(1L);
         profile.setPromptName("resume-analysis/java-backend");
         profile.setCompetitivenessScore(72);
-        profile.setScoreDetail("{\"contentCompletenessScore\":8}");
-        profile.setSuggestions("[{\"category\":\"项目\",\"issue\":\"缺量化\",\"recommendation\":\"补充结果\"}]");
+        profile.setScoreDetail(new StudentCapabilityScoreDetail(null, null, 8, null, null));
+        profile.setSuggestions(List.of(new StudentCapabilitySuggestion("项目", null, "缺量化", "补充结果")));
         profile.setStrengths(List.of("项目交付经验"));
         profile.setSummary("具备岗位基础能力");
         doReturn(profile).when(studentCapabilityProfileMapper).selectOne(any());
 
-        StudentCapabilityProfileResponse out = service.getCurrentUserProfile(actor);
+        StudentProfileSnapshot out = service.getCurrentUserProfile(actor);
 
         assertNotNull(out);
-        assertEquals(72, out.getCompetitivenessScore());
-        assertNotNull(out.getScoreDetail());
-        assertEquals(8, out.getScoreDetail().contentCompletenessScore());
-        assertEquals(1, out.getSuggestions().size());
-        assertEquals("项目", out.getSuggestions().get(0).category());
-        assertEquals(profile.getStrengths(), out.getStrengths());
-        assertEquals(profile.getSummary(), out.getSummary());
+        assertEquals(72, out.competitivenessScore());
+        assertNotNull(out.scoreDetail());
+        assertEquals(8, out.scoreDetail().contentCompletenessScore());
+        assertEquals(1, out.suggestions().size());
+        assertEquals("项目", out.suggestions().get(0).category());
+        assertEquals(profile.getStrengths(), out.strengths());
+        assertEquals(profile.getSummary(), out.summary());
         verify(studentCapabilityProfileMapper).selectOne(any());
     }
 
     @Test
-    void getCurrentUserProfileOrNull_jsonInvalid_shouldThrow() {
-        StudentCapabilityProfile profile = new StudentCapabilityProfile();
-        profile.setUserId(1L);
-        profile.setPromptName("resume-analysis/frontend");
-        profile.setCompetitivenessScore(61);
-        profile.setScoreDetail("{bad-json");
-        doReturn(profile).when(studentCapabilityProfileMapper).selectOne(any());
-
-        IllegalStateException ex = assertThrows(IllegalStateException.class,
-                () -> service.getCurrentUserProfileOrNull(actor));
-
-        assertInstanceOf(JacksonException.class, ex.getCause());
-        verify(studentCapabilityProfileMapper, never()).insertIfAbsent(any(StudentCapabilityProfile.class));
-        verify(studentCapabilityProfileMapper, never()).replaceIfRevision(any(StudentCapabilityProfile.class), anyLong());
-    }
-
-    @Test
     void generateProfile_scoreDetailOutOfRange_shouldThrowBeforeSaving() {
-        StudentCapabilityProfileResponse dto = new StudentCapabilityProfileResponse();
         StudentCapabilityScoreDetail detail = new StudentCapabilityScoreDetail(50,
                 null, null, null, null);
 
-        dto.setScoreDetail(detail);
-        doReturn(dto).when(modelGateway).generateStructured(any(), any(), eq(StudentCapabilityProfileResponse.class));
+        var dto = analysisWithScores(detail);
+        doReturn(dto).when(modelGateway).generateStructured(any(), any(), eq(StudentCapabilityAnalysis.class));
 
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> service.generateProfile(actor, new ResumeTextRequest("Java Spring Boot MySQL Redis")));
@@ -473,31 +457,18 @@ class StudentCapabilityProfileServiceImplTest {
     }
 
     @Test
-    void generateProfile_whenScoreSerializationFails_shouldThrowAndSkipSave() {
+    void 画像写入失败时保留原异常且不尝试覆盖() {
         ResumeTextRequest req = new ResumeTextRequest("java spring boot redis mysql");
 
-        ReflectionTestUtils.setField(service, "objectMapper", new ObjectMapper() {
-            @Override
-            public String writeValueAsString(Object value) throws JacksonException {
-                if (value instanceof StudentCapabilityScoreDetail) {
-                    throw new JsonWriteFailure("score");
-                }
-                return super.writeValueAsString(value);
-            }
-        });
-
-        StudentCapabilityProfileResponse ai = new StudentCapabilityProfileResponse();
         StudentCapabilityScoreDetail detail = new StudentCapabilityScoreDetail(
                 null, null, 7, null, null);
 
-        ai.setScoreDetail(detail);
-        doReturn(ai).when(modelGateway).generateStructured(any(), any(ModelRequest.class), eq(StudentCapabilityProfileResponse.class));
+        var ai = analysisWithScores(detail);
+        doReturn(ai).when(modelGateway).generateStructured(any(), any(ModelRequest.class), eq(StudentCapabilityAnalysis.class));
         doReturn(null).when(studentCapabilityProfileMapper).selectOne(any());
-
-        IllegalStateException ex = assertThrows(IllegalStateException.class, () -> service.generateProfile(actor, req));
-
-        assertInstanceOf(JacksonException.class, ex.getCause());
-        verify(studentCapabilityProfileMapper, never()).insertIfAbsent(any(StudentCapabilityProfile.class));
+        var failure = new TypeException("评分参数绑定失败");
+        doThrow(failure).when(studentCapabilityProfileMapper).insertIfAbsent(any());
+        assertThat(assertThrows(RuntimeException.class, () -> service.generateProfile(actor, req))).isSameAs(failure);
         verify(studentCapabilityProfileMapper, never()).replaceIfRevision(any(StudentCapabilityProfile.class), anyLong());
     }
 
@@ -527,12 +498,6 @@ class StudentCapabilityProfileServiceImplTest {
 
         assertEquals(ErrorCode.FILE_READ_FAILED.getCode(), ex.getCode());
         verify(modelGateway, never()).generateStructured(any(), any(), any());
-    }
-
-    private static final class JsonWriteFailure extends JacksonException {
-        private JsonWriteFailure(String message) {
-            super(message);
-        }
     }
 
     private static void initMybatisPlusLambdaCache() {

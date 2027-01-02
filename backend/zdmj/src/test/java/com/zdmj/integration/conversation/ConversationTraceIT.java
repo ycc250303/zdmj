@@ -7,9 +7,9 @@ import reactor.core.scheduler.Schedulers;
 import com.jayway.jsonpath.JsonPath;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.ErrorCode;
-import com.zdmj.conversationService.dto.ChatStreamRequest;
+import com.zdmj.agentService.dto.ChatStreamRequest;
 import com.zdmj.conversationService.mapper.MessageMapper;
-import com.zdmj.conversationService.service.MessageService;
+import com.zdmj.agentService.service.AgentChatService;
 import com.zdmj.testsupport.ApiClient;
 import com.zdmj.testsupport.DatabaseCleaner;
 import com.zdmj.testsupport.IntegrationTestBase;
@@ -65,7 +65,7 @@ class ConversationTraceIT extends IntegrationTestBase {
     @Autowired private TestJwt jwt;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private SqlSessionTemplate sessions;
-    @Autowired private MessageService messages;
+    @Autowired private AgentChatService agentChatService;
     @LocalServerPort private int port;
     @MockitoSpyBean(name = "testChatModel") private ChatModel model;
     @MockitoSpyBean private MessageMapper mapper;
@@ -258,7 +258,7 @@ class ConversationTraceIT extends IntegrationTestBase {
             throw new IllegalStateException("trace-test-save-failure");
         }).when(mapper).finishAssistant(any(), any(), any(), any(), anyInt(), any());
 
-        var subscription = messages.createStream(new CurrentActor(user.getId()), new ChatStreamRequest(id, "追踪测试"))
+        var subscription = agentChatService.createStream(new CurrentActor(user.getId()), new ChatStreamRequest(id, "追踪测试"))
                 .contextWrite(context -> context.put(TraceIdAccessor.KEY, traceId))
                 .subscribe(event -> firstDelta.countDown());
         try {
@@ -302,7 +302,7 @@ class ConversationTraceIT extends IntegrationTestBase {
 
     private long createConversation(String token) throws Exception {
         return ApiClient.dataId(new ApiClient(mvc).post(token, "/conversations",
-                "{\"config\":{\"useSystemKnowledge\":true,\"ragDocumentIds\":[]}}"));
+                "{\"useSystemKnowledge\":true,\"ragDocumentIds\":[]}"));
     }
 
     private HttpRequest request(String token, long id) {

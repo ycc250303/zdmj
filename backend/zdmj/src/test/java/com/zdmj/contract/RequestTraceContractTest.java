@@ -1,6 +1,6 @@
 package com.zdmj.contract;
 
-import com.zdmj.common.config.RequestTraceFilter;
+import com.zdmj.common.context.RequestTraceFilter;
 import com.zdmj.common.config.WebMvcConfig;
 import com.zdmj.common.exception.GlobalExceptionHandler;
 import com.zdmj.contract.support.ContractProbeController;

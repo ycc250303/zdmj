@@ -159,7 +159,7 @@ public class KnowledgeDocumentServiceImpl implements KnowledgeDocumentService {
     public PageDTO<KnowledgeDocumentResponse> page(CurrentActor actor, Integer page, Integer limit) {
         var result = knowledgeDocumentMapper.pageOwned(
                 PageRequests.toPage(PageRequests.normalize(page, limit)), actor.userId());
-        return PageDTO.from(result, result.getRecords().stream().map(this::toView).toList());
+        return PageRequests.toResponse(result, result.getRecords().stream().map(this::toView).toList());
     }
 
     /**
@@ -557,6 +557,7 @@ public class KnowledgeDocumentServiceImpl implements KnowledgeDocumentService {
         KnowledgeEmbeddingStatusEnum status = KnowledgeEmbeddingStatusEnum.fromCode(document.getEmbeddingStatus());
         return new KnowledgeDocumentResponse(document.getId(), downloadPath(document.getId()),
                 document.getFileStatus(), document.getTitle(), status == null ? null : status.getName(),
-                document.getLastEmbeddedAt(), document.getLastError(), publicMetadata(document), document.searchable());
+                document.getLastEmbeddedAt(), document.getLastError(), publicMetadata(document),
+                KnowledgeDocumentService.isSearchable(document.getFileStatus(), document.getEmbeddingStatus()));
     }
 }

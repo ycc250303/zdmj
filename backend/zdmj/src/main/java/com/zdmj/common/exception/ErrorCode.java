@@ -114,6 +114,7 @@ public enum ErrorCode {
     CONVERSATION_CONFIG_LOCKED(9006, "会话已开始对话，无法修改检索配置", HttpStatus.CONFLICT),
 
     CONVERSATION_GENERATING(9007, "会话正在生成回复，请等待本轮结束", HttpStatus.CONFLICT),
+    CONVERSATION_CONFIG_CONFLICT(9008, "会话配置已更新，请重新加载后再修改", HttpStatus.CONFLICT),
 
     // ========== 岗位 jobService 100xx ==========
     JOB_NOT_FOUND(10001, "岗位不存在", HttpStatus.NOT_FOUND),

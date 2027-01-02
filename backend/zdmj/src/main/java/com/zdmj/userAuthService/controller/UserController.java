@@ -2,8 +2,8 @@ package com.zdmj.userAuthService.controller;
 
 import io.swagger.v3.oas.annotations.Parameter;
 import com.zdmj.common.context.CurrentActor;
-import com.zdmj.common.annotation.RateLimit;
-import com.zdmj.common.annotation.RateLimitDimension;
+import com.zdmj.common.ratelimit.RateLimit;
+import com.zdmj.common.ratelimit.RateLimitDimension;
 import com.zdmj.common.model.Result;
 import com.zdmj.userAuthService.dto.UserResponse;
 import com.zdmj.userAuthService.dto.UserLoginRequest;

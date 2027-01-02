@@ -19,7 +19,7 @@ export type { ConversationApi };
  */
 
 /** 创建会话 */
-export function fetchCreateConversation(data: ConversationApi.ConversationDTO = {}) {
+export function fetchCreateConversation(data: ConversationApi.ConversationConfig) {
   return request<ConversationApi.Conversation>({ url: '/conversations', method: 'post', data });
 }
 
@@ -47,10 +47,15 @@ export function fetchUpdateConversationTitle(id: number, title: string) {
 }
 
 /** 更新会话检索配置（仅尚未发出首条消息时） */
-export function fetchUpdateConversationConfig(id: number, config: ConversationApi.ConversationConfig) {
+export function fetchUpdateConversationConfig(
+  id: number,
+  config: ConversationApi.ConversationConfig,
+  configVersion: number
+) {
   return request<ConversationApi.Conversation>({
     url: `/conversations/${id}/config`,
     method: 'put',
+    params: { configVersion },
     data: config
   });
 }

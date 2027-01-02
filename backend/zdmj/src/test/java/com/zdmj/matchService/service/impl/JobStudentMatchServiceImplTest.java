@@ -2,7 +2,6 @@ package com.zdmj.matchService.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
-import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -10,11 +9,11 @@ import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.common.model.PageDTO;
-import com.zdmj.jobService.api.JobListItemResponse;
+import com.zdmj.jobService.dto.JobListItemResponse;
 import com.zdmj.jobService.service.JobService;
-import com.zdmj.jobService.api.JobRole;
-import com.zdmj.jobService.api.JobRoleDetectionResult;
-import com.zdmj.jobService.api.JobRoleDetectionService;
+import com.zdmj.jobService.enums.JobRole;
+import com.zdmj.jobService.dto.JobRoleDetectionResult;
+import com.zdmj.jobService.service.JobRoleDetectionService;
 import com.zdmj.matchService.dto.DimensionMatchResponse;
 import com.zdmj.matchService.dto.JobStudentMatchListItemResponse;
 import com.zdmj.matchService.dto.JobStudentMatchResponse;
@@ -22,13 +21,13 @@ import com.zdmj.matchService.dto.MatchWeightConfigResponse;
 import com.zdmj.matchService.entity.JobStudentMatch;
 import com.zdmj.matchService.enums.MatchDimension;
 import com.zdmj.matchService.mapper.JobStudentMatchMapper;
-import com.zdmj.modelService.api.ModelGateway;
-import com.zdmj.modelService.api.ModelRequest;
-import com.zdmj.modelService.api.UserLlmConfigChecker;
-import com.zdmj.resumeService.api.StudentCapabilitySuggestion;
+import com.zdmj.modelService.service.ModelGateway;
+import com.zdmj.modelService.dto.ModelRequest;
+import com.zdmj.modelService.service.UserLlmConfigChecker;
+import com.zdmj.resumeService.dto.StudentCapabilitySuggestion;
 import com.zdmj.resumeService.service.StudentCapabilityProfileService;
-import com.zdmj.resumeService.api.StudentProfileSnapshot;
-import com.zdmj.resumeService.api.VersionedStudentProfile;
+import com.zdmj.resumeService.dto.StudentProfileSnapshot;
+import com.zdmj.resumeService.dto.VersionedStudentProfile;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDateTime;
@@ -39,18 +38,17 @@ import java.util.List;
 import java.util.Map;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
+import org.apache.ibatis.type.TypeException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.TransactionTemplate;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -116,29 +114,29 @@ class JobStudentMatchServiceImplTest {
     }
 
     @Test
-    void 报告输入读取_保留完整JSON并复制可变维度与权重() throws Exception {
+    void 报告输入读取_保留完整JSON并隔离维度与证据集合() throws Exception {
         var modelResult = buildAiResult();
         var weights = new MatchWeightConfigResponse(
                 new BigDecimal("0.20"), new BigDecimal("0.45"), new BigDecimal("0.15"), new BigDecimal("0.20"));
         var dimensions = new LinkedHashMap<>(modelResult.dimensions());
+        var evidence = new ArrayList<>(Arrays.asList("原始证据", null));
+        dimensions.put("basic", new DimensionMatchResponse("岗位", "学生", 70, "差距", evidence));
         dimensions.put("reserved", null);
         var source = new JobStudentMatchResponse(modelResult.id(), modelResult.jobId(), modelResult.targetRoleType(),
                 modelResult.overallScore(), dimensions, weights, modelResult.matchedHighlights(), modelResult.criticalGaps(),
                 modelResult.matchedKeywords(), modelResult.missingKeywords(), modelResult.keySkillMatchRate(), modelResult.summary());
-        var dimension = source.dimensions().get("basic");
-        dimension.setEvidence(new ArrayList<>(Arrays.asList("原始证据", null)));
+        evidence.clear();
+        dimensions.clear();
+        Assertions.assertThat(source.dimensions().get("basic").evidence()).containsExactly("原始证据", null);
+        assertThrows(UnsupportedOperationException.class, () -> source.dimensions().get("basic").evidence().clear());
         doReturn(source).when(matchService).getOrNull(actor, 12L);
         prepareReportRecord(12L, source);
         var snapshot = matchService.prepareReportInput(actor, 12L).match();
         var json = new ObjectMapper();
         Assertions.assertThat(json.<JsonNode>valueToTree(snapshot)).isEqualTo(json.<JsonNode>valueToTree(source));
-        var savedScore = snapshot.dimensions().get("basic").score();
-        dimension.setScore(1);
-        dimension.getEvidence().clear();
-        weights.setBasic(BigDecimal.ONE);
         assertEquals(new BigDecimal("0.20"), snapshot.weights().basic());
         Assertions.assertThat(snapshot.dimensions()).containsEntry("reserved", null);
-        assertEquals(savedScore, snapshot.dimensions().get("basic").score());
+        assertEquals(70, snapshot.dimensions().get("basic").score());
         Assertions.assertThat(snapshot.dimensions().get("basic").evidence())
                 .containsExactly("原始证据", null);
         assertThrows(UnsupportedOperationException.class, () -> snapshot.dimensions().clear());
@@ -164,6 +162,38 @@ class JobStudentMatchServiceImplTest {
         assertEquals(10L, input.match().id());
         assertEquals(1L, input.matchRevision());
         verify(matchService).generate(actor, 12L, null);
+    }
+
+    @Test
+    void 生成匹配_缺少评分与维度_保留已有证据并按零分计算() throws Exception {
+        var modelResult = new ObjectMapper().readValue("""
+                {"dimensions":{"basic":{"jobSide":"岗位","studentSide":"学生","gap":"差距","evidence":["证据",null]},
+                               "professionalSkill":{"score":80},"extra":{"score":100}}}
+                """, JobStudentMatchResponse.class);
+        wireHappyPath(12L, "java-backend", modelResult);
+
+        var result = matchService.generate(actor, 12L, null);
+
+        assertNull(modelResult.dimensions().get("basic").score());
+        Assertions.assertThat(result.dimensions()).containsOnlyKeys(
+                "basic", "professionalSkill", "professionalQuality", "developmentPotential");
+        assertEquals(new DimensionMatchResponse("岗位", "学生", 0, "差距", Arrays.asList("证据", null)),
+                result.dimensions().get("basic"));
+        assertEquals(new DimensionMatchResponse(null, null, 0, null, List.of()),
+                result.dimensions().get("professionalQuality"));
+        assertEquals(36, result.overallScore());
+    }
+
+    @Test
+    void 匹配权重_仅覆盖基础要求_其余维度按岗位默认值参与归一化() {
+        var override = new MatchWeightConfigResponse(new BigDecimal("0.45"), null, null, null);
+
+        var resolved = MatchWeightResolver.resolve(JobRole.JAVA, override);
+
+        assertEquals(new MatchWeightConfigResponse(new BigDecimal("0.3600"), new BigDecimal("0.3600"),
+                new BigDecimal("0.1200"), new BigDecimal("0.1600")), resolved);
+        assertEquals(new BigDecimal("0.20"), MatchWeightResolver.defaultFor(JobRole.JAVA).basic());
+        assertNull(override.professionalSkill());
     }
 
     @Test
@@ -286,10 +316,10 @@ class JobStudentMatchServiceImplTest {
     }
 
     @Test
-    void getOrNull_whenJsonColumnsBlank_shouldReturnEmptyDimensions() {
+    void 查询无维度明细的历史记录_保留空对象() {
         JobStudentMatch entity = new JobStudentMatch();
         entity.setJobId(99L);
-        entity.setDimensionDetail("  ");
+        entity.setDimensionDetail(Map.of());
         entity.setWeights(null);
         doReturn(entity).when(matchMapper).selectOne(any(LambdaQueryWrapper.class));
 
@@ -300,38 +330,14 @@ class JobStudentMatchServiceImplTest {
     }
 
     @Test
-    void getOrNull_whenDimensionDetailInvalid_shouldThrow() {
-        JobStudentMatch entity = new JobStudentMatch();
-        entity.setJobId(99L);
-        entity.setDimensionDetail("{bad-json");
-        doReturn(entity).when(matchMapper).selectOne(any(LambdaQueryWrapper.class));
-
-        IllegalStateException ex = assertThrows(IllegalStateException.class, () -> matchService.getOrNull(actor, 99L));
-
-        assertInstanceOf(JacksonException.class, ex.getCause());
-    }
-
-    @Test
-    void generate_whenDimensionSerializationFails_shouldThrowAndSkipSave() {
+    void 匹配明细写入失败时保留原异常且不尝试覆盖() {
         Long jobId = 24L;
         prepareJobAndProfiles(jobId, "java-backend");
         doReturn(buildAiResult()).when(modelGateway).generateStructured(any(), any(ModelRequest.class), any());
-        ReflectionTestUtils.setField(matchService, "objectMapper", new ObjectMapper() {
-            @Override
-            public String writeValueAsString(Object value) throws JacksonException {
-                if (value instanceof Map<?, ?>) {
-                    throw new JsonWriteFailure("dimension");
-                }
-                return super.writeValueAsString(value);
-            }
-        });
-
-        IllegalStateException ex = assertThrows(IllegalStateException.class,
-                () -> matchService.generate(actor, jobId, null));
-
-        assertInstanceOf(JacksonException.class, ex.getCause());
-        verify(matchMapper, never()).insertIfAbsent(any(JobStudentMatch.class));
-        verify(matchMapper, never()).updateById(any(JobStudentMatch.class));
+        var failure = new TypeException("匹配明细参数绑定失败");
+        doThrow(failure).when(matchMapper).insertIfAbsent(any());
+        Assertions.assertThatThrownBy(() -> matchService.generate(actor, jobId, null)).isSameAs(failure);
+        verify(matchMapper, never()).replaceIfRevision(any(), Mockito.anyLong());
     }
 
     @Test
@@ -345,7 +351,7 @@ class JobStudentMatchServiceImplTest {
         var weights = matchService.getDefaultWeights(actor, jobId);
 
         // FRONTEND 默认 0.20 / 0.45 / 0.15 / 0.20，总和 1.0
-        assertEquals(0, weights.getProfessionalSkill().compareTo(new BigDecimal("0.45")));
+        assertEquals(0, weights.professionalSkill().compareTo(new BigDecimal("0.45")));
     }
 
     @Test
@@ -460,7 +466,7 @@ class JobStudentMatchServiceImplTest {
     }
 
     /**
-     * 准备已保存的匹配与对应输入，供公开报告入口校验来源和复制快照。
+     * 准备已保存的匹配与对应输入，供公开报告入口校验来源和读取匹配结果。
      * @param jobId 岗位编号
      * @param source 已保存结果的字段
      */
@@ -475,8 +481,8 @@ class JobStudentMatchServiceImplTest {
         record.setStudentCapabilityProfileId(profile.id());
         record.setTargetRoleType(source.targetRoleType());
         record.setOverallScore(source.overallScore());
-        record.setDimensionDetail(json.writeValueAsString(source.dimensions()));
-        record.setWeights(json.writeValueAsString(source.weights()));
+        record.setDimensionDetail(source.dimensions());
+        record.setWeights(source.weights());
         record.setMatchedHighlights(source.matchedHighlights());
         record.setCriticalGaps(source.criticalGaps());
         record.setMatchedKeywords(source.matchedKeywords());
@@ -496,12 +502,6 @@ class JobStudentMatchServiceImplTest {
                 .when(roleDetectionService).detect(any(), any());
     }
 
-    private static final class JsonWriteFailure extends JacksonException {
-        private JsonWriteFailure(String message) {
-            super(message);
-        }
-    }
-
     private static JobStudentMatch ownedDraft() {
         JobStudentMatch draft = new JobStudentMatch();
         draft.setUserId(7L);
@@ -511,7 +511,7 @@ class JobStudentMatchServiceImplTest {
     }
 
     private static JobListItemResponse buildJobDetail() {
-        JobListItemResponse dto = new JobListItemResponse(null, "Java 后端开发", null, "ZDMJ",
+        JobListItemResponse dto = new JobListItemResponse(null, null, "Java 后端开发", null, "ZDMJ",
                 "Java + Spring + MySQL + Redis\n开发业务接口\n维护线上服务\n熟悉 Spring Boot\n熟悉 MySQL 索引", "深圳", null, null,
                 null, null, null, List.of("Java", "Spring", "MySQL", "Redis"), null, null, null);
 
@@ -529,13 +529,8 @@ class JobStudentMatchServiceImplTest {
 
         Map<String, DimensionMatchResponse> dims = new LinkedHashMap<>();
         for (MatchDimension d : MatchDimension.values()) {
-            DimensionMatchResponse dim = new DimensionMatchResponse();
-            dim.setJobSide("job-" + d.getCode());
-            dim.setStudentSide("stu-" + d.getCode());
-            dim.setScore(70);
-            dim.setGap("gap-" + d.getCode());
-            dim.setEvidence(List.of("e1", "e2"));
-            dims.put(d.getCode(), dim);
+            dims.put(d.getCode(), new DimensionMatchResponse("job-" + d.getCode(), "stu-" + d.getCode(),
+                    70, "gap-" + d.getCode(), List.of("e1", "e2")));
         }
         return new JobStudentMatchResponse(null, null, "java-backend", null, dims, null, List.of("Java 基础扎实"),
                 List.of("缺少消息队列经验"), List.of("Java", "Spring", "MySQL"), List.of("Redis"), null, "整体可投递");

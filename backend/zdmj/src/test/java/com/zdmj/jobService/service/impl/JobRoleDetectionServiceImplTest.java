@@ -1,10 +1,10 @@
 package com.zdmj.jobService.service.impl;
 
 import com.zdmj.jobService.dto.JobRoleModelResponse;
-import com.zdmj.modelService.api.ModelGateway;
-import com.zdmj.modelService.api.ModelRequest;
+import com.zdmj.modelService.service.ModelGateway;
+import com.zdmj.modelService.dto.ModelRequest;
 import com.zdmj.common.context.CurrentActor;
-import com.zdmj.jobService.api.JobRole;
+import com.zdmj.jobService.enums.JobRole;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;

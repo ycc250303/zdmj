@@ -22,7 +22,7 @@ import org.springframework.util.StringUtils;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
-import com.zdmj.modelService.api.UserLlmConfigChecker;
+import com.zdmj.modelService.service.UserLlmConfigChecker;
 import com.zdmj.modelService.dto.ResolvedModelConfig;
 import com.zdmj.modelService.dto.UserLlmConfigRequest;
 import com.zdmj.modelService.dto.UserLlmConfigResponse;

@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
@@ -64,17 +65,11 @@ class VerificationCodeServiceImplTest {
     }
 
     @ParameterizedTest
+    @NullSource
     @ValueSource(strings = {"", "  ", "reset", "reset-password", "RESET_PASSWORD", "Register"})
-    void 空白或无法识别的类型_拒绝请求且不访问外部服务(String type) {
+    void 缺失空白或无法识别的类型_拒绝请求且不访问外部服务(String type) {
         BusinessException failure = assertError(() -> service.sendVerificationCode(EMAIL, type), ErrorCode.VALIDATION_ERROR);
-        assertThat(failure).hasMessage(type.isBlank() ? "type 不能为空" : "type 无效");
-        verifyNoInteractions(redis, mail);
-    }
-
-    @Test
-    void 类型缺失_拒绝请求且不访问外部服务() {
-        assertThat(assertError(() -> service.sendVerificationCode(EMAIL, null), ErrorCode.VALIDATION_ERROR))
-                .hasMessage("type 不能为空");
+        assertThat(failure).hasMessage(type == null || type.isBlank() ? "type 不能为空" : "type 无效");
         verifyNoInteractions(redis, mail);
     }
 

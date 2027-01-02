@@ -10,8 +10,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import com.zdmj.common.annotation.RateLimit;
-import com.zdmj.common.annotation.RateLimitDimension;
+import com.zdmj.common.ratelimit.RateLimit;
+import com.zdmj.common.ratelimit.RateLimitDimension;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.model.Result;
 import com.zdmj.modelService.dto.UserLlmConfigRequest;

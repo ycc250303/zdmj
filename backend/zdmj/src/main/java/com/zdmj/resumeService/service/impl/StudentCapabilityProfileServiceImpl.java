@@ -1,29 +1,25 @@
 package com.zdmj.resumeService.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import tools.jackson.core.JacksonException;
-import tools.jackson.core.type.TypeReference;
-import tools.jackson.databind.ObjectMapper;
 
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
 import com.zdmj.common.document.DocumentTextExtractor;
-import com.zdmj.jobService.api.JobRole;
-import com.zdmj.jobService.api.JobRoleDetectionResult;
-import com.zdmj.jobService.api.JobRoleDetectionService;
-import com.zdmj.modelService.api.ModelGateway;
-import com.zdmj.modelService.api.ModelRequest;
-import com.zdmj.modelService.api.PromptName;
-import com.zdmj.modelService.api.PromptSpec;
-import com.zdmj.modelService.api.UserLlmConfigChecker;
-import com.zdmj.resumeService.api.StudentCapabilityScoreDetail;
-import com.zdmj.resumeService.api.StudentCapabilitySuggestion;
+import com.zdmj.jobService.enums.JobRole;
+import com.zdmj.jobService.dto.JobRoleDetectionResult;
+import com.zdmj.jobService.service.JobRoleDetectionService;
+import com.zdmj.modelService.service.ModelGateway;
+import com.zdmj.modelService.dto.ModelRequest;
+import com.zdmj.modelService.enums.PromptName;
+import com.zdmj.modelService.dto.PromptSpec;
+import com.zdmj.modelService.service.UserLlmConfigChecker;
+import com.zdmj.resumeService.dto.StudentCapabilityScoreDetail;
 import com.zdmj.resumeService.service.StudentCapabilityProfileService;
-import com.zdmj.resumeService.api.StudentProfileSnapshot;
-import com.zdmj.resumeService.api.VersionedStudentProfile;
+import com.zdmj.resumeService.dto.StudentProfileSnapshot;
+import com.zdmj.resumeService.dto.VersionedStudentProfile;
 import com.zdmj.resumeService.dto.ResumeTextRequest;
-import com.zdmj.resumeService.dto.StudentCapabilityProfileResponse;
+import com.zdmj.resumeService.dto.StudentCapabilityAnalysis;
 import com.zdmj.resumeService.entity.StudentCapabilityProfile;
 import com.zdmj.resumeService.mapper.StudentCapabilityProfileMapper;
 import java.io.IOException;
@@ -31,7 +27,6 @@ import java.io.InputStream;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDateTime;
-import java.util.List;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -41,6 +36,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 
+/** 生成和读取学生能力画像，并在保存时校验并发版本。 */
 @Slf4j
 @Service
 @RequiredArgsConstructor
@@ -58,12 +54,8 @@ public class StudentCapabilityProfileServiceImpl implements StudentCapabilityPro
     private static final int MAX_STRUCTURE_CLARITY_SCORE = 15;
     private static final int MAX_EXPRESSION_PROFESSIONALISM_SCORE = 10;
 
-    private static final int MAX_COMPETITIVENESS_SCORE = MAX_PROJECT_EXPERIENCE_SCORE + MAX_SKILL_MATCH_SCORE
-            + MAX_CONTENT_COMPLETENESS_SCORE + MAX_STRUCTURE_CLARITY_SCORE + MAX_EXPRESSION_PROFESSIONALISM_SCORE;
-
     private final ModelGateway modelGateway;
     private final UserLlmConfigChecker configChecker;
-    private final ObjectMapper objectMapper;
     private final DocumentTextExtractor textExtractor;
     private final JobRoleDetectionService roleDetectionService;
     private final TransactionTemplate transactionTemplate;
@@ -99,54 +91,34 @@ public class StudentCapabilityProfileServiceImpl implements StudentCapabilityPro
      */
     private VersionedStudentProfile versioned(StudentCapabilityProfile entity) {
         if (entity == null) return null;
-        StudentCapabilityProfileResponse profile = toDto(entity);
-        hydrateDtoFromEntity(entity, profile);
-        return new VersionedStudentProfile(entity.getId(), entity.getRevision(), snapshot(profile));
+        return new VersionedStudentProfile(entity.getId(), entity.getRevision(), toSnapshot(entity));
     }
 
     /**
-     * 固定画像内容并复制集合，防止调用方修改分析依据。
-     * @param profile 已完成字段恢复的画像结果
-     * @return 不可变画像内容
+     * 获取当前用户已保存的画像。
+     * @param actor 已认证操作者
+     * @return 完整画像
+     * @throws BusinessException 当前用户没有画像
      */
-    private StudentProfileSnapshot snapshot(StudentCapabilityProfileResponse profile) {
-        return new StudentProfileSnapshot(
-                profile.getTargetRoleType(),
-                profile.getProfessionalSkills(),
-                profile.getHonorsAndAwards(),
-                profile.getInnovationAbility(),
-                profile.getLearningAbility(),
-                profile.getPressureResistance(),
-                profile.getCommunicationAbility(),
-                profile.getPracticalAbility(),
-                profile.getCompetitivenessScore(),
-                profile.getScoreDetail(),
-                profile.getStrengths(),
-                profile.getSuggestions(),
-                profile.getSummary());
-    }
-
     @Override
-    public StudentCapabilityProfileResponse getCurrentUserProfile(CurrentActor actor) {
-        StudentCapabilityProfileResponse dto = getCurrentUserProfileOrNull(actor);
-        if (dto == null) {
+    public StudentProfileSnapshot getCurrentUserProfile(CurrentActor actor) {
+        StudentProfileSnapshot profile = getCurrentUserProfileOrNull(actor);
+        if (profile == null) {
             throw new BusinessException(ErrorCode.CAPABILITY_PROFILE_NOT_FOUND);
         }
-        return dto;
+        return profile;
     }
 
+    /**
+     * 查询当前用户已保存的画像。
+     * @param actor 已认证操作者
+     * @return 完整画像，未生成时返回 null
+     */
     @Override
-    public StudentCapabilityProfileResponse getCurrentUserProfileOrNull(CurrentActor actor) {
-        Long userId = actor.userId();
-        StudentCapabilityProfile profile = profileMapper.selectOne(
-                new LambdaQueryWrapper<StudentCapabilityProfile>()
-                        .eq(StudentCapabilityProfile::getUserId, userId));
-        if (profile == null) {
-            return null;
-        }
-        StudentCapabilityProfileResponse dto = toDto(profile);
-        hydrateDtoFromEntity(profile, dto);
-        return dto;
+    public StudentProfileSnapshot getCurrentUserProfileOrNull(CurrentActor actor) {
+        StudentCapabilityProfile profile = profileMapper.selectOne(new LambdaQueryWrapper<StudentCapabilityProfile>()
+                .eq(StudentCapabilityProfile::getUserId, actor.userId()));
+        return profile == null ? null : toSnapshot(profile);
     }
 
     /**
@@ -158,7 +130,7 @@ public class StudentCapabilityProfileServiceImpl implements StudentCapabilityPro
      */
     @Override
     @Transactional(propagation = Propagation.NEVER)
-    public StudentCapabilityProfileResponse generateProfile(CurrentActor actor, ResumeTextRequest reqDTO) {
+    public StudentProfileSnapshot generateProfile(CurrentActor actor, ResumeTextRequest reqDTO) {
         String sourceText = resolveSourceText(reqDTO);
         configChecker.requireConfig(actor);
         return generateFromText(actor, sourceText);
@@ -174,7 +146,7 @@ public class StudentCapabilityProfileServiceImpl implements StudentCapabilityPro
      */
     @Override
     @Transactional(propagation = Propagation.NEVER)
-    public StudentCapabilityProfileResponse generateProfile(CurrentActor actor, MultipartFile file) {
+    public StudentProfileSnapshot generateProfile(CurrentActor actor, MultipartFile file) {
         if (file == null || file.isEmpty()) {
             throw new BusinessException(ErrorCode.FILE_EMPTY);
         }
@@ -200,54 +172,42 @@ public class StudentCapabilityProfileServiceImpl implements StudentCapabilityPro
      * @return 生成后的画像
      * @throws BusinessException 生成失败
      */
-    private StudentCapabilityProfileResponse generateFromText(CurrentActor actor, String sourceText) {
-        // 1. 获取用户ID
-        Long userId = actor.userId();
-        // 2. 查询用户是否已有画像
+    private StudentProfileSnapshot generateFromText(CurrentActor actor, String sourceText) {
+        // 1.在模型调用前固定预期版本
         StudentCapabilityProfile existingProfile = profileMapper.selectOne(
                 new LambdaQueryWrapper<StudentCapabilityProfile>()
-                        .eq(StudentCapabilityProfile::getUserId, userId));
+                        .eq(StudentCapabilityProfile::getUserId, actor.userId()));
 
-        // 3. 识别岗位方向
+        // 2.按识别出的岗位方向生成专项评估
         JobRoleDetectionResult resumeRole = detect(actor, sourceText);
-        JobRole jobRole = resumeRole.role();
-        log.info("岗位识别: role={}, confidence={}", jobRole, resumeRole.confidence());
-
-        // 4. 调用大模型生成能力画像
-        log.info("开始调用大模型生成能力画像...");
-        StudentCapabilityProfileResponse aiResult;
+        String role = resumeRole.role().slug();
+        String promptName = PromptName.RESUME_ANALYSIS.forRole(role);
+        log.info("岗位识别: role={}, confidence={}, prompt={}", role, resumeRole.confidence(), promptName);
+        StudentCapabilityAnalysis analysis;
         try {
-            String promptName = PromptName.RESUME_ANALYSIS.forRole(jobRole.slug());
-            log.info("使用提示词: {}", promptName);
-            aiResult = modelGateway.generateStructured(actor,
-                    new ModelRequest(sourceText, PromptSpec.of(promptName)), StudentCapabilityProfileResponse.class);
-            normalizeProfileScores(aiResult);
+            analysis = modelGateway.generateStructured(actor,
+                    new ModelRequest(sourceText, new PromptSpec(promptName)), StudentCapabilityAnalysis.class);
         } catch (BusinessException e) {
             throw e;
         } catch (IllegalStateException e) {
-            log.error("能力画像结构化输出失败", e);
-            throw new BusinessException(ErrorCode.CAPABILITY_PROFILE_GENERATION_FAILED);
+            throw new BusinessException(ErrorCode.CAPABILITY_PROFILE_GENERATION_FAILED, e);
         } catch (Exception e) {
-            log.error("大模型生成能力画像失败", e);
-            throw new BusinessException(
-                    ErrorCode.CAPABILITY_PROFILE_GENERATION_FAILED,
-                    "大模型生成能力画像失败，请稍后重试");
+            throw new BusinessException(ErrorCode.CAPABILITY_PROFILE_GENERATION_FAILED,
+                    "大模型生成能力画像失败，请稍后重试", e);
         }
 
-        // 5. 插入数据
-        StudentCapabilityProfile newProfile = toEntity(aiResult);
-        newProfile.setUserId(userId);
-        newProfile.setRoleConfidence(BigDecimal.valueOf(resumeRole.confidence()));
-        String promptName = PromptName.RESUME_ANALYSIS.forRole(jobRole.slug());
-        newProfile.setPromptName(promptName);
-        newProfile.setTargetRoleType(jobRole.slug());
-        newProfile.setScoreDetail(toJson(aiResult.getScoreDetail()));
-        newProfile.setSuggestions(toJson(aiResult.getSuggestions()));
-
-        StudentCapabilityProfileResponse responseDto = toDto(newProfile);
-        hydrateDtoFromEntity(newProfile, responseDto);
-        saveProfile(newProfile, existingProfile);
-        return responseDto;
+        // 3.在事务外完成评分与画像组装，保存成功后返回同一份结果
+        StudentProfileSnapshot profile = new StudentProfileSnapshot(role, analysis.professionalSkills(),
+                analysis.honorsAndAwards(), analysis.innovationAbility(), analysis.learningAbility(),
+                analysis.pressureResistance(), analysis.communicationAbility(), analysis.practicalAbility(),
+                computeCompetitivenessScore(analysis.scoreDetail()), analysis.scoreDetail(),
+                analysis.strengths(), analysis.suggestions(), analysis.summary());
+        StudentCapabilityProfile entity = toEntity(profile);
+        entity.setUserId(actor.userId());
+        entity.setRoleConfidence(BigDecimal.valueOf(resumeRole.confidence()));
+        entity.setPromptName(promptName);
+        saveProfile(entity, existingProfile);
+        return profile;
     }
 
     /**
@@ -277,61 +237,41 @@ public class StudentCapabilityProfileServiceImpl implements StudentCapabilityPro
         });
     }
 
-    private static StudentCapabilityProfileResponse toDto(StudentCapabilityProfile entity) {
-        if (entity == null) {
-            return null;
-        }
-        StudentCapabilityProfileResponse dto = new StudentCapabilityProfileResponse();
-        dto.setTargetRoleType(StringUtils.hasText(entity.getTargetRoleType()) ? entity.getTargetRoleType()
-                : JobRole.fromPromptName(entity.getPromptName()).slug());
-        dto.setProfessionalSkills(entity.getProfessionalSkills());
-        dto.setHonorsAndAwards(entity.getHonorsAndAwards());
-        dto.setInnovationAbility(entity.getInnovationAbility());
-        dto.setLearningAbility(entity.getLearningAbility());
-        dto.setPressureResistance(entity.getPressureResistance());
-        dto.setCommunicationAbility(entity.getCommunicationAbility());
-        dto.setPracticalAbility(entity.getPracticalAbility());
-        dto.setCompetitivenessScore(entity.getCompetitivenessScore());
-        dto.setStrengths(entity.getStrengths());
-        dto.setSummary(entity.getSummary());
-        return dto;
-    }
-
-    private static StudentCapabilityProfile toEntity(StudentCapabilityProfileResponse dto) {
-        if (dto == null) {
-            return null;
-        }
-        StudentCapabilityProfile entity = new StudentCapabilityProfile();
-        entity.setProfessionalSkills(dto.getProfessionalSkills());
-        entity.setHonorsAndAwards(dto.getHonorsAndAwards());
-        entity.setInnovationAbility(dto.getInnovationAbility());
-        entity.setLearningAbility(dto.getLearningAbility());
-        entity.setPressureResistance(dto.getPressureResistance());
-        entity.setCommunicationAbility(dto.getCommunicationAbility());
-        entity.setPracticalAbility(dto.getPracticalAbility());
-        entity.setCompetitivenessScore(dto.getCompetitivenessScore());
-        entity.setStrengths(dto.getStrengths());
-        entity.setSummary(dto.getSummary());
-        return entity;
+    /**
+     * 读取完整画像，保留已保存的总分及可空字段。
+     * @param entity 已保存的画像
+     * @return 公开画像结果
+     */
+    private StudentProfileSnapshot toSnapshot(StudentCapabilityProfile entity) {
+        String role = StringUtils.hasText(entity.getTargetRoleType()) ? entity.getTargetRoleType()
+                : JobRole.fromPromptName(entity.getPromptName()).slug();
+        return new StudentProfileSnapshot(role, entity.getProfessionalSkills(), entity.getHonorsAndAwards(),
+                entity.getInnovationAbility(), entity.getLearningAbility(), entity.getPressureResistance(),
+                entity.getCommunicationAbility(), entity.getPracticalAbility(), entity.getCompetitivenessScore(),
+                entity.getScoreDetail(), entity.getStrengths(), entity.getSuggestions(), entity.getSummary());
     }
 
     /**
-     * 用已保存的评分和建议补全返回结果。对应列为空时保持为空；内容无法解析时保留原因并终止当前操作。
-     *
-     * @param entity 已保存的能力画像
-     * @param dto 已拷贝扁平字段的返回结果
+     * 将本次完整画像映射到允许写入的业务字段。
+     * @param profile 已确定岗位方向与总分的画像
+     * @return 待补充归属、生成依据与版本的画像实体
      */
-    private void hydrateDtoFromEntity(StudentCapabilityProfile entity, StudentCapabilityProfileResponse dto) {
-        if (entity == null || dto == null) {
-            return;
-        }
-        if (StringUtils.hasText(entity.getScoreDetail())) {
-            dto.setScoreDetail(readJson(entity.getScoreDetail(), StudentCapabilityScoreDetail.class));
-        }
-        if (StringUtils.hasText(entity.getSuggestions())) {
-            dto.setSuggestions(readJson(entity.getSuggestions(),
-                    new TypeReference<List<StudentCapabilitySuggestion>>() {}));
-        }
+    private StudentCapabilityProfile toEntity(StudentProfileSnapshot profile) {
+        StudentCapabilityProfile entity = new StudentCapabilityProfile();
+        entity.setTargetRoleType(profile.targetRoleType());
+        entity.setProfessionalSkills(profile.professionalSkills());
+        entity.setHonorsAndAwards(profile.honorsAndAwards());
+        entity.setInnovationAbility(profile.innovationAbility());
+        entity.setLearningAbility(profile.learningAbility());
+        entity.setPressureResistance(profile.pressureResistance());
+        entity.setCommunicationAbility(profile.communicationAbility());
+        entity.setPracticalAbility(profile.practicalAbility());
+        entity.setCompetitivenessScore(profile.competitivenessScore());
+        entity.setScoreDetail(profile.scoreDetail());
+        entity.setStrengths(profile.strengths());
+        entity.setSuggestions(profile.suggestions());
+        entity.setSummary(profile.summary());
+        return entity;
     }
 
     /**
@@ -355,95 +295,39 @@ public class StudentCapabilityProfileServiceImpl implements StudentCapabilityPro
     }
 
     /**
-     * 校验 scoreDetail 分项区间并计算 competitivenessScore。
+     * 按五项评分的各自上限校验并计算综合竞争力。
+     * @param detail 模型评分明细，缺省的分项不计分
+     * @return 综合竞争力，取值 0～100
+     * @throws BusinessException 任一分项超出合法范围
      */
-    private void normalizeProfileScores(StudentCapabilityProfileResponse dto) {
-        if (dto == null) {
-            return;
+    private static int computeCompetitivenessScore(StudentCapabilityScoreDetail detail) {
+        if (detail == null) {
+            return 0;
         }
-        validateScoreDetail(dto);
-        computeCompetitivenessScore(dto);
-        if (dto.getCompetitivenessScore() != null) {
-            int normalized = clampScore(dto.getCompetitivenessScore(), 0, MAX_COMPETITIVENESS_SCORE, "competitivenessScore");
-            if (!Integer.valueOf(normalized).equals(dto.getCompetitivenessScore())) {
-                log.warn("能力画像 competitivenessScore 超出 0~{}，已修正: {} -> {}",
-                        MAX_COMPETITIVENESS_SCORE, dto.getCompetitivenessScore(), normalized);
-            }
-            dto.setCompetitivenessScore(normalized);
-        }
+        return checkedScore(detail.projectExperienceScore(), MAX_PROJECT_EXPERIENCE_SCORE, "projectExperienceScore")
+                + checkedScore(detail.skillMatchScore(), MAX_SKILL_MATCH_SCORE, "skillMatchScore")
+                + checkedScore(detail.contentCompletenessScore(), MAX_CONTENT_COMPLETENESS_SCORE, "contentCompletenessScore")
+                + checkedScore(detail.structureClarityScore(), MAX_STRUCTURE_CLARITY_SCORE, "structureClarityScore")
+                + checkedScore(detail.expressionProfessionalismScore(), MAX_EXPRESSION_PROFESSIONALISM_SCORE,
+                        "expressionProfessionalismScore");
     }
 
     /**
-     * 校验 scoreDetail 各分项是否落在 40-20-15-15-10 合法区间；越界则抛出业务异常。
+     * 确定单项计入综合竞争力的分数。
+     * @param score 模型分项，缺省时计零分
+     * @param max 该项满分
+     * @param fieldName 分项字段名
+     * @return 已校验的分数
      */
-    private void validateScoreDetail(StudentCapabilityProfileResponse dto) {
-        StudentCapabilityScoreDetail detail = dto.getScoreDetail();
-        if (detail == null) {
-            return;
-        }
-        assertScoreInRange(detail.projectExperienceScore(), MAX_PROJECT_EXPERIENCE_SCORE, "projectExperienceScore");
-        assertScoreInRange(detail.skillMatchScore(), MAX_SKILL_MATCH_SCORE, "skillMatchScore");
-        assertScoreInRange(detail.contentCompletenessScore(), MAX_CONTENT_COMPLETENESS_SCORE, "contentCompletenessScore");
-        assertScoreInRange(detail.structureClarityScore(), MAX_STRUCTURE_CLARITY_SCORE, "structureClarityScore");
-        assertScoreInRange(detail.expressionProfessionalismScore(), MAX_EXPRESSION_PROFESSIONALISM_SCORE,
-                "expressionProfessionalismScore");
-    }
-
-    private void assertScoreInRange(Integer score, int max, String fieldName) {
+    private static int checkedScore(Integer score, int max, String fieldName) {
         if (score == null) {
-            return;
+            return 0;
         }
         if (score < 0 || score > max) {
-            throw new BusinessException(
-                    ErrorCode.CAPABILITY_PROFILE_SCORE_INVALID,
+            throw new BusinessException(ErrorCode.CAPABILITY_PROFILE_SCORE_INVALID,
                     String.format("scoreDetail.%s 超出合法范围 0~%d，实际值 %d", fieldName, max, score));
         }
-    }
-
-    /**
-     * 根据 scoreDetail 五项之和计算 competitivenessScore，忽略模型直接返回的总分。
-     */
-    private void computeCompetitivenessScore(StudentCapabilityProfileResponse dto) {
-        if (dto == null) {
-            return;
-        }
-        StudentCapabilityScoreDetail detail = dto.getScoreDetail();
-        if (detail != null && hasAnyScoreDetailValue(detail)) {
-            int sum = safeScore(detail.projectExperienceScore())
-                    + safeScore(detail.skillMatchScore())
-                    + safeScore(detail.contentCompletenessScore())
-                    + safeScore(detail.structureClarityScore())
-                    + safeScore(detail.expressionProfessionalismScore());
-            if (dto.getCompetitivenessScore() != null && dto.getCompetitivenessScore() != sum) {
-                log.debug("忽略模型返回的 competitivenessScore={}，已按 scoreDetail 重算为 {}",
-                        dto.getCompetitivenessScore(), sum);
-            }
-            dto.setCompetitivenessScore(sum);
-            return;
-        }
-        if (dto.getCompetitivenessScore() != null && dto.getCompetitivenessScore() != 0) {
-            log.debug("scoreDetail 为空，忽略模型返回的 competitivenessScore={}", dto.getCompetitivenessScore());
-        }
-        dto.setCompetitivenessScore(0);
-    }
-
-    private static boolean hasAnyScoreDetailValue(StudentCapabilityScoreDetail detail) {
-        return detail.projectExperienceScore() != null
-                || detail.skillMatchScore() != null
-                || detail.contentCompletenessScore() != null
-                || detail.structureClarityScore() != null
-                || detail.expressionProfessionalismScore() != null;
-    }
-
-    private static int safeScore(Integer value) {
-        return value == null ? 0 : value;
-    }
-
-    private static int clampScore(int value, int min, int max, String fieldName) {
-        if (value < min || value > max) {
-            return Math.min(max, Math.max(min, value));
-        }
-        return value;
+        return score;
     }
 
     /**
@@ -456,38 +340,5 @@ public class StudentCapabilityProfileServiceImpl implements StudentCapabilityPro
         JobRoleDetectionResult detected = roleDetectionService.detect(actor, resumeText);
         return StringUtils.hasText(resumeText) ? detected
                 : new JobRoleDetectionResult(detected.role(), detected.confidence(), "简历文本为空");
-    }
-
-    /**
-     * 把画像中的评分或建议写成 JSON 文本。空值保持为空列；无法序列化时保留原因并终止当前操作。
-     *
-     * @param value 评分明细或建议列表，可以为空
-     * @return JSON 文本；{@code value} 为空时返回 null
-     */
-    private String toJson(Object value) {
-        if (value == null) {
-            return null;
-        }
-        try {
-            return objectMapper.writeValueAsString(value);
-        } catch (JacksonException exception) {
-            throw new IllegalStateException("能力画像结果无法序列化", exception);
-        }
-    }
-
-    private <T> T readJson(String raw, Class<T> type) {
-        try {
-            return objectMapper.readValue(raw, type);
-        } catch (JacksonException exception) {
-            throw new IllegalStateException("能力画像结果无法读取", exception);
-        }
-    }
-
-    private <T> T readJson(String raw, TypeReference<T> type) {
-        try {
-            return objectMapper.readValue(raw, type);
-        } catch (JacksonException exception) {
-            throw new IllegalStateException("能力画像结果无法读取", exception);
-        }
     }
 }

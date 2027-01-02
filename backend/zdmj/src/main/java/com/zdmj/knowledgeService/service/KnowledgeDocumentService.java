@@ -4,6 +4,8 @@ import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.model.PageDTO;
 import com.zdmj.knowledgeService.dto.KnowledgeDocumentResponse;
 import com.zdmj.knowledgeService.dto.KnowledgeDocumentRequest;
+import com.zdmj.knowledgeService.enums.KnowledgeEmbeddingStatusEnum;
+import com.zdmj.knowledgeService.enums.KnowledgeFileStatusEnum;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.core.io.Resource;
 import org.springframework.http.ResponseEntity;
@@ -63,4 +65,15 @@ public interface KnowledgeDocumentService {
      */
     KnowledgeDocumentResponse retry(CurrentActor actor, Long id);
 
+    /**
+     * 判断当前版本的知识文档是否可供检索。
+     *
+     * @param fileStatus 原文件状态码，对应 knowledge_documents.file_status
+     * @param embeddingStatus 向量化状态码，对应 knowledge_documents.embedding_status
+     * @return 原文件可用且向量化成功时为真
+     */
+    static boolean isSearchable(int fileStatus, int embeddingStatus) {
+        return fileStatus == KnowledgeFileStatusEnum.READY.code()
+                && embeddingStatus == KnowledgeEmbeddingStatusEnum.SUCCESS.getCode();
+    }
 }

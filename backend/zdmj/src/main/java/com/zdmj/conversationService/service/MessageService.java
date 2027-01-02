@@ -2,31 +2,49 @@ package com.zdmj.conversationService.service;
 
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.model.PageDTO;
-import com.zdmj.conversationService.dto.ChatStreamRequest;
+import com.zdmj.conversationService.dto.ConversationTurn;
 import com.zdmj.conversationService.dto.MessageResponse;
+import com.zdmj.conversationService.dto.ToolCallRecord;
+import com.zdmj.conversationService.enums.MessageGenerationStatusEnum;
+import java.util.List;
 
-import reactor.core.publisher.Flux;
-
-import org.springframework.http.codec.ServerSentEvent;
-
-/**
- * 消息 Service
- */
+/** 管理会话消息的读取、问答写入和回复终态。 */
 public interface MessageService {
 
     /**
-     * 根据会话ID分页查询消息列表（按 sequence 升序）
+     * 按消息序号升序分页查询本人会话消息。
      *
-     * @param actor 已认证操作者，包含用户编号
+     * @param actor 已认证操作者
+     * @param conversationId 会话编号
+     * @param page 页码
+     * @param limit 每页条数
+     * @return 消息分页结果
      */
-    PageDTO<MessageResponse> getMessagesByConversationId(CurrentActor actor, Long conversationId, Integer page, Integer limit);
+    PageDTO<MessageResponse> getMessagesByConversationId(CurrentActor actor, Long conversationId,
+            Integer page, Integer limit);
 
     /**
-     * 订阅后准备问答并发送工具进度与回答正文，结束保存后输出流内错误。
+     * 锁定本人会话，读取指定轮数的历史并原子创建本轮问答。
      *
-     * @param actor 已认证操作者，包含用户编号
-     * @param request 会话编号与当前问题
-     * @return 工具、正文及错误 SSE 事件，首个事件前的错误继续传播
+     * @param actor 已认证操作者
+     * @param conversationId 会话编号
+     * @param questionText 当前问题
+     * @param maxTurns 读取历史问题的最大轮数，必须为正数
+     * @return 助手消息编号、写入前的历史和会话配置
      */
-    Flux<ServerSentEvent<String>> createStream(CurrentActor actor, ChatStreamRequest request);
+    ConversationTurn beginGeneration(CurrentActor actor, Long conversationId, String questionText, int maxTurns);
+
+    /**
+     * 保存本人会话中生成中的助手回复及工具记录。
+     *
+     * @param actor 已认证操作者
+     * @param conversationId 会话编号
+     * @param assistantMessageId 助手消息编号
+     * @param content 实际收到的正文，允许为空字符串
+     * @param state 生成结果，仅允许完成、失败或取消
+     * @param toolCalls 按调用顺序排列的工具记录
+     * @return 保存成功返回 true，未找到本人会话时返回 false
+     */
+    boolean finishGeneration(CurrentActor actor, Long conversationId, Long assistantMessageId,
+            String content, MessageGenerationStatusEnum state, List<ToolCallRecord> toolCalls);
 }

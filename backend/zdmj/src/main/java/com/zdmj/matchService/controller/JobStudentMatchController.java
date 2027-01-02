@@ -2,8 +2,8 @@ package com.zdmj.matchService.controller;
 
 import io.swagger.v3.oas.annotations.Parameter;
 import com.zdmj.common.context.CurrentActor;
-import com.zdmj.common.annotation.RateLimit;
-import com.zdmj.common.annotation.RateLimitDimension;
+import com.zdmj.common.ratelimit.RateLimit;
+import com.zdmj.common.ratelimit.RateLimitDimension;
 import com.zdmj.common.model.PageDTO;
 import com.zdmj.common.model.Result;
 

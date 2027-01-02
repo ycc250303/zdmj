@@ -1108,4 +1108,13 @@ onMounted(() => {
 .dark .ai-message-content :deep(hr) {
   border-top-color: #444;
 }
+
+/* 正文边缘留白由气泡内边距统一控制，保留内部段落间距 */
+.ai-message-content > :deep(:first-child) {
+  margin-top: 0;
+}
+
+.ai-message-content > :deep(:last-child) {
+  margin-bottom: 0;
+}
 </style>

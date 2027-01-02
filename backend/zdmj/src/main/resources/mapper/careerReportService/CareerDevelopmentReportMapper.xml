@@ -8,11 +8,11 @@
             #{report.userId},
             #{report.jobId},
             #{report.matchId},
-            CAST(#{report.studentProfileSnapshot,jdbcType=VARCHAR} AS jsonb),
-            CAST(#{report.matchSnapshot,jdbcType=VARCHAR} AS jsonb),
-            CAST(#{report.knowledgeSources,jdbcType=VARCHAR} AS jsonb),
-            CAST(#{report.reportContent,jdbcType=VARCHAR} AS jsonb),
-            CAST(#{report.qualityFlags,jdbcType=VARCHAR} AS jsonb),
+            #{report.studentProfileSnapshot,jdbcType=OTHER,typeHandler=com.zdmj.common.config.JsonbTypeHandler},
+            #{report.matchSnapshot,jdbcType=OTHER,typeHandler=com.zdmj.common.config.JsonbTypeHandler},
+            #{report.knowledgeSources,jdbcType=OTHER,typeHandler=com.zdmj.common.config.JsonbTypeHandler},
+            #{report.reportContent,jdbcType=OTHER,typeHandler=com.zdmj.common.config.JsonbTypeHandler},
+            #{report.qualityFlags,jdbcType=OTHER,typeHandler=com.zdmj.common.config.JsonbTypeHandler},
             #{report.status},
             #{report.completenessScore},
             #{report.promptName},
@@ -23,12 +23,14 @@
     </insert>
     <update id="replaceIfRevision">
         UPDATE career_development_reports SET
-            match_id = #{report.matchId},
-            student_profile_snapshot = CAST(#{report.studentProfileSnapshot,jdbcType=VARCHAR} AS jsonb),
-            match_snapshot = CAST(#{report.matchSnapshot,jdbcType=VARCHAR} AS jsonb),
-            knowledge_sources = CAST(#{report.knowledgeSources,jdbcType=VARCHAR} AS jsonb),
-            report_content = CAST(#{report.reportContent,jdbcType=VARCHAR} AS jsonb),
-            quality_flags = CAST(#{report.qualityFlags,jdbcType=VARCHAR} AS jsonb),
+            <if test="replaceSnapshots">
+                match_id = #{report.matchId},
+                student_profile_snapshot = #{report.studentProfileSnapshot,jdbcType=OTHER,typeHandler=com.zdmj.common.config.JsonbTypeHandler},
+                match_snapshot = #{report.matchSnapshot,jdbcType=OTHER,typeHandler=com.zdmj.common.config.JsonbTypeHandler},
+                knowledge_sources = #{report.knowledgeSources,jdbcType=OTHER,typeHandler=com.zdmj.common.config.JsonbTypeHandler},
+            </if>
+            report_content = #{report.reportContent,jdbcType=OTHER,typeHandler=com.zdmj.common.config.JsonbTypeHandler},
+            quality_flags = #{report.qualityFlags,jdbcType=OTHER,typeHandler=com.zdmj.common.config.JsonbTypeHandler},
             status = #{report.status},
             completeness_score = #{report.completenessScore},
             prompt_name = #{report.promptName},
@@ -39,7 +41,7 @@
     <update id="updateIntegrityIfRevision">
         UPDATE career_development_reports SET
             completeness_score = #{report.completenessScore},
-            quality_flags = CAST(#{report.qualityFlags,jdbcType=VARCHAR} AS jsonb),
+            quality_flags = #{report.qualityFlags,jdbcType=OTHER,typeHandler=com.zdmj.common.config.JsonbTypeHandler},
             status = #{report.status},
             revision = revision + 1, updated_at = #{report.updatedAt}
         WHERE id = #{report.id} AND user_id = #{report.userId} AND job_id = #{report.jobId}

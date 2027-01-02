@@ -20,7 +20,7 @@ export interface JobListItem {
 // 兼容旧引用：Job 与 JobListItem 同构
 export type Job = JobListItem;
 
-// 岗位分页查询条件（对应后端 JobPageQueryDTO）
+/** 岗位分页查询条件，多选字段使用同名查询参数，空数组表示不筛选。 */
 export interface JobPageQuery extends Api.Common.PageQueryParams {
   companySizes?: number[];
   fundingTypes?: number[];
@@ -28,8 +28,8 @@ export interface JobPageQuery extends Api.Common.PageQueryParams {
   companyName?: string;
   /** 实习=INTERN，全职=FULL_TIME（月薪+年薪） */
   employment?: 'INTERN' | 'FULL_TIME';
-  /** 薪资类型 1=日薪/2=月薪/3=年薪；与 employment 二选一，用于薪资区间筛选 */
-  salaryType?: number;
+  /** 薪资类型 1=日薪/2=月薪/3=年薪，指定 employment 时忽略 */
+  salaryType?: 1 | 2 | 3;
   filterSalaryMin?: number;
   filterSalaryMax?: number;
   jobName?: string;

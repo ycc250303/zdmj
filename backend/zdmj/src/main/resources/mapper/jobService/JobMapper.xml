@@ -10,9 +10,10 @@
         END)
     </sql>
 
-    <resultMap id="JobDetailDTOMap" type="com.zdmj.jobService.api.JobListItemResponse">
+    <resultMap id="JobDetailDTOMap" type="com.zdmj.jobService.dto.JobListItemResponse">
         <constructor>
             <idArg name="id" column="id" javaType="java.lang.Long" />
+            <arg name="userId" column="user_id" javaType="java.lang.Long" />
             <arg name="jobName" column="job_name" javaType="java.lang.String" />
             <arg name="companyId" column="company_id" javaType="java.lang.Long" />
             <arg name="companyName" column="company_name" javaType="java.lang.String" />
@@ -32,9 +33,10 @@
         </constructor>
     </resultMap>
 
-    <resultMap id="JobListItemResponseMap" type="com.zdmj.jobService.api.JobListItemResponse">
+    <resultMap id="JobListItemResponseMap" type="com.zdmj.jobService.dto.JobListItemResponse">
         <constructor>
             <idArg name="id" column="id" javaType="java.lang.Long" />
+            <arg name="userId" column="user_id" javaType="java.lang.Long" />
             <arg name="jobName" column="job_name" javaType="java.lang.String" />
             <arg name="companyId" column="company_id" javaType="java.lang.Long" />
             <arg name="companyName" column="company_name" javaType="java.lang.String" />
@@ -56,6 +58,7 @@
 
     <sql id="Job_Company_From_Where"> FROM jobs j INNER JOIN companies c ON j.company_id = c.id
         WHERE 1 = 1
+        <if test="userId != null"> AND j.user_id = #{userId} </if>
         <if test="q.companySizes != null and q.companySizes.size() &gt; 0"> AND c.size IN <foreach
                 collection="q.companySizes" item="s" open="(" separator="," close=")">#{s}</foreach>
         </if>
@@ -65,16 +68,25 @@
         <if test="q.industries != null and q.industries.size() &gt; 0"> AND ( <foreach
                 collection="q.industries" item="ind" separator=" OR "> (c.industries IS NOT NULL AND
         c.industries::jsonb @> jsonb_build_array(CAST(#{ind} AS TEXT))) </foreach> ) </if>
-        <if test="q.companyName != null and q.companyName != ''"> AND (j.company_name LIKE '%' || CAST(#{q.companyName} AS TEXT) || '%' OR c.name LIKE '%' || CAST(#{q.companyName} AS TEXT) || '%') </if>
-        <if test="q.fullTimeEmployment != null and q.fullTimeEmployment"> AND j.salary_type IN (2, 3) </if>
-        <if test="q.resolvedSalaryType != null and (q.fullTimeEmployment == null or !q.fullTimeEmployment)"> AND j.salary_type = #{q.resolvedSalaryType} </if>
-        <if test="q.filterSalaryMin != null and (q.fullTimeEmployment != null or q.resolvedSalaryType != null)"> AND j.salary_min &gt;= #{q.filterSalaryMin} </if>
-        <if test="q.filterSalaryMax != null and (q.fullTimeEmployment != null or q.resolvedSalaryType != null)"> AND j.salary_max &lt;= #{q.filterSalaryMax} </if>
-        <if test="q.jobName != null and q.jobName != ''"> AND j.job_name LIKE '%' || CAST(#{q.jobName} AS TEXT) || '%' </if>
+        <bind name="companyName" value="q.companyName == null ? null : q.companyName.trim()" />
+        <bind name="jobName" value="q.jobName == null ? null : q.jobName.trim()" />
+        <if test="companyName != null and companyName != ''">
+            AND (j.company_name LIKE '%' || #{companyName} || '%' OR c.name LIKE '%' || #{companyName} || '%')
+        </if>
+        <if test="q.employment != null or q.salaryType != null">
+            <choose>
+                <when test="q.employment == @com.zdmj.jobService.enums.JobEmploymentEnum@INTERN"> AND j.salary_type = 1 </when>
+                <when test="q.employment == @com.zdmj.jobService.enums.JobEmploymentEnum@FULL_TIME"> AND j.salary_type IN (2, 3) </when>
+                <otherwise> AND j.salary_type = #{q.salaryType} </otherwise>
+            </choose>
+            <if test="q.filterSalaryMin != null"> AND j.salary_min &gt;= #{q.filterSalaryMin} </if>
+            <if test="q.filterSalaryMax != null"> AND j.salary_max &lt;= #{q.filterSalaryMax} </if>
+        </if>
+        <if test="jobName != null and jobName != ''"> AND j.job_name LIKE '%' || #{jobName} || '%' </if>
     </sql>
 
     <select id="selectDetailById" resultMap="JobDetailDTOMap">
-        SELECT j.id, j.job_name, j.company_id, j.company_name, j.description, j.location,
+        SELECT j.id, j.user_id, j.job_name, j.company_id, j.company_name, j.description, j.location,
             j.salary_min, j.salary_max, j.salary_type,
             <include refid="Job_Salary_Label_Expr" /> AS salary,
             j.link,
@@ -86,7 +98,7 @@
     </select>
 
     <select id="selectAnalysisInputForShare" resultMap="JobDetailDTOMap">
-        SELECT j.id, j.job_name, j.company_id, j.company_name, j.description, j.location,
+        SELECT j.id, j.user_id, j.job_name, j.company_id, j.company_name, j.description, j.location,
             j.salary_min, j.salary_max, j.salary_type,
             <include refid="Job_Salary_Label_Expr" /> AS salary,
             j.link,
@@ -99,7 +111,7 @@
     </select>
 
     <select id="selectJobPage" resultMap="JobListItemResponseMap">
-        SELECT j.id, j.job_name, j.company_id, j.company_name, j.description, j.location,
+        SELECT j.id, j.user_id, j.job_name, j.company_id, j.company_name, j.description, j.location,
             j.salary_min, j.salary_max, j.salary_type,
             <include refid="Job_Salary_Label_Expr" /> AS salary,
             j.link,

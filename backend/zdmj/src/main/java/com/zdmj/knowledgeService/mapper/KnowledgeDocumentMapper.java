@@ -2,7 +2,7 @@ package com.zdmj.knowledgeService.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
-import com.zdmj.knowledgeService.api.KnowledgeReference;
+import com.zdmj.knowledgeService.dto.KnowledgeReference;
 import com.zdmj.knowledgeService.entity.KnowledgeDocument;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -13,6 +13,14 @@ import org.apache.ibatis.annotations.Param;
 /** 读写知识文档，按归属、文件标识及处理状态限定个人文档的变更范围。 */
 @Mapper
 public interface KnowledgeDocumentMapper extends BaseMapper<KnowledgeDocument> {
+
+    /**
+     * 按文档编号升序读取本人可检索的文档标题。
+     * @param userId 认证用户编号
+     * @param ids 个人文档范围，null 为全部，空集合为关闭
+     * @return 符合范围和发布状态的标题列表
+     */
+    List<String> listSearchablePersonalTitles(@Param("userId") Long userId, @Param("ids") List<Long> ids);
 
     /**
      * 查询授权范围内有可用文档的资料库，供检索前筛选。

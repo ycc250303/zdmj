@@ -20,6 +20,7 @@ import com.zdmj.knowledgeService.enums.KnowledgeFileStatusEnum;
 import com.zdmj.knowledgeService.enums.KnowledgeScopeEnum;
 import com.zdmj.knowledgeService.mapper.KnowledgeDocumentMapper;
 import com.zdmj.knowledgeService.mapper.KnowledgeVectorMapper;
+import com.zdmj.knowledgeService.service.KnowledgeDocumentService;
 import com.zdmj.knowledgeService.service.SystemKnowledgeImportService;
 import com.zdmj.knowledgeService.service.KnowledgeEmbeddingService;
 import java.io.ByteArrayInputStream;
@@ -116,7 +117,8 @@ public class SystemKnowledgeImportServiceImpl implements SystemKnowledgeImportSe
         int chunks = 0;
         for (var source : sources) {
             var doc = current.get(source.document().key());
-            if (doc == null || !doc.searchable() || !source.document().hash().equals(doc.getContentHash())
+            if (doc == null || !KnowledgeDocumentService.isSearchable(doc.getFileStatus(), doc.getEmbeddingStatus())
+                    || !source.document().hash().equals(doc.getContentHash())
                     || !request.runId().equals(doc.getMetadata().get("importRunId"))
                     || !request.manifestHash().equals(doc.getMetadata().get("manifestHash"))) {
                 throw new IllegalStateException("运行编号对应的系统资料提交记录不完整或清单摘要不一致");

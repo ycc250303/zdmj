@@ -1,11 +1,14 @@
 package com.zdmj.aiService.service.impl;
 
+import com.zdmj.agentService.dto.ChatStreamRequest;
+import com.zdmj.conversationService.dto.ConversationTurn;
+import com.zdmj.conversationService.dto.ConversationConfig;
 import com.openai.client.OpenAIClient;
 import com.openai.client.OpenAIClientAsync;
 import com.sun.net.httpserver.HttpServer;
 import com.zdmj.common.config.OpenAiClientResources;
 import com.zdmj.common.context.AiObservations;
-import com.zdmj.agentService.api.AgentRequest;
+import com.zdmj.agentService.service.impl.AgentContextServiceImpl;
 import com.zdmj.agentService.service.impl.AgentServiceImpl;
 import com.zdmj.agentService.tools.ReadResumeTool;
 import com.zdmj.agentService.tools.AgentTool;
@@ -18,15 +21,15 @@ import com.zdmj.knowledgeService.service.impl.KnowledgeRagServiceImpl;
 import org.springframework.ai.openai.OpenAiEmbeddingModel;
 import org.springframework.ai.openai.OpenAiEmbeddingOptions;
 import com.zdmj.resumeService.service.ResumeService;
-import com.zdmj.resumeService.dto.ResumeContentResponse;
+import com.zdmj.resumeService.dto.ResumeContent;
 import com.zdmj.resumeService.dto.ResumePersonalInfo;
 import com.zdmj.common.context.CurrentActor;
-import com.zdmj.modelService.api.ModelRequest;
-import com.zdmj.modelService.api.PromptSpec;
+import com.zdmj.modelService.dto.ModelRequest;
+import com.zdmj.modelService.dto.PromptSpec;
 import com.zdmj.modelService.dto.PromptTemplate;
 import com.zdmj.modelService.dto.ResolvedModelConfig;
 import com.zdmj.modelService.enums.ModelCode;
-import com.zdmj.modelService.api.PromptService;
+import com.zdmj.modelService.service.PromptService;
 import com.zdmj.modelService.service.UserLlmConfigService;
 import com.zdmj.modelService.service.impl.ModelGatewayImpl;
 import com.zdmj.modelService.support.ModelClientFactory;
@@ -150,10 +153,10 @@ class ModelGatewayObservabilityTest {
         var helper = new AiObservations(objectMapper, true, "test", 20000);
         registry.observationConfig().observationPredicate(helper).observationFilter(helper);
         var resumes = mock(ResumeService.class);
-        when(resumes.getMyResumeContent(actor)).thenReturn(new ResumeContentResponse(List.of(), List.of(),
+        when(resumes.getMyResumeContent(actor)).thenReturn(new ResumeContent(List.of(), List.of(),
                 List.of(), List.of(), List.of(), new ResumePersonalInfo("测试用户", "", "", "")));
-        var request = new AgentRequest(42L, "读取我的简历", List.of(), List.of(), false);
-        assertThat(agent(helper, new ReadResumeTool(resumes)).streamAnswer(actor, request).collectList().block(Duration.ofSeconds(5)))
+        var request = new ChatStreamRequest(42L, "读取我的简历");
+        assertThat(agent(helper, new ReadResumeTool(resumes)).streamAnswer(actor, request, snapshot(false)).collectList().block(Duration.ofSeconds(5)))
                 .filteredOn(event -> event.text() != null).extracting(event -> event.text()).containsExactly(content);
         assertThat(requests.get()).isEqualTo(2);
         assertThat(modelBody.at("/tools/0/function/name").asString()).isEqualTo("read_resume");
@@ -178,13 +181,13 @@ class ModelGatewayObservabilityTest {
         var helper = new AiObservations(objectMapper, true, "test", 20000);
         registry.observationConfig().observationPredicate(helper).observationFilter(helper);
         var resumes = mock(ResumeService.class);
-        when(resumes.getMyResumeContent(actor)).thenReturn(new ResumeContentResponse(List.of(), List.of(),
+        when(resumes.getMyResumeContent(actor)).thenReturn(new ResumeContent(List.of(), List.of(),
                 List.of(), List.of(), List.of(), new ResumePersonalInfo("测试用户", "13812345678", "", "")));
         var service = agent(helper, new ReadResumeTool(resumes));
         var root = helper.create(registry, "answer-conversation", "chain", actor, "读取我的简历")
                 .highCardinalityKeyValue("langfuse.session.id", "conversation:42").start();
         try {
-            assertThat(service.streamAnswer(actor, new AgentRequest(42L, "读取我的简历", List.of(), List.of(), false))
+            assertThat(service.streamAnswer(actor, new ChatStreamRequest(42L, "读取我的简历"), snapshot(false))
                     .contextWrite(context -> context.put(ObservationThreadLocalAccessor.KEY, root))
                     .collectList().block(Duration.ofSeconds(5)))
                     .filteredOn(event -> event.text() != null).extracting(event -> event.text()).containsExactly(content);
@@ -226,7 +229,7 @@ class ModelGatewayObservabilityTest {
         registry.observationConfig().observationPredicate(helper).observationFilter(helper);
         toolSequence = List.of("read_resume", "search_knowledge");
         var resumes = mock(ResumeService.class);
-        when(resumes.getMyResumeContent(actor)).thenReturn(new ResumeContentResponse(List.of(), List.of(),
+        when(resumes.getMyResumeContent(actor)).thenReturn(new ResumeContent(List.of(), List.of(),
                 List.of(), List.of(), List.of(), new ResumePersonalInfo("测试用户", "13812345678", "", "")));
         var documents = mock(KnowledgeDocumentMapper.class);
         when(documents.availableScopes(7L, List.of(), 2)).thenReturn(List.of(2));
@@ -249,7 +252,7 @@ class ModelGatewayObservabilityTest {
         var service = agent(helper, new ReadResumeTool(resumes), new SearchKnowledgeTool(rag));
         var root = helper.create(registry, "answer-conversation", "chain", actor, "问题").start();
         try {
-            service.streamAnswer(actor, new AgentRequest(42L, "问题", List.of(), List.of(), true))
+            service.streamAnswer(actor, new ChatStreamRequest(42L, "问题"), snapshot(true))
                     .contextWrite(c -> c.put(ObservationThreadLocalAccessor.KEY, root)).blockLast(Duration.ofSeconds(5));
         } finally {
             root.stop();
@@ -289,11 +292,11 @@ class ModelGatewayObservabilityTest {
         registry.observationConfig().observationPredicate(helper).observationFilter(helper);
         toolSequence = List.of("read_resume", "read_resume");
         var resumes = mock(ResumeService.class);
-        when(resumes.getMyResumeContent(actor)).thenReturn(new ResumeContentResponse(List.of(), List.of(),
+        when(resumes.getMyResumeContent(actor)).thenReturn(new ResumeContent(List.of(), List.of(),
                 List.of(), List.of(), List.of(), new ResumePersonalInfo("测试用户", "", "", "")));
         var service = agent(helper, new ReadResumeTool(resumes));
-        var request = new AgentRequest(42L, "读取我的简历", List.of(), List.of(), false);
-        assertThatThrownBy(() -> service.streamAnswer(actor, request).blockLast(Duration.ofSeconds(5)))
+        var request = new ChatStreamRequest(42L, "读取我的简历");
+        assertThatThrownBy(() -> service.streamAnswer(actor, request, snapshot(false)).blockLast(Duration.ofSeconds(5)))
                 .hasStackTraceContaining("工具本轮调用次数已达上限");
         await().untilAsserted(() -> assertThat(exported).hasSize(5));
         var tools = exported.stream().filter(v -> "tool".equals(attribute(v, "langfuse.observation.type"))).toList();
@@ -312,8 +315,8 @@ class ModelGatewayObservabilityTest {
         var resumes = mock(ResumeService.class);
         when(resumes.getMyResumeContent(actor)).thenThrow(failure);
         var service = agent(new AiObservations(objectMapper, false, "test", 20000), new ReadResumeTool(resumes));
-        var request = new AgentRequest(42L, "读取我的简历", List.of(), List.of(), false);
-        assertThatThrownBy(() -> service.streamAnswer(actor, request).blockLast(Duration.ofSeconds(5)))
+        var request = new ChatStreamRequest(42L, "读取我的简历");
+        assertThatThrownBy(() -> service.streamAnswer(actor, request, snapshot(false)).blockLast(Duration.ofSeconds(5)))
                 .isInstanceOf(ToolExecutionException.class).hasCause(failure);
         assertThat(requests.get()).isEqualTo(1);
     }
@@ -333,7 +336,7 @@ class ModelGatewayObservabilityTest {
         var helper = new AiObservations(objectMapper, capture, "test", 20000);
         registry.observationConfig().observationPredicate(helper).observationFilter(helper);
         var gateway = gateway(helper);
-        var request = new ModelRequest("提问 b@example.com", PromptSpec.of(name));
+        var request = new ModelRequest("提问 b@example.com", new PromptSpec(name));
         var root = Observation.createNotStarted("answer-conversation", registry)
                 .highCardinalityKeyValue("langfuse.session.id", "conversation:1").start();
         try (var scope = root.openScope()) {
@@ -401,7 +404,7 @@ class ModelGatewayObservabilityTest {
         var helper = new AiObservations(objectMapper, true, "test", 20000);
         registry.observationConfig().observationPredicate(helper).observationFilter(helper);
         var gateway = gateway(helper);
-        var request = new ModelRequest("问题", PromptSpec.of("knowledgebase-query-rewrite"));
+        var request = new ModelRequest("问题", new PromptSpec("knowledgebase-query-rewrite"));
         var assertion = assertThatThrownBy(() -> {
             if (stream) answer(helper).blockLast(Duration.ofSeconds(5));
             else gateway.generate(actor, request);
@@ -421,7 +424,7 @@ class ModelGatewayObservabilityTest {
         var helper = new AiObservations(objectMapper, true, "test", 20000);
         registry.observationConfig().observationPredicate(helper).observationFilter(helper);
         assertThatThrownBy(() -> gateway(helper).generateStructured(actor,
-                new ModelRequest("问题", PromptSpec.of("resume-import-parse")), Map.class)).isInstanceOf(RuntimeException.class);
+                new ModelRequest("问题", new PromptSpec("resume-import-parse")), Map.class)).isInstanceOf(RuntimeException.class);
         assertThat(generations()).hasSize(1);
         assertThat(generations().getFirst().getStatus().getStatusCode())
                 .isEqualTo(io.opentelemetry.api.trace.StatusCode.UNSET);
@@ -484,14 +487,19 @@ class ModelGatewayObservabilityTest {
     }
 
     private reactor.core.publisher.Flux<String> answer(AiObservations helper) {
-        return agent(helper).streamAnswer(actor, new AgentRequest(42L, "问题", List.of(), List.of(), false))
+        return agent(helper).streamAnswer(actor, new ChatStreamRequest(42L, "问题"), snapshot(false))
                 .mapNotNull(event -> event.text());
+    }
+
+    private ConversationTurn snapshot(boolean useSystemKnowledge) {
+        return new ConversationTurn(2L, List.of(), new ConversationConfig(useSystemKnowledge, List.of()));
     }
 
     private AgentServiceImpl agent(AiObservations helper, AgentTool... tools) {
         var prompts = mock(PromptService.class);
         when(prompts.getAgentSystemPrompt()).thenReturn(new PromptTemplate("system", 7, "按需使用工具", null));
-        return new AgentServiceImpl(gateway(helper), prompts, List.of(tools), registry, helper);
+        return new AgentServiceImpl(gateway(helper),
+                new AgentContextServiceImpl(prompts, List.of(tools), helper), registry, helper);
     }
 
     /**

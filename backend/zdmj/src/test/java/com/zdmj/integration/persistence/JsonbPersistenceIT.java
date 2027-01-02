@@ -12,9 +12,7 @@ import com.zdmj.testsupport.DatabaseCleaner;
 import com.zdmj.testsupport.IntegrationTestBase;
 import com.zdmj.testsupport.TestUsers;
 import com.zdmj.userAuthService.entity.User;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataAccessException;
@@ -53,6 +51,7 @@ class JsonbPersistenceIT extends IntegrationTestBase {
         companyMapper.insert(company);
 
         Job job = new Job();
+        job.setUserId(user.getId());
         job.setJobName("后端工程师");
         job.setCompanyId(company.getId());
         job.setCompanyName(company.getName());
@@ -86,20 +85,20 @@ class JsonbPersistenceIT extends IntegrationTestBase {
         Skill loadedSkill = skillMapper.selectById(skill.getId());
         assertThat(loadedSkill.getName()).isEqualTo("Java");
         assertThat(loadedSkill.getDescription()).isEqualTo("熟悉 Spring");
+    }
 
+    @Test
+    void 会话文档编号数组往返_保留顺序重复及最大编号() {
+        User user = testUsers.createPair().userA();
         Conversation conversation = new Conversation();
         conversation.setUserId(user.getId());
-        Map<String, Object> config = new LinkedHashMap<>();
-        config.put("useSystemKnowledge", Boolean.FALSE);
-        config.put("label", "固定配置");
-        conversation.setConfig(config);
+        conversation.setUseSystemKnowledge(true);
+        conversation.setRagDocumentIds(new Long[]{1L, Long.MAX_VALUE, 1L});
         conversationMapper.insert(conversation);
         Conversation loadedConversation = conversationMapper.selectById(conversation.getId());
-        assertThat(loadedConversation.getConfig()).containsEntry("label", "固定配置");
-        assertThat(loadedConversation.getConfig().get("useSystemKnowledge")).isEqualTo(false);
-        assertThat(jdbcTemplate.queryForObject(
-                "SELECT jsonb_typeof(config) FROM conversations WHERE id = ?", String.class, conversation.getId()))
-                .isEqualTo("object");
+        assertThat(loadedConversation.isUseSystemKnowledge()).isTrue();
+        assertThat(loadedConversation.getRagDocumentIds()).containsExactly(1L, Long.MAX_VALUE, 1L);
+        assertThat(loadedConversation.getConfigVersion()).isZero();
     }
 
     @Test

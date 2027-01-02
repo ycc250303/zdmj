@@ -8,11 +8,11 @@ import com.jayway.jsonpath.JsonPath;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
-import com.zdmj.conversationService.dto.ChatStreamRequest;
+import com.zdmj.agentService.dto.ChatStreamRequest;
 import com.zdmj.conversationService.entity.Message;
 import com.zdmj.conversationService.mapper.MessageMapper;
 import com.zdmj.conversationService.service.ConversationService;
-import com.zdmj.conversationService.service.MessageService;
+import com.zdmj.agentService.service.AgentChatService;
 import com.zdmj.conversationService.service.impl.MessageServiceImpl;
 import com.zdmj.resumeService.dto.ResumeSkill;
 import com.zdmj.resumeService.service.ResumeService;
@@ -98,7 +98,7 @@ class ConversationFlowIT extends IntegrationTestBase {
     void 会话消息_发送后接收固定事件流_消息按序号排列且角色为用户与助手() throws Exception {
         String token = testJwt.authorize(testUsers.createPair().userA());
         long conversationId = ApiClient.dataId(api.post(token, "/conversations", """
-                {"config":{"useSystemKnowledge":false,"ragDocumentIds":[]}}
+                {"useSystemKnowledge":false,"ragDocumentIds":[]}
                 """));
 
         ExternalAiStubConfig.clearModelTransactionObservations();
@@ -110,7 +110,9 @@ class ConversationFlowIT extends IntegrationTestBase {
 
         String messages = ApiClient.requireOk(api.get(token,
                 "/messages?conversationId=" + conversationId + "&page=1&limit=20"));
-        assertThat(JsonPath.<Integer>read(messages, "$.data.list.length()")).isEqualTo(2);
+        assertThat(JsonPath.<List<Map<String, Object>>>read(messages, "$.data.list"))
+                .hasSize(2)
+                .allSatisfy(message -> assertThat(message).doesNotContainKey("roleEnum"));
         assertThat(JsonPath.<List<?>>read(messages, "$.data.list[0].toolCalls")).isEmpty();
         assertThat(JsonPath.<List<?>>read(messages, "$.data.list[1].toolCalls")).isEmpty();
         assertThat(jdbc.queryForList("SELECT tool_calls::text FROM messages WHERE conversation_id=? ORDER BY sequence",
@@ -147,6 +149,40 @@ class ConversationFlowIT extends IntegrationTestBase {
 
     @MockitoSpyBean
     private ResumeService resumes;
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void 个人目录仅向系统提示词提供本人授权且可检索的标题_历史与消息事件不包含目录(boolean selected) throws Exception {
+        var pair = testUsers.createPair();
+        var user = pair.userA();
+        String token = testJwt.authorize(user);
+        jdbc.update("""
+                INSERT INTO knowledge_documents(id,scope,user_id,content,title,file_status,embedding_status,metadata)
+                VALUES (11,1,?,'private-a.md','项目复盘',1,3,'{"docCategory":"内部分类"}'),
+                       (12,1,?,'private-b.md','面试笔记',1,3,'{}'),
+                       (13,1,?,'private-c.md','范围外资料',1,3,'{}'),
+                       (14,1,?,'pending.md','等待向量化',1,1,'{}'),
+                       (15,1,?,'deleted.md','正在删除',3,3,'{}'),
+                       (16,1,?,'other.md','他人文档',1,3,'{}'),
+                       (17,2,NULL,'system.md','系统文档标题',1,3,'{}')
+                """, user.getId(), user.getId(), user.getId(), user.getId(), user.getId(), pair.userB().getId());
+        String ids = selected ? "[16,15,14,12,11,11]" : "null";
+        long id = ApiClient.dataId(api.post(token, "/conversations", """
+                {"useSystemKnowledge":true,"ragDocumentIds":%s}
+                """.formatted(ids)));
+        String stream = send(token, id, "给我学习建议");
+        assertThat(stream).contains("固定回复").doesNotContain("event:tool_", "项目复盘");
+        var calls = ArgumentCaptor.forClass(Prompt.class);
+        Mockito.verify(model).stream(calls.capture());
+        var prompt = calls.getValue();
+        String expected = selected ? "[\"项目复盘\",\"面试笔记\"]" : "[\"项目复盘\",\"面试笔记\",\"范围外资料\"]";
+        assertThat(prompt.getSystemMessage().getText()).startsWith("求职助手\n\n【本轮知识库范围】")
+                .contains("系统知识库覆盖").endsWith(expected)
+                .doesNotContain("private-a.md", "内部分类", "他人文档", "等待向量化", "正在删除", "系统文档标题");
+        assertThat(prompt.getInstructions().getLast().getText()).isEqualTo("给我学习建议");
+        assertThat(jdbc.queryForList("SELECT content FROM messages WHERE conversation_id=? ORDER BY sequence",
+                String.class, id)).containsExactly("给我学习建议", ExternalAiStubConfig.FIXED_REPLY);
+    }
 
     @Test
     @ExtendWith(OutputCaptureExtension.class)
@@ -236,7 +272,7 @@ class ConversationFlowIT extends IntegrationTestBase {
         long id = createConversation(testJwt.authorize(user));
         Mockito.doReturn(resumeCall("call-1"), resumeCall("call-2"))
                 .when(model).stream(ArgumentMatchers.any(Prompt.class));
-        var flow = messageService.createStream(new CurrentActor(user.getId()), chatRequest(id, "我的简历"));
+        var flow = agentChatService.createStream(new CurrentActor(user.getId()), chatRequest(id, "我的简历"));
         assertThat(flow.blockLast(Duration.ofSeconds(5)).event()).isEqualTo("error");
         Mockito.verify(model, Mockito.times(2)).stream(ArgumentMatchers.any(Prompt.class));
         assertThat(jdbc.queryForObject("SELECT generation_status FROM messages WHERE conversation_id=? AND role=2",
@@ -275,7 +311,7 @@ class ConversationFlowIT extends IntegrationTestBase {
         var user = testUsers.createPair().userA();
         String token = testJwt.authorize(user);
         long id = ApiClient.dataId(api.post(token, "/conversations",
-                "{\"config\":{\"useSystemKnowledge\":true,\"ragDocumentIds\":[]}}"));
+                "{\"useSystemKnowledge\":true,\"ragDocumentIds\":[]}"));
         List<Observation.Context> stopped = new CopyOnWriteArrayList<>();
         var recording = new AtomicBoolean(true);
         ObservationHandler<Observation.Context> handler = Mockito.mock(ObservationHandler.class);
@@ -324,7 +360,7 @@ class ConversationFlowIT extends IntegrationTestBase {
         var user = testUsers.createPair().userA();
         String token = testJwt.authorize(user);
         long id = ApiClient.dataId(api.post(token, "/conversations", """
-                {"config":{"useSystemKnowledge":false,"ragDocumentIds":[]}}
+                {"useSystemKnowledge":false,"ragDocumentIds":[]}
                 """));
         jdbc.update("INSERT INTO messages (conversation_id,user_id,role,content,sequence) VALUES (?,?,1,?,1)",
                 id, user.getId(), "请分析三个项目");
@@ -344,7 +380,9 @@ class ConversationFlowIT extends IntegrationTestBase {
     }
 
     @Autowired
-    private MessageService messageService;
+    private AgentChatService agentChatService;
+    @Autowired
+    private MessageServiceImpl messageService;
     @Autowired
     private ConversationService conversationService;
     @MockitoSpyBean
@@ -391,7 +429,7 @@ class ConversationFlowIT extends IntegrationTestBase {
                 : Flux.never();
         Mockito.doReturn(resumeCall("call-1"), Flux.just(part).concatWith(tail))
                 .when(model).stream(ArgumentMatchers.any(Prompt.class));
-        var flow = messageService.createStream(new CurrentActor(user.getId()), chatRequest(id, "原始任务"));
+        var flow = agentChatService.createStream(new CurrentActor(user.getId()), chatRequest(id, "原始任务"));
         if (failed) {
             assertThat(flow.blockLast(Duration.ofSeconds(5)).event()).isEqualTo("error");
         } else {
@@ -433,7 +471,7 @@ class ConversationFlowIT extends IntegrationTestBase {
         try (var pool = Executors.newFixedThreadPool(2)) {
             Callable<Disposable> start = () -> {
                 barrier.await(5, TimeUnit.SECONDS);
-                return messageService.createStream(actor, chatRequest(id, "任务"))
+                return agentChatService.createStream(actor, chatRequest(id, "任务"))
                         .doOnComplete(completed::countDown).subscribe(ignored -> { }, rejected::complete);
             };
             var a = pool.submit(start);
@@ -473,7 +511,7 @@ class ConversationFlowIT extends IntegrationTestBase {
         var users = testUsers.createPair();
         String token = testJwt.authorize(users.userA());
         long id = createConversation(token);
-        messageService.createStream(new CurrentActor(users.userA().getId()), chatRequest(id, "问题"));
+        agentChatService.createStream(new CurrentActor(users.userA().getId()), chatRequest(id, "问题"));
         assertThat(jdbc.queryForObject("SELECT count(*) FROM messages WHERE conversation_id=?", Integer.class, id)).isZero();
         Mockito.verifyNoInteractions(model);
         assertChatProblem(token, Long.MAX_VALUE, 404, 9003);
@@ -493,7 +531,7 @@ class ConversationFlowIT extends IntegrationTestBase {
         Mockito.doReturn(upstream.asFlux().doOnSubscribe(ignored -> started.countDown())
                 .doOnCancel(() -> cancelled.set(true))).when(model)
                 .stream(ArgumentMatchers.any(Prompt.class));
-        var completed = messageService.createStream(actor, chatRequest(id, "问题")).collectList().toFuture();
+        var completed = agentChatService.createStream(actor, chatRequest(id, "问题")).collectList().toFuture();
         try {
             assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
             transactions.executeWithoutResult(status -> {
@@ -539,7 +577,7 @@ class ConversationFlowIT extends IntegrationTestBase {
             return rows;
         }).when(messages).insert(ArgumentMatchers.argThat(
                 (Message message) -> message.getRole() == 2));
-        var subscription = messageService.createStream(new CurrentActor(user.getId()),
+        var subscription = agentChatService.createStream(new CurrentActor(user.getId()),
                 chatRequest(id, "问题")).subscribe();
         try {
             assertThat(inserted.await(5, TimeUnit.SECONDS)).isTrue();
@@ -572,13 +610,13 @@ class ConversationFlowIT extends IntegrationTestBase {
             failed.countDown();
             throw new IllegalStateException("模拟取消保存失败");
         }).when(messages).finishAssistant(ArgumentMatchers.anyLong(), ArgumentMatchers.eq(user.getId()),
-                ArgumentMatchers.eq(id), ArgumentMatchers.eq("部分内容"), ArgumentMatchers.eq(4), ArgumentMatchers.eq("[]"));
-        var subscription = messageService.createStream(actor, chatRequest(id, "问题")).subscribe(event -> delta.countDown());
+                ArgumentMatchers.eq(id), ArgumentMatchers.eq("部分内容"), ArgumentMatchers.eq(4), ArgumentMatchers.eq(List.of()));
+        var subscription = agentChatService.createStream(actor, chatRequest(id, "问题")).subscribe(event -> delta.countDown());
         try {
             assertThat(delta.await(5, TimeUnit.SECONDS)).isTrue();
             subscription.dispose();
             assertThat(failed.await(5, TimeUnit.SECONDS)).isTrue();
-            Assertions.assertThatThrownBy(() -> messageService.createStream(actor, chatRequest(id, "继续"))
+            Assertions.assertThatThrownBy(() -> agentChatService.createStream(actor, chatRequest(id, "继续"))
                             .collectList().block(Duration.ofSeconds(5)))
                     .isInstanceOf(BusinessException.class)
                     .extracting(error -> ((BusinessException) error).getErrorCode())
@@ -642,8 +680,8 @@ class ConversationFlowIT extends IntegrationTestBase {
             if (!release.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("等待终态事务释放超时");
             return rows;
         }).when(messages).finishAssistant(ArgumentMatchers.anyLong(), ArgumentMatchers.eq(user.getId()),
-                ArgumentMatchers.eq(id), ArgumentMatchers.anyString(), ArgumentMatchers.eq(2), ArgumentMatchers.eq("[]"));
-        var completed = messageService.createStream(actor, chatRequest(id, "问题")).collectList().toFuture();
+                ArgumentMatchers.eq(id), ArgumentMatchers.anyString(), ArgumentMatchers.eq(2), ArgumentMatchers.eq(List.of()));
+        var completed = agentChatService.createStream(actor, chatRequest(id, "问题")).collectList().toFuture();
         try (var pool = Executors.newSingleThreadExecutor()) {
             assertThat(saving.await(5, TimeUnit.SECONDS)).isTrue();
             var deleted = pool.submit(() -> {
@@ -674,7 +712,7 @@ class ConversationFlowIT extends IntegrationTestBase {
         var before = jdbc.queryForMap("SELECT message_count,title FROM conversations WHERE id=?", id);
         Mockito.doThrow(new IllegalStateException("模拟助手写入失败")).when(messages)
                 .insert(ArgumentMatchers.argThat((Message m) -> m.getRole() == 2));
-        Assertions.assertThatThrownBy(() -> messageService.createStream(
+        Assertions.assertThatThrownBy(() -> agentChatService.createStream(
                 new CurrentActor(user.getId()), chatRequest(id, "问题")).collectList().block(Duration.ofSeconds(5)))
                 .hasMessage("模拟助手写入失败");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM messages WHERE conversation_id=?", Integer.class, id)).isZero();
@@ -705,9 +743,9 @@ class ConversationFlowIT extends IntegrationTestBase {
             }
             throw failure;
         }).when(messages).finishAssistant(ArgumentMatchers.anyLong(), ArgumentMatchers.anyLong(),
-                ArgumentMatchers.anyLong(), ArgumentMatchers.anyString(), ArgumentMatchers.anyInt(), ArgumentMatchers.anyString());
+                ArgumentMatchers.anyLong(), ArgumentMatchers.anyString(), ArgumentMatchers.anyInt(), ArgumentMatchers.anyList());
 
-        var flow = messageService.createStream(new CurrentActor(user.getId()), chatRequest(id, "问题"));
+        var flow = agentChatService.createStream(new CurrentActor(user.getId()), chatRequest(id, "问题"));
         assertThat(flow.blockLast(Duration.ofSeconds(5)).event()).isEqualTo("error");
         assertThat(jdbc.queryForMap("SELECT content,generation_status FROM messages WHERE conversation_id=? AND role=2", id))
                 .containsEntry("content", "").containsEntry("generation_status", 1);
@@ -718,7 +756,7 @@ class ConversationFlowIT extends IntegrationTestBase {
         assertThat(answer.getToolCalls()).isNull();
         assertThat(jdbc.queryForObject("SELECT message_count FROM conversations WHERE id=?", Integer.class, id)).isEqualTo(2);
         Mockito.verify(messages).finishAssistant(answer.getId(), user.getId(), id,
-                ExternalAiStubConfig.FIXED_REPLY, 2, "[]");
+                ExternalAiStubConfig.FIXED_REPLY, 2, List.of());
         conversationService.delete(new CurrentActor(user.getId()), id);
     }
 
@@ -729,7 +767,7 @@ class ConversationFlowIT extends IntegrationTestBase {
         long id = createConversation(token);
         seedTurn(id, user.getId(), 1, "未完成的任务", "已保存的进度", 1);
         jdbc.update("UPDATE conversations SET message_count=2 WHERE id=?", id);
-        ((MessageServiceImpl) messageService).recoverInterruptedGenerations();
+        messageService.recoverInterruptedGenerations();
         assertThat(jdbc.queryForMap("SELECT content,generation_status FROM messages WHERE role=2"))
                 .containsEntry("content", "已保存的进度").containsEntry("generation_status", 3);
         send(token, id, "继续");
@@ -747,70 +785,78 @@ class ConversationFlowIT extends IntegrationTestBase {
     void 非法检索配置_创建和更新返回参数错误且数据库保持原值(String config) throws Exception {
         String token = testJwt.authorize(testUsers.createPair().userA());
         long id = createConversation(token);
-        String original = jdbc.queryForObject("SELECT config::text FROM conversations WHERE id=?", String.class, id);
-        var created = api.post(token, "/conversations", "{\"config\":" + config + "}");
-        ApiClient.assertProblem(created, 400, 1001);
-        String key = config.contains("ragDocumentIds") ? "ragDocumentIds" : "useSystemKnowledge";
-        assertThat(JsonPath.<String>read(created.getResponse().getContentAsString(), "$.detail")).contains(key);
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM conversations", Integer.class)).isEqualTo(1);
-
-        var updated = api.put(token, "/conversations/" + id + "/config", config);
-        ApiClient.assertProblem(updated, 400, 1001);
-        assertThat(JsonPath.<String>read(updated.getResponse().getContentAsString(), "$.detail")).contains(key);
-        assertThat(jdbc.queryForObject("SELECT config::text FROM conversations WHERE id=?", String.class, id)).isEqualTo(original);
+        String path = "/conversations/" + id + "/config?configVersion=0";
+        String complete = config.contains("ragDocumentIds")
+                ? "{\"useSystemKnowledge\":false," + config.substring(1)
+                : "{\"ragDocumentIds\":null," + config.substring(1);
+        ApiClient.assertProblem(api.post(token, "/conversations", complete), 400, 1001);
+        ApiClient.assertProblem(api.put(token, path, complete), 400, 1001);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM conversations", Integer.class)).isOne();
+        assertThat(jdbc.queryForObject("""
+                SELECT config_version=0 AND NOT use_system_knowledge AND rag_document_ids='{}'::bigint[]
+                FROM conversations WHERE id=?
+                """, Boolean.class, id)).isTrue();
         Mockito.verifyNoInteractions(model);
     }
 
     @Test
-    void 合法检索配置_局部更新保留省略字段_明确空值恢复缺省_空数组保留() throws Exception {
+    void 创建会话拒绝旧的嵌套配置且不写入记录() throws Exception {
+        String token = testJwt.authorize(testUsers.createPair().userA());
+        ApiClient.assertProblem(api.post(token, "/conversations", """
+                {"config":{"useSystemKnowledge":true,"ragDocumentIds":[1]}}
+                """), 400, 1001);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM conversations", Integer.class)).isZero();
+    }
+
+    @Test
+    void 完整替换配置_拒绝旧版本并保留三种检索范围() throws Exception {
         String token = testJwt.authorize(testUsers.createPair().userA());
         long id = ApiClient.dataId(api.post(token, "/conversations", """
-                {"config":{"useSystemKnowledge":true,"ragDocumentIds":[1,9223372036854775807,1],"model":"ignored"}}
+                {"useSystemKnowledge":true,"ragDocumentIds":[1,9223372036854775807,1],"model":"ignored"}
                 """));
         String path = "/conversations/" + id + "/config";
         String initial = ApiClient.requireOk(api.get(token, "/conversations/" + id));
         assertThat(JsonPath.<Map<String, Object>>read(initial, "$.data.config")).doesNotContainKey("model");
-        ApiClient.requireOk(api.put(token, path, "{\"useSystemKnowledge\":false}"));
-        String stored = jdbc.queryForObject("SELECT config::text FROM conversations WHERE id=?", String.class, id);
-        assertThat(JsonPath.<List<Number>>read(stored, "$.ragDocumentIds"))
+        assertThat(JsonPath.<List<Number>>read(initial, "$.data.config.ragDocumentIds"))
                 .extracting(Number::longValue).containsExactly(1L, Long.MAX_VALUE, 1L);
-        assertThat(JsonPath.<Boolean>read(stored, "$.useSystemKnowledge")).isFalse();
+        assertThat(JsonPath.<Integer>read(initial, "$.data.configVersion")).isZero();
 
-        ApiClient.requireOk(api.put(token, path, "{\"ragDocumentIds\":[]}"));
-        stored = jdbc.queryForObject("SELECT config::text FROM conversations WHERE id=?", String.class, id);
-        assertThat(JsonPath.<List<?>>read(stored, "$.ragDocumentIds")).isEmpty();
-        assertThat(JsonPath.<Boolean>read(stored, "$.useSystemKnowledge")).isFalse();
-        ApiClient.requireOk(api.put(token, path, "{\"useSystemKnowledge\":true}"));
-        ApiClient.requireOk(api.put(token, path, "{\"ragDocumentIds\":null,\"useSystemKnowledge\":null}"));
-        assertThat(jdbc.queryForMap("SELECT config->'ragDocumentIds' AS ids, config->>'useSystemKnowledge' AS flag FROM conversations WHERE id=?", id))
-                .containsEntry("ids", null).containsEntry("flag", "false");
-
-        long defaultId = ApiClient.dataId(api.post(token, "/conversations", "{\"config\":{}}"));
-        long nullId = ApiClient.dataId(api.post(token, "/conversations", "{\"config\":{\"ragDocumentIds\":null,\"useSystemKnowledge\":null}}"));
-        assertThat(jdbc.queryForObject("SELECT config = (SELECT config FROM conversations WHERE id=?) FROM conversations WHERE id=?",
-                Boolean.class, defaultId, nullId)).isTrue();
+        String none = "{\"useSystemKnowledge\":false,\"ragDocumentIds\":[]}";
+        String all = "{\"useSystemKnowledge\":true,\"ragDocumentIds\":null}";
+        ApiClient.assertProblem(api.put(token, path, none), 400, 1001);
+        ApiClient.assertProblem(api.put(token, path + "?configVersion=-1", none), 400, 1001);
+        for (String invalid : List.of("{}", "{\"ragDocumentIds\":[]}", "{\"useSystemKnowledge\":false}",
+                "{\"useSystemKnowledge\":null,\"ragDocumentIds\":null}")) {
+            ApiClient.assertProblem(api.put(token, path + "?configVersion=0", invalid), 400, 1001);
+            ApiClient.assertProblem(api.post(token, "/conversations", invalid), 400, 1001);
+        }
+        String disabled = ApiClient.requireOk(api.put(token, path + "?configVersion=0", none));
+        assertThat(JsonPath.<Integer>read(disabled, "$.data.configVersion")).isOne();
+        assertThat(JsonPath.<List<?>>read(disabled, "$.data.config.ragDocumentIds")).isEmpty();
+        ApiClient.assertProblem(api.put(token, path + "?configVersion=0", all), 409, 9008);
+        String unchanged = ApiClient.requireOk(api.get(token, "/conversations/" + id));
+        assertThat(JsonPath.<Map<String, Object>>read(unchanged, "$.data"))
+                .isEqualTo(JsonPath.<Map<String, Object>>read(disabled, "$.data"));
+        String restored = ApiClient.requireOk(api.put(token, path + "?configVersion=1", all));
+        assertThat(JsonPath.<Integer>read(restored, "$.data.configVersion")).isEqualTo(2);
+        assertThat(JsonPath.<Map<String, Object>>read(restored, "$.data.config"))
+                .containsEntry("useSystemKnowledge", true).containsEntry("ragDocumentIds", null);
+        String defaults = ApiClient.requireOk(api.post(token, "/conversations",
+                "{\"useSystemKnowledge\":false,\"ragDocumentIds\":null}"));
+        assertThat(JsonPath.<Map<String, Object>>read(defaults, "$.data.config"))
+                .containsEntry("useSystemKnowledge", false).containsEntry("ragDocumentIds", null);
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"{\"ragDocumentIds\":\"invalid\"}", "{\"useSystemKnowledge\":1}"})
-    void 已存非法配置_更新返回系统错误_生成立即失败且不调用模型(String config) throws Exception {
-        var user = testUsers.createPair().userA();
-        String token = testJwt.authorize(user);
+    @ValueSource(strings = {"{0}", "{-1}", "{1,NULL}", "{{1,2},{3,4}}", "[0:1]={1,2}"})
+    void 数据库拒绝非法文档编号_不影响原有配置(String ids) throws Exception {
+        String token = testJwt.authorize(testUsers.createPair().userA());
         long id = createConversation(token);
-        jdbc.update("UPDATE conversations SET config=CAST(? AS jsonb) WHERE id=?", config, id);
-        String original = jdbc.queryForObject("SELECT config::text FROM conversations WHERE id=?", String.class, id);
-        ApiClient.assertProblem(api.put(token, "/conversations/" + id + "/config",
-                "{\"useSystemKnowledge\":false,\"ragDocumentIds\":[]}"), 500, 1008);
-        assertThat(jdbc.queryForObject("SELECT config::text FROM conversations WHERE id=?", String.class, id)).isEqualTo(original);
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM messages WHERE conversation_id=?", Integer.class, id)).isZero();
-
-        Assertions.assertThatThrownBy(() -> messageService.createStream(
-                new CurrentActor(user.getId()), chatRequest(id, "测试问题")).collectList().block())
-                .isInstanceOf(IllegalStateException.class).hasMessageContaining("conversationId=" + id)
-                .hasCauseInstanceOf(IllegalArgumentException.class);
-        Mockito.verifyNoInteractions(model);
-        assertThat(jdbc.queryForObject("SELECT generation_status FROM messages WHERE conversation_id=? AND role=2",
-                Integer.class, id)).isEqualTo(3);
+        Assertions.assertThatThrownBy(() -> jdbc.update(
+                "UPDATE conversations SET rag_document_ids=CAST(? AS bigint[]) WHERE id=?", ids, id))
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+        assertThat(jdbc.queryForObject("SELECT cardinality(rag_document_ids) FROM conversations WHERE id=?",
+                Integer.class, id)).isZero();
     }
 
     private void assertChatProblem(String token, long id, int status, int code) throws Exception {
@@ -832,7 +878,7 @@ class ConversationFlowIT extends IntegrationTestBase {
     }
 
     private long createConversation(String token) throws Exception {
-        return ApiClient.dataId(api.post(token, "/conversations", "{\"config\":{\"useSystemKnowledge\":false,\"ragDocumentIds\":[]}}"));
+        return ApiClient.dataId(api.post(token, "/conversations", "{\"useSystemKnowledge\":false,\"ragDocumentIds\":[]}"));
     }
 
     @LocalServerPort

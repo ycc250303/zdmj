@@ -6,7 +6,7 @@ import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler;
 import com.zdmj.common.model.BaseEntity;
-import com.zdmj.common.typehandler.JsonbStringTypeHandler;
+import com.zdmj.common.config.JsonbStringTypeHandler;
 import com.zdmj.resumeService.enums.ProjectStatusEnum;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
@@ -81,7 +81,7 @@ public class ProjectExperience extends BaseEntity {
     private String url;
 
     /**
-     * 项目分析状态（枚举：1=committed已提交/2=mining挖掘中/3=polishing打磨中/4=completed已完成）
+     * 项目分析状态，对应 project_experiences.status，码值由 {@link ProjectStatusEnum} 定义。
      */
     private Integer status;
 
@@ -91,18 +91,4 @@ public class ProjectExperience extends BaseEntity {
      */
     @TableField(typeHandler = JsonbStringTypeHandler.class)
     private String lookupResult;
-
-    /**
-     * 获取项目状态枚举（字段仍使用整数存储）
-     */
-    public ProjectStatusEnum getStatusEnum() {
-        return ProjectStatusEnum.fromCode(this.status);
-    }
-
-    /**
-     * 设置项目状态枚举（字段仍使用整数存储）
-     */
-    public void setStatusEnum(ProjectStatusEnum statusEnum) {
-        this.status = statusEnum != null ? statusEnum.getCode() : null;
-    }
 }

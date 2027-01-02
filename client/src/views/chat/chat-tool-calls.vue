@@ -44,12 +44,6 @@ const statusLabels = {
             {{ (call.durationMs / 1000).toFixed(2) }}s
           </span>
         </div>
-        <div
-          v-if="call.name === 'search_knowledge' && typeof call.params.query === 'string'"
-          class="mt-0.5 break-words pl-5 text-xs text-gray-500 dark:text-gray-400"
-        >
-          {{ call.params.query }}
-        </div>
       </li>
     </ol>
   </details>

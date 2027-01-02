@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -23,7 +22,6 @@ import static org.mockito.Mockito.when;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
-import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
 
 import com.zdmj.careerReportService.dto.CareerReportCheckResponse;
@@ -36,16 +34,16 @@ import com.zdmj.common.config.TimeConfiguration;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
-import com.zdmj.jobService.api.JobListItemResponse;
-import com.zdmj.knowledgeService.api.KnowledgeRagService;
+import com.zdmj.jobService.dto.JobListItemResponse;
+import com.zdmj.knowledgeService.service.KnowledgeRagService;
 import com.zdmj.matchService.service.JobStudentMatchService;
-import com.zdmj.matchService.api.JobMatchSnapshot;
-import com.zdmj.matchService.api.MatchReportInput;
-import com.zdmj.modelService.api.ModelGateway;
-import com.zdmj.modelService.api.ModelRequest;
-import com.zdmj.modelService.api.UserLlmConfigChecker;
-import com.zdmj.resumeService.api.StudentProfileSnapshot;
-import com.zdmj.resumeService.api.VersionedStudentProfile;
+import com.zdmj.matchService.dto.JobStudentMatchResponse;
+import com.zdmj.matchService.dto.MatchReportInput;
+import com.zdmj.modelService.service.ModelGateway;
+import com.zdmj.modelService.dto.ModelRequest;
+import com.zdmj.modelService.service.UserLlmConfigChecker;
+import com.zdmj.resumeService.dto.StudentProfileSnapshot;
+import com.zdmj.resumeService.dto.VersionedStudentProfile;
 import java.lang.reflect.Field;
 import java.time.Clock;
 import java.time.Instant;
@@ -57,6 +55,7 @@ import java.util.stream.Stream;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.apache.ibatis.type.TypeException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -66,7 +65,6 @@ import org.mockito.ArgumentMatchers;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -194,20 +192,11 @@ class CareerDevelopmentReportServiceImplTest {
     }
 
     @Test
-    void generate_whenReportContentSerializationFails_shouldThrowAndSkipSave() throws Exception {
+    void 报告正文写入失败时保留原异常且不尝试覆盖() throws Exception {
         Long jobId = 10L;
         MatchReportInput input = new MatchReportInput(buildJob(), new VersionedStudentProfile(1L, 1L, buildStudentProfile()), buildMatch(), 1L);
         doReturn(input).when(jobStudentMatchService).prepareReportInput(actor, jobId);
         lenient().doReturn(input).when(jobStudentMatchService).lockReportInput(actor, jobId);
-        ReflectionTestUtils.setField(service, "objectMapper", new ObjectMapper() {
-            @Override
-            public String writeValueAsString(Object value) throws JacksonException {
-                if (value instanceof Map<?, ?>) {
-                    throw new JsonWriteFailure("report");
-                }
-                return super.writeValueAsString(value);
-            }
-        });
         doAnswer(invocation -> {
             Class<?> outputClass = invocation.getArgument(2);
             Object payload = outputClass.getDeclaredConstructor().newInstance();
@@ -217,18 +206,18 @@ class CareerDevelopmentReportServiceImplTest {
             return payload;
         }).when(modelGateway).generateStructured(any(), any(), any());
 
-        IllegalStateException ex = assertThrows(IllegalStateException.class,
-                () -> service.generate(actor, jobId, new CareerReportGenerateRequest(null, null)));
-
-        assertInstanceOf(JacksonException.class, ex.getCause());
-        verify(reportMapper, never()).insertIfAbsent(any(CareerDevelopmentReport.class));
-
+        var failure = new TypeException("报告正文参数绑定失败");
+        doThrow(failure).when(reportMapper).insertIfAbsent(any());
+        assertThatThrownBy(() -> service.generate(actor, jobId, new CareerReportGenerateRequest(null, null)))
+                .isSameAs(failure);
+        verify(reportMapper, never()).replaceIfRevision(any(), anyLong(), ArgumentMatchers.anyBoolean());
     }
 
     @Test
-    void getLatestOrNull_whenStoredJsonBlank_shouldReturnEmptyContent() {
+    void 历史报告未记录质量标记及知识来源时返回空集合() {
         CareerDevelopmentReport entity = new CareerDevelopmentReport();
         entity.setId(51L);
+        entity.setReportContent(Map.of());
         entity.setUserId(1L);
         entity.setJobId(10L);
         doReturn(entity).when(reportMapper).selectOne(ArgumentMatchers.<Wrapper<CareerDevelopmentReport>>any());
@@ -241,29 +230,13 @@ class CareerDevelopmentReportServiceImplTest {
     }
 
     @Test
-    void getLatestOrNull_whenReportContentInvalid_shouldThrowAndSkipUpdate() {
-        CareerDevelopmentReport entity = new CareerDevelopmentReport();
-        entity.setId(52L);
-        entity.setUserId(1L);
-        entity.setJobId(10L);
-        entity.setReportContent("{bad-json");
-        doReturn(entity).when(reportMapper).selectOne(ArgumentMatchers.<Wrapper<CareerDevelopmentReport>>any());
-
-        IllegalStateException ex = assertThrows(IllegalStateException.class, () -> service.getLatestOrNull(actor, 10L));
-
-        assertInstanceOf(JacksonException.class, ex.getCause());
-        verify(reportMapper, never()).insertIfAbsent(any(CareerDevelopmentReport.class));
-        verify(reportMapper, never()).replaceIfRevision(any(CareerDevelopmentReport.class), anyLong());
-    }
-
-    @Test
     void checkIntegrity_shouldMarkFailed_whenSectionsMissing() {
         CareerDevelopmentReport existing = new CareerDevelopmentReport();
         existing.setRevision(1L);
         existing.setId(20L);
         existing.setUserId(1L);
         existing.setJobId(10L);
-        existing.setReportContent("{\"careerGoals\":[]}");
+        existing.setReportContent(Map.of("careerGoals", List.of()));
         doReturn(existing).when(reportMapper).selectOne(ArgumentMatchers.<Wrapper<CareerDevelopmentReport>>any());
         when(reportMapper.updateIntegrityIfRevision(any(), anyLong())).thenReturn(1);
         CareerReportCheckResponse modelCheck = new CareerReportCheckResponse(true, 80, null, List.of(), List.of(),
@@ -276,7 +249,7 @@ class CareerDevelopmentReportServiceImplTest {
         assertFalse(check.passed());
         assertThat(check.missingSections()).contains("职业探索");
         verify(reportMapper).updateIntegrityIfRevision(any(), anyLong());
-        verify(reportMapper, never()).replaceIfRevision(any(CareerDevelopmentReport.class), anyLong());
+        verify(reportMapper, never()).replaceIfRevision(any(), anyLong(), ArgumentMatchers.anyBoolean());
 
     }
 
@@ -326,7 +299,7 @@ class CareerDevelopmentReportServiceImplTest {
         BusinessException failure = assertThrows(BusinessException.class, () -> service.polish(actor, 31L, null));
 
         assertEquals(ErrorCode.CAREER_REPORT_INVALID.getCode(), failure.getCode());
-        verify(reportMapper, never()).replaceIfRevision(any(CareerDevelopmentReport.class), anyLong());
+        verify(reportMapper, never()).replaceIfRevision(any(), anyLong(), ArgumentMatchers.anyBoolean());
 
     }
 
@@ -336,7 +309,7 @@ class CareerDevelopmentReportServiceImplTest {
         existing.setId(31L);
         existing.setUserId(1L);
         existing.setJobId(11L);
-        existing.setReportContent("{\"careerExploration\":\"原正文\"}");
+        existing.setReportContent(Map.of("careerExploration", "原正文"));
         existing.setPromptName("career-report/generate");
         doReturn(existing).when(reportMapper).selectOne(ArgumentMatchers.<Wrapper<CareerDevelopmentReport>>any());
     }
@@ -348,10 +321,10 @@ class CareerDevelopmentReportServiceImplTest {
         existing.setId(31L);
         existing.setUserId(1L);
         existing.setJobId(11L);
-        existing.setReportContent("{\"careerExploration\":\"old\"}");
+        existing.setReportContent(Map.of("careerExploration", "old"));
         existing.setPromptName("career-report/generate");
         doReturn(existing).when(reportMapper).selectOne(ArgumentMatchers.<Wrapper<CareerDevelopmentReport>>any());
-        when(reportMapper.replaceIfRevision(any(CareerDevelopmentReport.class), anyLong())).thenAnswer(invocation -> {
+        when(reportMapper.replaceIfRevision(any(CareerDevelopmentReport.class), anyLong(), eq(false))).thenAnswer(invocation -> {
             CareerDevelopmentReport saved = invocation.getArgument(0);
             assertEquals(31L, saved.getId());
             assertEquals(existing.getRevision(), invocation.getArgument(1));
@@ -367,7 +340,7 @@ class CareerDevelopmentReportServiceImplTest {
         assertEquals(31L, second.id());
         assertEquals(2L, first.revision());
         assertEquals(3L, second.revision());
-        verify(reportMapper, times(2)).replaceIfRevision(any(CareerDevelopmentReport.class), anyLong());
+        verify(reportMapper, times(2)).replaceIfRevision(any(CareerDevelopmentReport.class), anyLong(), eq(false));
         verify(reportMapper, never()).insertIfAbsent(any(CareerDevelopmentReport.class));
     }
 
@@ -395,7 +368,7 @@ class CareerDevelopmentReportServiceImplTest {
         existing.setJobId(11L);
         existing.setPromptName("career-report/generate");
         doReturn(existing).when(reportMapper).selectOne(ArgumentMatchers.<Wrapper<CareerDevelopmentReport>>any());
-        when(reportMapper.replaceIfRevision(any(CareerDevelopmentReport.class), anyLong())).thenReturn(0);
+        when(reportMapper.replaceIfRevision(any(CareerDevelopmentReport.class), anyLong(), eq(false))).thenReturn(0);
 
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> service.saveManualEdit(actor, 31L, validUpdateRequest()));
@@ -425,14 +398,8 @@ class CareerDevelopmentReportServiceImplTest {
         return new TransactionTemplate(manager);
     }
 
-    private static final class JsonWriteFailure extends JacksonException {
-        private JsonWriteFailure(String message) {
-            super(message);
-        }
-    }
-
     private static JobListItemResponse buildJob() {
-        JobListItemResponse dto = new JobListItemResponse(10L, "Java后端", null, "示例公司", "负责后端开发", null, null, null,
+        JobListItemResponse dto = new JobListItemResponse(10L, null, "Java后端", null, "示例公司", "负责后端开发", null, null, null,
                 null, null, null, List.of("Java", "Spring"), null, null, null);
 
         return dto;
@@ -443,8 +410,8 @@ class CareerDevelopmentReportServiceImplTest {
                 null, null, null, null, null);
     }
 
-    private static JobMatchSnapshot buildMatch() {
-        JobMatchSnapshot dto = new JobMatchSnapshot(300L, null, null, 78, null, null, null, null,
+    private static JobStudentMatchResponse buildMatch() {
+        JobStudentMatchResponse dto = new JobStudentMatchResponse(300L, null, null, 78, null, null, null, null,
                 null, null, null, null);
 
         return dto;

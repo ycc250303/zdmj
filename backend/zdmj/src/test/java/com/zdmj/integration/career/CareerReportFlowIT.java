@@ -4,12 +4,13 @@ import tools.jackson.databind.ObjectMapper;
 import com.jayway.jsonpath.JsonPath;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.jobService.service.JobService;
-import com.zdmj.knowledgeService.api.KnowledgeRagService;
+import com.zdmj.knowledgeService.service.KnowledgeRagService;
 import com.zdmj.knowledgeService.enums.KnowledgeScopeEnum;
+import com.zdmj.knowledgeService.dto.KnowledgeReference;
 import com.zdmj.knowledgeService.mapper.KnowledgeVectorMapper;
 import com.zdmj.matchService.service.JobStudentMatchService;
-import com.zdmj.modelService.api.ModelGateway;
-import com.zdmj.modelService.api.ModelRequest;
+import com.zdmj.modelService.service.ModelGateway;
+import com.zdmj.modelService.dto.ModelRequest;
 import com.zdmj.testsupport.ApiClient;
 import com.zdmj.testsupport.DatabaseCleaner;
 import com.zdmj.testsupport.ExternalAiStubConfig;
@@ -32,6 +33,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.exc.MismatchedInputException;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
@@ -331,7 +333,7 @@ class CareerReportFlowIT extends IntegrationTestBase {
         String token = testJwt.authorize(owner);
         long jobId = createJob(token);
         seedInputs(owner.getId(), jobId);
-        long own = seedKnowledge(KnowledgeScopeEnum.USER, owner.getId(), "本人标题", "本人片段", "learning_path");
+        long own = seedKnowledge(KnowledgeScopeEnum.USER, owner.getId(), "本人标题", "本人片段" + "甲".repeat(75) + "😀乙", "learning_path");
         long learning = seedKnowledge(KnowledgeScopeEnum.LEARNING_PATH, null, "学习路线标题", "路线片段", "learning_path");
         long other = seedKnowledge(KnowledgeScopeEnum.USER, users.userB().getId(), "他人秘密标题", "他人秘密片段", "learning_path");
         long system = seedKnowledge(KnowledgeScopeEnum.SYSTEM, null, "系统通用标题", "系统通用片段", "learning_path");
@@ -350,7 +352,13 @@ class CareerReportFlowIT extends IntegrationTestBase {
         assertThat(captured.get()).contains("本人片段", "路线片段")
                 .doesNotContain("sourceFile", "pendingKey", "retiredFile", "user-", "他人秘密", "系统通用片段");
         String stored = jdbcTemplate.queryForObject("SELECT knowledge_sources::text FROM career_development_reports WHERE id=?", String.class, reportId);
-        assertThat(stored).doesNotContain("sourceFile", "pendingKey", "retiredFile", "downloadPath", "user-");
+        assertThat(stored).contains("😀…").doesNotContain("sourceFile", "pendingKey", "retiredFile",
+                "downloadPath", "metadata", "user-");
+        assertThat(JsonPath.<List<String>>read(generated, "$.data.knowledgeSources[*].snippet"))
+                .anyMatch(snippet -> snippet.endsWith("😀…"));
+        assertThat(JsonPath.<List<Map<String, Object>>>read(generated, "$.data.knowledgeSources"))
+                .allSatisfy(source -> assertThat(source).containsKeys("title", "docCategory")
+                        .doesNotContainKeys("metadata", "downloadPath"));
 
         var snapshots = new ArrayList<Map<String, Object>>();
         for (long id : List.of(own, learning, other, system, 999999L)) {
@@ -359,7 +367,16 @@ class CareerReportFlowIT extends IntegrationTestBase {
                     "metadata", Map.of("sourceFile", "user-1/secret.md", "pendingKey", "秘密", "retiredFile", "秘密")));
         }
         String legacy = new ObjectMapper().writeValueAsString(snapshots);
-        jdbcTemplate.update("UPDATE career_development_reports SET knowledge_sources=?::jsonb WHERE id=?", legacy, reportId);
+        jdbcTemplate.update("""
+                UPDATE career_development_reports SET knowledge_sources=?::jsonb,
+                    student_profile_snapshot='{"legacyProfile":true}', match_snapshot='{"legacyMatch":true}'
+                WHERE id=?
+                """, legacy, reportId);
+        String snapshotQuery = """
+                SELECT student_profile_snapshot, match_snapshot, knowledge_sources
+                FROM career_development_reports WHERE id=?
+                """;
+        var originalSnapshots = jdbcTemplate.queryForMap(snapshotQuery, reportId);
         for (String response : List.of(
                 ApiClient.requireOk(api.get(token, "/career-reports/jobs/" + jobId)),
                 ApiClient.requireOk(api.post(token, "/career-reports/" + reportId + "/polish", "{}")),
@@ -372,6 +389,7 @@ class CareerReportFlowIT extends IntegrationTestBase {
             assertThat(JsonPath.<List<String>>read(response, "$.data.knowledgeSources[*].snippet"))
                     .containsExactly("历史片段", "历史片段");
         }
+        assertThat(jdbcTemplate.queryForMap(snapshotQuery, reportId)).isEqualTo(originalSnapshots);
         ApiClient.assertProblem(api.put(testJwt.authorize(users.userB()), "/career-reports/" + reportId, MANUAL_BODY), 404, 12001);
         jdbcTemplate.update("DELETE FROM knowledge_documents WHERE id=?", own);
         String deleted = ApiClient.requireOk(api.get(token, "/career-reports/jobs/" + jobId));
@@ -395,7 +413,10 @@ class CareerReportFlowIT extends IntegrationTestBase {
         assertThat(hits).hasSize(1);
         assertThat(hits.getFirst().title()).isEqualTo("原标题");
         assertThat(hits.getFirst().content()).isEqualTo("原片段");
-        var references = knowledge.resolveReportReferences(new CurrentActor(owner.getId()), List.of(hits.getFirst().reference()));
+        var hit = hits.getFirst();
+        var snapshot = new KnowledgeReference(hit.documentId(), hit.chunkIndex(), hit.score(),
+                hit.title(), hit.content(), hit.docCategory(), null);
+        var references = knowledge.resolveReportReferences(new CurrentActor(owner.getId()), List.of(snapshot));
         assertThat(references.getFirst().title()).isEqualTo("原标题");
         assertThat(references.getFirst().downloadPath()).isNull();
         String closed = ApiClient.requireOk(api.post(token, "/knowledge/retrievals", "{\"query\":\"学习\",\"useSystemKnowledge\":false}"));
@@ -404,6 +425,20 @@ class CareerReportFlowIT extends IntegrationTestBase {
         jdbcTemplate.update("UPDATE knowledge_documents SET file_status=1 WHERE id=?", document);
         jdbcTemplate.update("UPDATE knowledge_vectors SET document_id=999999 WHERE document_id=?", document);
         assertThat(knowledge.retrieveLearningPaths(new CurrentActor(owner.getId()), "学习需求")).isEmpty();
+    }
+
+    @Test
+    void 报告正文结构非法时拒绝读取且不修改报告() throws Exception {
+        User owner = testUsers.createPair().userA();
+        String token = testJwt.authorize(owner);
+        long job = createJob(token);
+        long id = seedReport(owner.getId(), job, "目标");
+        jdbcTemplate.update("UPDATE career_development_reports SET report_content='[]' WHERE id=?", id);
+        var before = jdbcTemplate.queryForMap("SELECT * FROM career_development_reports WHERE id=?", id);
+        var result = api.get(token, "/career-reports/jobs/" + job);
+        ApiClient.assertProblem(result, 500, 1008);
+        assertThat(result.getResolvedException()).hasRootCauseInstanceOf(MismatchedInputException.class);
+        assertThat(jdbcTemplate.queryForMap("SELECT * FROM career_development_reports WHERE id=?", id)).isEqualTo(before);
     }
 
     @ParameterizedTest

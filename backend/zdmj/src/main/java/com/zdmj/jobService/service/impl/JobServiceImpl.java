@@ -1,26 +1,34 @@
 package com.zdmj.jobService.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
+import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
+import com.zdmj.common.model.CreateGroup;
 import com.zdmj.common.model.PageDTO;
 import com.zdmj.common.model.PageParameters;
 import com.zdmj.common.model.PageRequests;
-import com.zdmj.jobService.api.JobListItemResponse;
+import com.zdmj.common.model.UpdateGroup;
+import com.zdmj.jobService.dto.JobListItemResponse;
 import com.zdmj.jobService.service.JobService;
 import com.zdmj.jobService.dto.JobPageQueryDTO;
 import com.zdmj.jobService.dto.JobRequest;
 import com.zdmj.jobService.dto.JobResponse;
 import com.zdmj.jobService.entity.Company;
 import com.zdmj.jobService.entity.Job;
-import com.zdmj.jobService.enums.JobEmploymentEnum;
 import com.zdmj.jobService.mapper.CompanyMapper;
 import com.zdmj.jobService.mapper.JobMapper;
+import jakarta.validation.ConstraintViolation;
+import jakarta.validation.Validator;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.dao.DataAccessException;
@@ -33,6 +41,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 
+/** 实现岗位查询、创建和归属校验，并维护岗位详情缓存。 */
 @Service
 @RequiredArgsConstructor
 public class JobServiceImpl implements JobService {
@@ -63,6 +72,7 @@ public class JobServiceImpl implements JobService {
     private final StringRedisTemplate redisTemplate;
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transactionTemplate;
+    private final Validator validator;
 
     private static RedisScript<Long> loadScript(String path) {
         DefaultRedisScript<Long> script = new DefaultRedisScript<>();
@@ -140,72 +150,74 @@ public class JobServiceImpl implements JobService {
      */
     @Override
     public PageDTO<JobListItemResponse> getPage(JobPageQueryDTO query) {
-        // 1. 读取查询条件
-        JobPageQueryDTO q = query != null ? query : new JobPageQueryDTO();
-        PageParameters paging = PageRequests.normalize(q.getPage(), q.getLimit());
-
-        q.setCompanySizes(emptyToNull(q.getCompanySizes()));
-        q.setFundingTypes(emptyToNull(q.getFundingTypes()));
-        q.setIndustries(emptyToNull(q.getIndustries()));
-        q.setCompanyName(StringUtils.hasText(q.getCompanyName()) ? q.getCompanyName().trim() : null);
-        q.setJobName(StringUtils.hasText(q.getJobName()) ? q.getJobName().trim() : null);
-        resolveSalaryQuery(q);
-
-        return PageDTO.from(jobMapper.selectJobPage(PageRequests.toPage(paging), q));
+        return selectPage(null, query);
     }
 
     /**
-     * 解析薪资查询条件，设置薪资范围和用工类型
-     * 
-     * @param q 查询条件
+     * 分页查询当前用户创建的岗位
+     *
+     * @param actor 已认证操作者
+     * @param query 查询条件
+     * @return 当前用户创建的岗位分页结果
      */
-    private static void resolveSalaryQuery(JobPageQueryDTO q) {
-        q.setFullTimeEmployment(null);
-        if (q.getEmployment() != null) {
-            if (q.getEmployment() == JobEmploymentEnum.INTERN) {
-                q.setResolvedSalaryType(1);
-            } else {
-                q.setResolvedSalaryType(null);
-                q.setFullTimeEmployment(true);
+    @Override
+    public PageDTO<JobListItemResponse> getMyPage(CurrentActor actor, JobPageQueryDTO query) {
+        return selectPage(actor.userId(), query);
+    }
+
+    /**
+     * 归一化岗位查询条件，并按可选的创建者范围读取分页岗位。
+     *
+     * @param userId 创建者编号；为 null 时查询全部岗位
+     * @param query 查询条件
+     * @return 岗位分页结果
+     */
+    private PageDTO<JobListItemResponse> selectPage(Long userId, JobPageQueryDTO query) {
+        JobPageQueryDTO q = query != null ? query : new JobPageQueryDTO();
+        PageParameters paging = PageRequests.normalize(q.getPage(), q.getLimit());
+        validateSalaryQuery(q);
+        return PageRequests.toResponse(jobMapper.selectJobPage(PageRequests.toPage(paging), q, userId));
+    }
+
+    /**
+     * 校验岗位薪资筛选条件，未指定单位时忽略薪资区间，无返回值。
+     *
+     * @param query 岗位查询条件
+     * @throws BusinessException 薪资类型无效或下限超过上限
+     */
+    private static void validateSalaryQuery(JobPageQueryDTO query) {
+        if (query.getEmployment() == null) {
+            Integer type = query.getSalaryType();
+            if (type == null) {
+                return;
             }
-        } else if (q.getSalaryType() != null) {
-            int type = q.getSalaryType();
             if (type < 1 || type > 3) {
                 throw new BusinessException(ErrorCode.VALIDATION_ERROR, "salaryType 必须为 1、2 或 3");
             }
-            q.setResolvedSalaryType(type);
-        } else {
-            q.setResolvedSalaryType(null);
         }
-        if (q.getEmployment() == null && q.getResolvedSalaryType() == null
-                && !Boolean.TRUE.equals(q.getFullTimeEmployment())) {
-            q.setFilterSalaryMin(null);
-            q.setFilterSalaryMax(null);
-        } else {
-            Integer min = q.getFilterSalaryMin();
-            Integer max = q.getFilterSalaryMax();
-            if (min != null && max != null && min > max) {
-                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "最低薪资不能大于最高薪资");
-            }
+        Integer min = query.getFilterSalaryMin();
+        Integer max = query.getFilterSalaryMax();
+        if (min != null && max != null && min > max) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "最低薪资不能大于最高薪资");
         }
-    }
-
-    private static <T> List<T> emptyToNull(List<T> list) {
-        return list == null || list.isEmpty() ? null : list;
     }
 
     /**
-     * 创建岗位
-     * 
+     * 创建当前用户的岗位
+     *
+     * @param actor 已认证操作者，岗位归属取该用户编号
      * @param dto 岗位请求
      * @return 岗位响应
+     * @throws BusinessException 创建参数违反约束时返回 1001
      */
     @Override
     @Transactional(propagation = Propagation.NEVER)
-    public JobResponse create(JobRequest dto) {
+    public JobResponse create(CurrentActor actor, JobRequest dto) {
+        validate(dto, CreateGroup.class);
         JobResponse response = Objects.requireNonNull(transactionTemplate.execute(status -> {
             Company company = resolveCompanyByName(dto);
             Job job = new Job();
+            job.setUserId(actor.userId());
             fillJobFromDto(job, dto, company);
             if (jobMapper.insert(job) != 1 || job.getId() == null) {
                 throw new IllegalStateException("新增岗位必须写入一条记录并回填编号");
@@ -217,21 +229,24 @@ public class JobServiceImpl implements JobService {
     }
 
     /**
-     * 更新岗位
+     * 更新当前用户创建的岗位
+     *
+     * @param actor 已认证操作者
      * @param dto 岗位请求
      * @return 岗位响应
+     * @throws BusinessException 更新参数违反约束时返回 1001
      */
     @Override
     @Transactional(propagation = Propagation.NEVER)
-    public JobResponse update(JobRequest dto) {
+    public JobResponse update(CurrentActor actor, JobRequest dto) {
+        validate(dto, UpdateGroup.class);
         JobResponse response = Objects.requireNonNull(transactionTemplate.execute(status -> {
-            Job existing = jobMapper.selectById(dto.id());
-            if (existing == null) {
-                throw new BusinessException(ErrorCode.JOB_NOT_FOUND);
-            }
+            Job existing = requireOwnedJob(actor, dto.id());
             Company company = resolveCompanyByName(dto);
             fillJobFromDto(existing, dto, company);
-            int rows = jobMapper.updateById(existing);
+            int rows = jobMapper.update(existing, new LambdaUpdateWrapper<Job>()
+                    .eq(Job::getId, dto.id())
+                    .eq(Job::getUserId, actor.userId()));
             if (rows == 0) {
                 throw new BusinessException(ErrorCode.JOB_NOT_FOUND);
             }
@@ -244,11 +259,20 @@ public class JobServiceImpl implements JobService {
         return response;
     }
 
+    /**
+     * 删除当前用户创建的岗位
+     *
+     * @param actor 已认证操作者
+     * @param id 岗位编号
+     */
     @Override
     @Transactional(propagation = Propagation.NEVER)
-    public void delete(Long id) {
+    public void delete(CurrentActor actor, Long id) {
         transactionTemplate.executeWithoutResult(status -> {
-            int rows = jobMapper.deleteById(id);
+            requireOwnedJob(actor, id);
+            int rows = jobMapper.delete(new LambdaQueryWrapper<Job>()
+                    .eq(Job::getId, id)
+                    .eq(Job::getUserId, actor.userId()));
             if (rows == 0) {
                 throw new BusinessException(ErrorCode.JOB_NOT_FOUND);
             }
@@ -257,6 +281,43 @@ public class JobServiceImpl implements JobService {
             }
         });
         deleteDetailCache(id);
+    }
+
+    /**
+     * 按指定校验分组校验岗位请求，任意约束不满足时立即拒绝。
+     *
+     * @param request 待校验的岗位请求
+     * @param group 创建或更新校验分组
+     * @throws BusinessException 请求违反对应分组的字段约束
+     */
+    private void validate(JobRequest request, Class<?> group) {
+        Set<ConstraintViolation<JobRequest>> violations = validator.validate(request, group);
+        if (!violations.isEmpty()) {
+            String detail = violations.stream()
+                    .sorted(Comparator.comparing(violation -> violation.getPropertyPath().toString()))
+                    .map(violation -> violation.getPropertyPath() + ": " + violation.getMessage())
+                    .collect(Collectors.joining("; "));
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, detail);
+        }
+    }
+
+    /**
+     * 查询岗位并确认当前用户是创建者；系统岗位和其他用户的岗位立即拒绝。
+     *
+     * @param actor 已认证操作者
+     * @param id 岗位编号
+     * @return 当前用户创建的岗位
+     * @throws BusinessException 岗位不存在时返回 10001，非创建者返回 1003
+     */
+    private Job requireOwnedJob(CurrentActor actor, Long id) {
+        Job job = jobMapper.selectById(id);
+        if (job == null) {
+            throw new BusinessException(ErrorCode.JOB_NOT_FOUND);
+        }
+        if (!actor.userId().equals(job.getUserId())) {
+            throw new BusinessException(ErrorCode.NO_PERMISSION);
+        }
+        return job;
     }
 
     private void fillJobFromDto(Job job, JobRequest dto, Company company) {
@@ -369,8 +430,14 @@ public class JobServiceImpl implements JobService {
         }
     }
 
+    /**
+     * 将岗位实体转换为创建或更新响应，包含创建者归属。
+     *
+     * @param job 已保存的岗位
+     * @return 岗位响应
+     */
     private JobResponse convertToResponse(Job job) {
-        return new JobResponse(job.getId(), job.getJobName(), job.getCompanyId(), job.getCompanyName(),
+        return new JobResponse(job.getId(), job.getUserId(), job.getJobName(), job.getCompanyId(), job.getCompanyName(),
                 job.getDescription(), job.getLocation(), job.getSalaryMin(), job.getSalaryMax(),
                 job.getSalaryType(), job.getKeywords(), job.getLink());
     }

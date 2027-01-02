@@ -7,7 +7,7 @@ import com.zdmj.common.model.PageDTO;
 import com.zdmj.common.model.Result;
 import com.zdmj.conversationService.dto.ConversationResponse;
 import com.zdmj.knowledgeService.dto.KnowledgeDocumentRequest;
-import com.zdmj.resumeService.dto.ResumeContentSaveRequest;
+import com.zdmj.resumeService.dto.ResumeContent;
 import com.zdmj.resumeService.enums.EducationDegreeEnum;
 import com.zdmj.userAuthService.dto.UserLoginRequest;
 import jakarta.validation.Valid;
@@ -86,16 +86,16 @@ public class ContractProbeController {
     }
 
     @PostMapping("/record/resume")
-    Result<ResumeContentSaveRequest> recordResume(
-            @Valid @RequestBody ResumeContentSaveRequest request) {
+    Result<ResumeContent> recordResume(
+            @Valid @RequestBody ResumeContent request) {
         return Result.success(request);
     }
 
     @GetMapping("/serialization")
     Result<PageDTO<ConversationResponse>> serialization() {
-        var conversation = new ConversationResponse(7L, 1L, "求职准备", null, 2,
+        var conversation = new ConversationResponse(7L, 1L, "求职准备", null, 0L, 2,
                 LocalDateTime.of(2024, 9, 1, 8, 30, 0));
-        return Result.success(PageDTO.of(List.of(conversation), 1, 2, 20));
+        return Result.success(new PageDTO<>(List.of(conversation), 1, 2, 20, 1));
     }
 
     @GetMapping("/time")
@@ -126,6 +126,10 @@ public class ContractProbeController {
     public static class ProbeBody {
         @NotBlank
         private String name;
+        private Integer count;
+        private Boolean enabled;
+        private List<Long> ids;
+        private EducationDegreeEnum degree;
     }
 
     @Data

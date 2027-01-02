@@ -2,7 +2,6 @@ package com.zdmj.architecture;
 
 import com.tngtech.archunit.base.DescribedPredicate;
 import com.tngtech.archunit.core.domain.JavaClass;
-import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.junit.AnalyzeClasses;
 import com.tngtech.archunit.junit.ArchTest;
@@ -21,8 +20,12 @@ class ModuleArchitectureTest {
     @ArchTest
     static final ArchRule agent_orchestration_uses_public_contracts_and_local_tools = noClasses()
             .that().haveFullyQualifiedName("com.zdmj.agentService.service.impl.AgentServiceImpl")
-            .should().dependOnClassesThat().resideInAnyPackage(
-                    "com.zdmj.modelService.service..", "com.zdmj.knowledgeService..", "com.zdmj.resumeService..");
+            .should().dependOnClassesThat(DescribedPredicate.describe("业务模块或模型内部服务", target ->
+                    target.getPackageName().startsWith("com.zdmj.knowledgeService.")
+                            || target.getPackageName().startsWith("com.zdmj.resumeService.")
+                            || (target.getPackageName().startsWith("com.zdmj.modelService.service")
+                                    && !Set.of("ModelGateway", "PromptService", "UserLlmConfigChecker")
+                                            .contains(target.getSimpleName()))));
 
     @ArchTest
     static final ArchRule application_clock_has_no_static_state = noFields()
@@ -159,16 +162,17 @@ class ModuleArchitectureTest {
     static final ArchRule knowledge_uses_gateway_only_for_query_rewriting = noClasses()
             .that().resideInAPackage("com.zdmj.knowledgeService..")
             .should().callMethodWhere(DescribedPredicate.describe("在查询改写之外调用对话模型",
-                    call -> call.getTargetOwner().getName().equals("com.zdmj.modelService.api.ModelGateway")
+                    call -> call.getTargetOwner().getName().equals("com.zdmj.modelService.service.ModelGateway")
                             && !(call.getOrigin().getName().equals("rewriteQuery")
                                     && call.getName().equals("generate"))));
 
     @ArchTest
-    static final ArchRule messages_use_agent_for_answers = noClasses()
-            .that().haveFullyQualifiedName("com.zdmj.conversationService.service.impl.MessageServiceImpl")
-            .should().dependOnClassesThat().haveFullyQualifiedName("com.zdmj.knowledgeService.api.KnowledgeRagService")
-            .orShould().dependOnClassesThat().haveFullyQualifiedName("com.zdmj.modelService.api.ModelGateway")
-            .as("消息服务通过 Agent 发起对话");
+    static final ArchRule conversation_is_independent_of_agent_and_model = noClasses()
+            .that().resideInAPackage("com.zdmj.conversationService..")
+            .should().dependOnClassesThat().resideInAnyPackage("com.zdmj.agentService..",
+                    "com.zdmj.modelService..", "com.zdmj.knowledgeService..", "org.springframework.ai..",
+                    "com.alibaba.cloud.ai..")
+            .as("会话模块独立管理消息数据，不依赖 Agent、模型和知识检索");
 
     @ArchTest
     static final ArchRule career_report_does_not_access_foreign_internals = foreignInternalsRule("careerReportService");
@@ -202,13 +206,6 @@ class ModuleArchitectureTest {
             .should().beFreeOfCycles()
             .as("模块之间不存在循环依赖");
 
-    @ArchTest
-    static void public_interfaces_hide_internal_types(JavaClasses classes) {
-        for (String module : MODULES) {
-            publicInterfaceRule(module).check(classes);
-        }
-    }
-
     static ArchRule foreignInternalsRule(String module) {
         return noClasses()
                 .that().resideInAPackage("com.zdmj." + module + "..")
@@ -220,21 +217,11 @@ class ModuleArchitectureTest {
                     }
                     return false;
                 }))
-                .as(module + " 通过其他模块的业务接口、DTO、枚举或独立 API 协作");
-    }
-
-    /** 尚无公开能力的模块允许不存在 api 类型；一旦存在即检查全部公开类型。 */
-    static ArchRule publicInterfaceRule(String module) {
-        return noClasses()
-                .that().resideInAPackage("com.zdmj." + module + ".api..")
-                .should().dependOnClassesThat(DescribedPredicate.describe("本模块的内部类型",
-                        target -> isInternal(target, module)))
-                .allowEmptyShould(true)
-                .as(module + " 的 api 不泄漏内部类型");
+                .as(module + " 通过其他模块的业务接口、DTO 或枚举协作");
     }
 
     /**
-     * 判断类型是否属于受保护的模块实现，业务接口、DTO、枚举及独立 API 可公开复用。
+     * 判断类型是否属于受保护的模块实现，业务接口、DTO 及枚举可公开复用。
      * @param target 被依赖类型
      * @param module 所属模块名称
      * @return 属于该模块且未公开时返回 true
@@ -243,8 +230,7 @@ class ModuleArchitectureTest {
         String prefix = "com.zdmj." + module + ".";
         String packageName = target.getPackageName();
         boolean belongsToModule = packageName.equals("com.zdmj." + module) || packageName.startsWith(prefix);
-        boolean publicType = packageName.equals(prefix + "api") || packageName.startsWith(prefix + "api.")
-                || packageName.equals(prefix + "dto") || packageName.startsWith(prefix + "dto.")
+        boolean publicType = packageName.equals(prefix + "dto") || packageName.startsWith(prefix + "dto.")
                 || packageName.equals(prefix + "enums") || packageName.startsWith(prefix + "enums.")
                 || (packageName.equals(prefix + "service") && target.isInterface());
         return belongsToModule && !publicType;

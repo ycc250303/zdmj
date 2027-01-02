@@ -9,6 +9,7 @@ import tools.jackson.databind.ObjectMapper;
 import org.springframework.ai.chat.prompt.ChatOptions;
 import com.openai.errors.OpenAIException;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.security.crypto.encrypt.TextEncryptor;
 
@@ -172,18 +173,26 @@ class UserLlmConfigServiceImplTest {
         org.assertj.core.api.Assertions.assertThat(registry.getCurrentObservation()).isNull();
     }
 
-    @Test
-    void getMyConfig_shouldReadConfigurationAndOnlyExposeMaskedKey() {
+    /**
+     * 验证配置响应的模型目录、密钥裁剪及不同长度的展示掩码，无返回值。
+     *
+     * @param key 解密后、尚未裁剪的密钥
+     * @param expectedMaskedKey 页面应收到的密钥掩码
+     */
+    @ParameterizedTest
+    @CsvSource({"sk-secret-key, sk-****-key", "'  short  ', ****", "'  12345678  ', ****",
+            "'  123456789  ', 123****6789", "'  sk-abcdefghijklmn  ', sk-****klmn"})
+    void getMyConfig_shouldReadConfigurationAndOnlyExposeMaskedKey(String key, String expectedMaskedKey) {
         CurrentActor actor = new CurrentActor(7L);
         when(mapper.selectById(7L)).thenReturn(config("deepseek-flash", "ciphertext"));
-        when(cipher.decrypt("ciphertext")).thenReturn("sk-secret-key");
+        when(cipher.decrypt("ciphertext")).thenReturn(key);
 
         var response = service.getMyConfig(actor);
 
         assertEquals(true, response.configured());
         assertEquals("deepseek-flash", response.modelCode());
         assertEquals(ModelCode.DEEPSEEK_FLASH.displayName(), response.modelDisplayName());
-        assertEquals("sk-****-key", response.apiKeyMasked());
+        assertEquals(expectedMaskedKey, response.apiKeyMasked());
         assertEquals(Arrays.stream(ModelCode.values()).map(ModelCode::code).toList(),
                 response.models().stream().map(option -> option.code()).toList());
         verify(mapper).selectById(7L);
@@ -367,17 +376,6 @@ class UserLlmConfigServiceImplTest {
                 "0123456789abcdef0123456789abcdef", "7a646d6a757365726c6c6d00").encrypt("historical-key");
         when(mapper.selectById(7L)).thenReturn(config("deepseek-flash", historical));
         assertEquals("historical-key", service.findConfig(new CurrentActor(7L)).orElseThrow().apiKey());
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"short", "12345678", "123456789", "sk-abcdefghijklmn"})
-    void getMyConfig_shouldMaskKeyAccordingToLength(String key) {
-        when(mapper.selectById(7L)).thenReturn(config("deepseek-flash", "ciphertext"));
-        when(cipher.decrypt("ciphertext")).thenReturn("  " + key + "  ");
-
-        String expected = key.length() <= 8 ? "****"
-                : key.substring(0, 3) + "****" + key.substring(key.length() - 4);
-        assertEquals(expected, service.getMyConfig(new CurrentActor(7L)).apiKeyMasked());
     }
 
     @Test

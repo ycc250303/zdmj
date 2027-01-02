@@ -151,6 +151,7 @@
 | 字段名称                      | 字段类型         | 字段含义         | 约束                                    | 枚举/JSON字段含义          |
 | ----------------------------- | ---------------- | ---------------- | --------------------------------------- | -------------------------- |
 | `id`                        | `BIGSERIAL`    | 岗位ID           | `PK`                                  | -                          |
+| `user_id`                   | `BIGINT`       | 创建岗位的用户ID | `NOT NULL`；`0` 表示系统自带岗位         | 非 `0` 时逻辑外键 `users.id` |
 | `job_name`                  | `VARCHAR(255)` | 岗位名称         | `NOT NULL`                            | -                          |
 | `company_id`                | `BIGINT`       | 公司ID           | `NOT NULL`，逻辑外键 `companies.id` | -                          |
 | `company_name`              | `VARCHAR(255)` | 公司名称（冗余） | `NOT NULL`                            | 用于列表筛选与展示         |
@@ -173,7 +174,9 @@
 | `INTERN`    | `salary_type = 1`       | 实习（日薪）      |
 | `FULL_TIME` | `salary_type IN (2, 3)` | 全职（月薪+年薪） |
 
-**索引**：`idx_jobs_company_id`；`idx_jobs_updated_at`（`updated_at DESC`，列表排序）；`idx_jobs_job_name_trgm`、`idx_jobs_company_name_trgm` — `GIN (… gin_trgm_ops)`（岗位名/公司名模糊搜索）。向量字段暂不设 HNSW 索引，待语义检索上线后再加。
+岗位对所有用户公开可读；`user_id = 0` 的系统岗位不能修改、删除，非 `0` 的用户岗位只有创建者可以修改、删除。
+
+**索引**：`idx_jobs_company_id`；`idx_jobs_updated_at`（`updated_at DESC`，列表排序）；`idx_jobs_user_id_updated_at`（`(user_id, updated_at DESC)`，我的岗位筛选和排序）；`idx_jobs_job_name_trgm`、`idx_jobs_company_name_trgm` — `GIN (… gin_trgm_ops)`（岗位名/公司名模糊搜索）。向量字段暂不设 HNSW 索引，待语义检索上线后再加。
 
 ### 3.2 表 `companies`
 
@@ -306,7 +309,9 @@
 | `id`              | `BIGSERIAL`    | 会话ID           | `PK`                                    | -                                                                                                      |
 | `user_id`         | `BIGINT`       | 用户ID           | `NOT NULL`，逻辑外键 `users.id`       | -                                                                                                      |
 | `title`           | `VARCHAR(255)` | 会话标题         | 可空                                      | -                                                                                                      |
-| `config`          | `JSONB`        | 对话配置（首条消息发出后不可改） | `DEFAULT '{}'::jsonb`                   | `useSystemKnowledge`、`ragDocumentIds`（缺省键表示检索用户库全部文档） |
+| `use_system_knowledge` | `BOOLEAN` | 启用系统知识库 | `NOT NULL DEFAULT FALSE` | 首条消息后冻结 |
+| `rag_document_ids` | `BIGINT[]` | 个人文档范围 | 可空，一维正整数数组，禁止空元素 | NULL 为全部，空数组为关闭，保留顺序和重复值 |
+| `config_version` | `BIGINT` | 检索配置版本 | `NOT NULL DEFAULT 0`，非负 | 完整替换成功后递增，版本过期返回 409 |
 | `message_count`   | `INTEGER`      | 消息总数         | `DEFAULT 0`                             | -                                                                                                      |
 | `last_message_at` | `TIMESTAMP`    | 最后一条消息时间 | 可空                                      | -                                                                                                      |
 | `created_at`      | `TIMESTAMP`    | 创建时间         | `DEFAULT CURRENT_TIMESTAMP`             | -                                                                                                      |

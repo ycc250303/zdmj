@@ -1,11 +1,9 @@
 package com.zdmj.conversationService.service;
 
 import com.zdmj.common.context.CurrentActor;
-import com.zdmj.conversationService.dto.ConversationRequest;
-import com.zdmj.conversationService.dto.ConversationResponse;
-
 import com.zdmj.common.model.PageDTO;
-import java.util.Map;
+import com.zdmj.conversationService.dto.ConversationConfig;
+import com.zdmj.conversationService.dto.ConversationResponse;
 
 /**
  * 会话 Service
@@ -13,11 +11,21 @@ import java.util.Map;
 public interface ConversationService {
 
     /**
+     * 校验会话存在且归属当前用户，无返回值。
+     *
+     * @param actor 已认证操作者
+     * @param id 会话编号
+     */
+    void requireOwned(CurrentActor actor, Long id);
+
+    /**
      * 创建会话
      *
      * @param actor 已认证操作者，包含用户编号
+     * @param config 完整检索范围，必须指定系统知识库开关和个人文档范围
+     * @return 新会话
      */
-    ConversationResponse create(CurrentActor actor, ConversationRequest request);
+    ConversationResponse create(CurrentActor actor, ConversationConfig config);
 
     /**
      * 根据ID查询会话（HTTP 出参）
@@ -41,15 +49,15 @@ public interface ConversationService {
     ConversationResponse updateTitle(CurrentActor actor, Long id, String title);
 
     /**
-     * 原子合并检索配置，仅在尚未发出首条消息时允许。
-     * 省略字段保持原值，明确 null 恢复缺省含义；并发修改按会话行锁顺序执行。
+     * 原子替换完整检索配置，仅在版本匹配且尚未发出首条消息时允许。
      *
      * @param actor 已认证操作者，包含用户编号
      * @param id 会话编号
-     * @param config 本次局部配置，不能为空
+     * @param config 完整检索范围
+     * @param configVersion 最近读取的配置版本
      * @return 本次事务更新后的会话
      */
-    ConversationResponse updateConfig(CurrentActor actor, Long id, Map<String, Object> config);
+    ConversationResponse updateConfig(CurrentActor actor, Long id, ConversationConfig config, long configVersion);
 
     /**
      * 删除会话

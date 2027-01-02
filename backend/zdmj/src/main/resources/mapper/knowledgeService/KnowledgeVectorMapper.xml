@@ -1,16 +1,16 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.zdmj.knowledgeService.mapper.KnowledgeVectorMapper">
-  <resultMap id="KnowledgeRetrievalMap" type="com.zdmj.knowledgeService.dto.KnowledgeRetrivalDTO">
+  <resultMap id="KnowledgeRetrievalMap" type="com.zdmj.knowledgeService.dto.KnowledgeHit">
     <constructor>
       <idArg name="id" column="id" javaType="java.lang.Long" />
       <arg name="documentId" column="documentId" javaType="java.lang.Long" />
       <arg name="chunkIndex" column="chunkIndex" javaType="java.lang.Integer" />
       <arg name="content" column="content" javaType="java.lang.String" />
       <arg name="score" column="score" javaType="java.lang.Double" />
-      <arg name="metadata" column="metadata" javaType="java.util.Map"
-          typeHandler="com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler" />
+      <arg name="title" column="title" javaType="java.lang.String" />
       <arg name="docCategory" column="docCategory" javaType="java.lang.String" />
+      <arg name="downloadPath" column="downloadPath" javaType="java.lang.String" />
     </constructor>
   </resultMap>
 
@@ -61,9 +61,9 @@
           kv.document_id AS documentId,
           kv.chunk_index AS chunkIndex,
           kv.content,
-          jsonb_build_object('documentTitle', kd.title,
-              'source', CASE WHEN kd.scope = #{userScope} AND kd.user_id IS NOT NULL AND kd.file_status = 1
-                  THEN '/knowledge-document/' || kd.id || '/download' ELSE NULL END) AS metadata,
+          COALESCE(NULLIF(BTRIM(kd.title), ''), '知识文档 #' || kd.id) AS title,
+          CASE WHEN kd.scope = #{userScope} AND kd.user_id = #{userId}
+              THEN '/knowledge-document/' || kd.id || '/download' END AS downloadPath,
           kd.metadata->>'docCategory' AS docCategory,
           (1 - (kv.embedding <![CDATA[ <=> ]]> CAST(#{queryEmbedding} AS vector))) AS score
       FROM knowledge_vectors kv

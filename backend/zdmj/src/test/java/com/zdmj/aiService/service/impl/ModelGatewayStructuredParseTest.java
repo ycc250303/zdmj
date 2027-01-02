@@ -29,10 +29,10 @@ import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.openai.OpenAiChatModel.ResponseFormat;
 
 import com.zdmj.common.context.CurrentActor;
-import com.zdmj.modelService.api.ModelRequest;
-import com.zdmj.modelService.api.PromptSpec;
+import com.zdmj.modelService.dto.ModelRequest;
+import com.zdmj.modelService.dto.PromptSpec;
 import com.zdmj.modelService.dto.PromptTemplate;
-import com.zdmj.modelService.api.PromptService;
+import com.zdmj.modelService.service.PromptService;
 import com.zdmj.modelService.service.UserLlmConfigService;
 import com.zdmj.modelService.service.impl.ModelGatewayImpl;
 import com.zdmj.modelService.support.ModelClientFactory;
@@ -74,7 +74,7 @@ class ModelGatewayStructuredParseTest {
         stubEntityConvert("```json {\"name\":\"Dee\",\"score\":4} ```");
 
         SampleOut parsed = gateway.generateStructured(
-                new CurrentActor(1L), new ModelRequest("msg", PromptSpec.of("resume-import-parse")), SampleOut.class);
+                new CurrentActor(1L), new ModelRequest("msg", new PromptSpec("resume-import-parse")), SampleOut.class);
 
         assertEquals("Dee", parsed.getName());
         assertEquals(4, parsed.getScore());
@@ -88,7 +88,7 @@ class ModelGatewayStructuredParseTest {
 
         IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
                 () -> gateway.generateStructured(
-                        new CurrentActor(1L), new ModelRequest("msg", PromptSpec.of("resume-import-parse")), SampleOut.class));
+                        new CurrentActor(1L), new ModelRequest("msg", new PromptSpec("resume-import-parse")), SampleOut.class));
 
         assertEquals("模型结构化响应不能为空", exception.getMessage());
     }
@@ -98,7 +98,7 @@ class ModelGatewayStructuredParseTest {
         stubEntityConvert("{\"name\":\"Cara\",\"score\":1}");
 
         SampleOut parsed = gateway.generateStructured(
-                new CurrentActor(1L), new ModelRequest("简历原文", PromptSpec.of("resume-import-parse")), SampleOut.class);
+                new CurrentActor(1L), new ModelRequest("简历原文", new PromptSpec("resume-import-parse")), SampleOut.class);
 
         assertEquals("Cara", parsed.getName());
         assertEquals(1, parsed.getScore());
@@ -119,14 +119,14 @@ class ModelGatewayStructuredParseTest {
 
         assertThrows(IllegalStateException.class,
                 () -> gateway.generateStructured(
-                        new CurrentActor(1L), new ModelRequest("msg", PromptSpec.of("resume-import-parse")), SampleOut.class));
+                        new CurrentActor(1L), new ModelRequest("msg", new PromptSpec("resume-import-parse")), SampleOut.class));
     }
 
     @Test
     void generate_shouldNotSetJsonObjectOptions() {
         when(callSpec.content()).thenReturn("ok");
 
-        String text = gateway.generate(new CurrentActor(1L), new ModelRequest("hi", PromptSpec.of("knowledgebase-query-rewrite")));
+        String text = gateway.generate(new CurrentActor(1L), new ModelRequest("hi", new PromptSpec("knowledgebase-query-rewrite")));
 
         assertEquals("ok", text);
         var options = ArgumentCaptor.forClass(OpenAiChatOptions.Builder.class);

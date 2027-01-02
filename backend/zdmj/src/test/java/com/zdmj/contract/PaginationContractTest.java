@@ -1,13 +1,12 @@
 package com.zdmj.contract;
 
-import com.zdmj.common.model.PageParameters;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import org.junit.jupiter.api.Test;
-import com.zdmj.common.exception.BusinessException;
-import com.zdmj.common.exception.ErrorCode;
+
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.zdmj.common.model.PageParameters;
 import com.zdmj.common.model.PageRequests;
-import com.zdmj.jobService.dto.JobPageQueryDTO;
+import java.util.List;
+import org.junit.jupiter.api.Test;
 
 class PaginationContractTest {
 
@@ -19,30 +18,20 @@ class PaginationContractTest {
         assertThat(PageRequests.normalize(-3, -1).limit()).isEqualTo(PageRequests.DEFAULT_LIMIT);
         assertThat(PageRequests.normalize(2, PageRequests.MAX_LIMIT).limit()).isEqualTo(PageRequests.MAX_LIMIT);
         assertThat(PageRequests.normalize(2, 500).limit()).isEqualTo(PageRequests.MAX_LIMIT);
-
-        JobPageQueryDTO query = new JobPageQueryDTO();
-        query.setPage("0");
-        query.setLimit("500");
-        PageParameters normalized = PageRequests.normalize(query.getPage(), query.getLimit());
-        assertThat(normalized.page()).isEqualTo(1);
-        assertThat(normalized.limit()).isEqualTo(100);
-
-        query.setPage("");
-        query.setLimit("");
-        assertThat(query.getPage()).isNull();
-        assertThat(query.getLimit()).isNull();
     }
 
     @Test
-    void 分页参数_非整数_拒绝并保留校验错误码() {
-        JobPageQueryDTO query = new JobPageQueryDTO();
-        assertThatThrownBy(() -> query.setPage("abc"))
-                .isInstanceOf(BusinessException.class)
-                .extracting(ex -> ((BusinessException) ex).getCode())
-                .isEqualTo(ErrorCode.VALIDATION_ERROR.getCode());
-        assertThatThrownBy(() -> query.setLimit("1.5"))
-                .isInstanceOf(BusinessException.class)
-                .extracting(ex -> ((BusinessException) ex).getCode())
-                .isEqualTo(ErrorCode.VALIDATION_ERROR.getCode());
+    void 分页响应保留查询总数及尾页页数并支持条目转换() {
+        var page = new Page<Integer>(3, 10, 21);
+        page.setRecords(List.of(21));
+        var direct = PageRequests.toResponse(page);
+        assertThat(direct.getList()).containsExactly(21);
+        var mapped = PageRequests.toResponse(page, List.of("最后一项"));
+        assertThat(mapped.getList()).containsExactly("最后一项");
+        assertThat(mapped.getPage()).isEqualTo(3);
+        assertThat(mapped.getLimit()).isEqualTo(10);
+        assertThat(mapped.getTotal()).isEqualTo(21);
+        assertThat(mapped.getTotalPages()).isEqualTo(3);
+        assertThat(PageRequests.toResponse(new Page<>(1, 20, 0)).getTotalPages()).isZero();
     }
 }

@@ -4,10 +4,10 @@ import com.jayway.jsonpath.JsonPath;
 import com.zdmj.common.context.CurrentActor;
 import com.zdmj.common.exception.BusinessException;
 import com.zdmj.common.exception.ErrorCode;
-import com.zdmj.modelService.api.ModelGateway;
-import com.zdmj.modelService.api.ModelRequest;
-import com.zdmj.modelService.api.PromptSpec;
-import com.zdmj.modelService.api.UserLlmConfigChecker;
+import com.zdmj.modelService.service.ModelGateway;
+import com.zdmj.modelService.dto.ModelRequest;
+import com.zdmj.modelService.dto.PromptSpec;
+import com.zdmj.modelService.service.UserLlmConfigChecker;
 import com.zdmj.modelService.enums.ModelCode;
 import com.zdmj.modelService.service.impl.ModelGatewayImpl;
 import com.zdmj.modelService.support.ModelClientFactory;
@@ -226,12 +226,14 @@ class UserLlmConfigFlowIT extends IntegrationTestBase {
             }
         }
         long id = createConversation(token);
-        var before = jdbcTemplate.queryForMap("SELECT * FROM conversations WHERE id=?", id);
+        // 1.以完整行内容比较会话快照，避免 JDBC 数组对象按引用比较
+        String snapshot = "SELECT to_jsonb(c)::text FROM conversations c WHERE id=?";
+        var before = jdbcTemplate.queryForObject(snapshot, String.class, id);
         var response = sendMessage(token, id);
         ApiClient.assertProblem(response, status, code);
         assertThat(response.getResponse().getContentAsString()).doesNotContain("configured-secret", "damaged-ciphertext");
         assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM messages WHERE conversation_id=?", Integer.class, id)).isZero();
-        assertThat(jdbcTemplate.queryForMap("SELECT * FROM conversations WHERE id=?", id)).isEqualTo(before);
+        assertThat(jdbcTemplate.queryForObject(snapshot, String.class, id)).isEqualTo(before);
         verify(testModelGateway, never()).getChatModel(any());
     }
 
@@ -283,7 +285,7 @@ class UserLlmConfigFlowIT extends IntegrationTestBase {
      */
     private long createConversation(String userToken) throws Exception {
         return ApiClient.dataId(api.post(userToken, "/conversations",
-                "{\"config\":{\"useSystemKnowledge\":false,\"ragDocumentIds\":[]}}"));
+                "{\"useSystemKnowledge\":false,\"ragDocumentIds\":[]}"));
     }
 
     /**
@@ -342,7 +344,7 @@ class UserLlmConfigFlowIT extends IntegrationTestBase {
                 Integer.class, actor.userId())).isZero();
         assertThat(JsonPath.<Boolean>read(ApiClient.requireOk(api.get(token, "/users/llm-config")),
                 "$.data.configured")).isFalse();
-        assertThatThrownBy(() -> gateway.generate(actor, new ModelRequest("hi", PromptSpec.of("knowledgebase-query-rewrite"))))
+        assertThatThrownBy(() -> gateway.generate(actor, new ModelRequest("hi", new PromptSpec("knowledgebase-query-rewrite"))))
                 .isInstanceOfSatisfying(BusinessException.class,
                         failure -> assertThat(failure.getErrorCode()).isEqualTo(ErrorCode.USER_LLM_NOT_CONFIGURED));
         assertThatThrownBy(() -> gateway.getChatModel(actor))
@@ -539,7 +541,7 @@ class UserLlmConfigFlowIT extends IntegrationTestBase {
 
     private void assertReplies(String expected) {
         realConfigChecker.requireConfig(actor);
-        assertThat(gateway.generate(actor, new ModelRequest("hi", PromptSpec.of("knowledgebase-query-rewrite")))).isEqualTo(expected);
+        assertThat(gateway.generate(actor, new ModelRequest("hi", new PromptSpec("knowledgebase-query-rewrite")))).isEqualTo(expected);
         assertThat(gateway.getChatModel(actor).stream(new Prompt("hi"))
                 .map(reply -> reply.getResult().getOutput().getText()).collectList().block(Duration.ofSeconds(10))).containsExactly(expected);
     }
